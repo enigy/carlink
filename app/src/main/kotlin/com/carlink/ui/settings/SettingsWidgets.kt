@@ -259,13 +259,13 @@ internal fun RowAction(
     }
 }
 
-/** A row whose choice sits under its words, so long option labels never squeeze the title. */
+/** A row whose choice sits under its words, so long option labels never squeeze the title. [selected] null: none yet. */
 @Suppress("LongParameterList") // the row's words, its options and the callback
 @Composable
 internal fun <T : Labelled> ChoiceSetting(
     title: String,
     options: List<T>,
-    selected: T,
+    selected: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
@@ -277,11 +277,11 @@ internal fun <T : Labelled> ChoiceSetting(
     }
 }
 
-/** A labelled single choice as a segmented row; applies the moment it is tapped. */
+/** A labelled single choice as a segmented row; applies the moment it is tapped. [selected] null: no option shows as chosen. */
 @Composable
 internal fun <T : Labelled> ChoiceRow(
     options: List<T>,
-    selected: T,
+    selected: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     label: (T) -> String = { it.label },

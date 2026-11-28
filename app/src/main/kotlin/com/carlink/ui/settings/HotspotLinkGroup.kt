@@ -36,10 +36,10 @@ import com.carlink.ocbm.WifiLinkProvisioning
 import kotlinx.coroutines.launch
 
 /*
- * The hotspot link's set-up screens (before the plan's ADDENDUM 24: the adapter and the head unit both join the iPhone's
- * Personal Hotspot): the hotspot's name and password, Send, and the set-up over the adapter's set-up network that sends
- * them. Since ADDENDUM 24 Settings shows the AP link's instead ([WifiLinkGroup]), and nothing calls these: they are kept
- * compiling, as the plan asks, until a later round decides their fate. Unchanged from the hotspot link's last build.
+ * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join the
+ * iPhone's Personal Hotspot): the hotspot's name and password, Send, and the set-up over the adapter's set-up network
+ * that sends them. [WifiLinkGroup] shows it when the driver picks the iPhone's hotspot. Round 1's, with what round 3 adds:
+ * the Wi-Fi link's mode named above it instead of here, and a send that replaces the AP link names the network to forget.
  */
 
 /** The hotspot's fields, Send, and what the adapter and the last search say. */
@@ -64,17 +64,19 @@ internal fun HotspotSetUp(
     val problem = WifiLinkProvisioning.problem(name, password)
     val blocked = WifiLinkText.blocked(live.wifiLinkSupported, info.takeIf { live.box.adapterConnected })
     SettingRow(
-        title = if (settings.setUp) "Send again" else "Send to the adapter",
+        title = if (settings.hotspotLink) "Send again" else "Send to the adapter",
         subtitle = if (busy) "Sending..." else outcome ?: WifiLinkText.readyLine(blocked, live.parked, problem),
         icon = Icons.Default.WifiTethering,
     ) {
         RowAction("Send", enabled = !busy && blocked == null && live.parked && problem == null, onClick = {
             onOutcome(null)
+            // The AP link this send replaces, if any: the head unit may still join its network (worked out before the send).
+            val leftAp = settings.apName.takeIf { settings.apLink }
             scope.launch {
                 val sent = carlinkManager.wifiSetup.send(name, password)
                 password = ""
-                onOutcome(WifiLinkText.sentLine(sent, name))
-                logInfo("[UI_ACTION] Wi-Fi link sent: $sent", tag = "UI")
+                onOutcome(WifiLinkText.sentLine(sent, name, leftAp))
+                logInfo("[UI_ACTION] Wi-Fi link sent: $sent${if (leftAp != null) " (in place of the adapter's Wi-Fi)" else ""}", tag = "UI")
             }
         })
     }
@@ -108,7 +110,7 @@ internal fun HotspotSetupNetworkRow(
     confirm?.let { asked -> SetupCodeDialog(asked) { match -> carlinkManager.setupNetwork.answer(match) } }
 }
 
-/** The hotspot's name and password, typed on the head unit's keyboard, parked. */
+/** The hotspot's name and password, typed on the head unit's keyboard, parked, under where the iPhone shows them. */
 @Composable
 internal fun HotspotFields(
     ssid: String,
@@ -122,7 +124,6 @@ internal fun HotspotFields(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         var shown by remember { mutableStateOf(false) }
-        Text(WifiLinkText.HOTSPOT_TITLE, style = SettingsStyle.RowTitle)
         Text(WifiLinkText.HOTSPOT_BODY, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = ssid,

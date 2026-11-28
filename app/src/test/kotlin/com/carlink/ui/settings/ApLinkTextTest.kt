@@ -53,17 +53,68 @@ class ApLinkTextTest {
 
     @Test
     fun `the band line says what 2_4 GHz is for, and when the adapter runs another band, that a set-up moves it`() {
-        assertTrue(ApLinkText.bandLine(ap, null).startsWith("2.4 GHz works with most head units"))
-        assertTrue(ApLinkText.bandLine(ap, apInfo("up", "2.4", 6)).startsWith("2.4 GHz"))
+        assertTrue(ApBandText.bandLine(ap, null, fiveGhz = true).startsWith("2.4 GHz works with most head units"))
+        assertTrue(ApBandText.bandLine(ap, apInfo("up", "2.4", 6), fiveGhz = true).startsWith("2.4 GHz"))
         val picked5 = ap.copy(band = ApBand.GHZ_5)
         assertEquals(
             "The adapter's Wi-Fi is on 2.4 GHz now. Tap Set up again to move it to 5 GHz.",
-            ApLinkText.bandLine(picked5, apInfo("up", "2.4", 6)),
+            ApBandText.bandLine(picked5, apInfo("up", "2.4", 6), fiveGhz = true),
         )
-        assertTrue(ApLinkText.movesBand(picked5, apInfo("up", "2.4", 6)))
-        assertFalse(ApLinkText.movesBand(ap, apInfo("up", "2.4", 6)))
-        assertFalse("the adapter's band not known: nothing to ask", ApLinkText.movesBand(picked5, null))
-        assertTrue(ApLinkText.bandDialogText(ApBand.GHZ_5).contains("only over USB"))
+        assertTrue(ApBandText.movesBand(ApBand.GHZ_5, apInfo("up", "2.4", 6)))
+        assertFalse(ApBandText.movesBand(ApBand.GHZ_2_4, apInfo("up", "2.4", 6)))
+        assertFalse("the adapter's band not known: nothing to ask", ApBandText.movesBand(ApBand.GHZ_5, null))
+        assertFalse(
+            "a move from the hotspot is no band change: its object names no band, so nothing is asked",
+            ApBandText.movesBand(ApBand.GHZ_5, WifiLinkInfo(WifiLinkInfo.State.JOINED, 6, 6, WifiLinkInfo.Mode.HOTSPOT)),
+        )
+    }
+
+    @Test
+    fun `a head unit with no 5 GHz is offered no choice, and is told when the adapter runs a band it can't see`() {
+        // A 5 GHz pick from before (or another head unit's) is not sent from here: the set-up sends 2.4 GHz.
+        val picked5 = ap.copy(band = ApBand.GHZ_5)
+        assertEquals("2.4 GHz: this head unit's Wi-Fi has no 5 GHz.", ApBandText.bandLine(picked5, null, fiveGhz = false))
+        assertEquals("2.4 GHz: this head unit's Wi-Fi has no 5 GHz.", ApBandText.bandLine(picked5, apInfo("up", "2.4", 6), fiveGhz = false))
+        assertEquals(
+            "The adapter's Wi-Fi is on 5 GHz, which this head unit can't see. Tap Set up again to move it to 2.4 GHz.",
+            ApBandText.bandLine(ap, apInfo("linked", "5", 36), fiveGhz = false),
+        )
+    }
+
+    @Test
+    fun `a band change says the adapter goes back by itself after 3 minutes, in the dialog, after it, and while on trial`() {
+        // notes/ocbm.md, ROUND 2: "The adapter goes back to 2.4 GHz by itself after 3 minutes if this head unit can't reach it on 5 GHz."
+        assertEquals("The adapter goes back to 2.4 GHz by itself after 3 minutes if this head unit can't reach it on 5 GHz.", ApBandText.trialLine(ApBand.GHZ_5))
+        assertEquals("The adapter goes back to 5 GHz by itself after 3 minutes if this head unit can't reach it on 2.4 GHz.", ApBandText.trialLine(ApBand.GHZ_2_4))
+        assertTrue(ApBandText.dialogText(ApBand.GHZ_5).endsWith(ApBandText.trialLine(ApBand.GHZ_5)))
+        val moved = ApLinkText.Change(movesTo = ApBand.GHZ_5)
+        val overWifi = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT_RECONNECTING, apInfo("linked", "2.4", 6), moved)
+        assertTrue(overWifi, overWifi.contains("reconnects by itself") && overWifi.endsWith(ApBandText.trialLine(ApBand.GHZ_5)))
+        // Over USB the adapter keeps every Wi-Fi host out, so the trial passes only once Carlink leaves USB for Wi-Fi.
+        val overUsb = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, apInfo("up", "2.4", 6), moved)
+        assertTrue(overUsb, overUsb.contains("within 3 minutes") && overUsb.contains("Reset connection") && overUsb.contains("back to 2.4 GHz"))
+        val pending = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"up","ap_band":"5","ap_channel":36,"band_pending":true}}""")!!
+        assertEquals(
+            "On trial: if this head unit can't reach the adapter on 5 GHz within 3 minutes of the change, its Wi-Fi goes back to 2.4 GHz by itself.",
+            ApBandText.pendingLine(pending),
+        )
+        assertTrue(ApLinkText.stateLines(ap, pending, null, null, true).contains(ApBandText.pendingLine(pending)))
+        assertNull("no trial, no line", ApBandText.pendingLine(apInfo("up", "5", 36)))
+    }
+
+    @Test
+    fun `a move from the hotspot says to join the adapter's Wi-Fi and forget the hotspot, and is no band trial`() {
+        val fromHotspot = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null, ApLinkText.Change(fromHotspot = true))
+        assertTrue(fromHotspot, fromHotspot.contains("join the adapter's Wi-Fi") && fromHotspot.contains("forget the iPhone's hotspot"))
+        assertFalse(fromHotspot.contains("3 minutes"))
+        assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not the iPhone's hotspot"))
+    }
+
+    @Test
+    fun `firmware that doesn't take the mode says so, and never to try again in a moment`() {
+        val line = ApLinkText.sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, apInfo("up", "2.4", 6))
+        assertEquals("This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use the iPhone's hotspot.", line)
+        assertEquals(line, ApLinkText.setupNetworkLine(SetupOverNetwork.Phase.DONE, SetupOverNetwork.Result.MODE_NOT_SUPPORTED))
     }
 
     @Test
@@ -74,6 +125,11 @@ class ApLinkTextTest {
         assertTrue(ApLinkText.infoLine(WifiLinkInfo(WifiLinkInfo.State.JOINED, 36, 36)).contains("Update it"))
         assertTrue(ApLinkText.infoLine(WifiLinkInfo(WifiLinkInfo.State.JOINED, 6, 6, WifiLinkInfo.Mode.HOTSPOT)).contains("hotspot"))
         assertEquals("The adapter has no Wi-Fi link yet.", ApLinkText.infoLine(WifiLinkInfo(WifiLinkInfo.State.OFF, 0, 36, WifiLinkInfo.Mode.OFF)))
+        assertEquals(
+            "set up here, none on the adapter: set it up again",
+            "The adapter has no Wi-Fi link. Tap Set up again.",
+            ApLinkText.infoLine(WifiLinkInfo(WifiLinkInfo.State.OFF, 0, 36, WifiLinkInfo.Mode.OFF), setUp = true),
+        )
     }
 
     @Test
@@ -88,7 +144,8 @@ class ApLinkTextTest {
             lines,
         )
         assertTrue("linked over Wi-Fi: no last look", ApLinkText.stateLines(ap, null, WifiBoxSearch.Why.NO_ANSWER, ConnectOrder.Route.WIFI, true).isEmpty())
-        assertEquals(listOf(ApLinkText.HOTSPOT_LEFT), ApLinkText.stateLines(wifi, null, null, null, true))
+        // The hotspot link set up, the adapter's Wi-Fi picked: its last look is the hotspot link's, not this one's.
+        assertTrue(ApLinkText.stateLines(wifi.copy(pickedMode = LinkMode.AP), null, WifiBoxSearch.Why.NO_ANSWER, null, true).isEmpty())
         assertEquals(listOf(ApLinkText.KEY_UNREADABLE), ApLinkText.stateLines(ap.copy(keyUnreadable = true), null, null, null, true))
         assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.KEY_REFUSED).contains("Set up again"))
     }

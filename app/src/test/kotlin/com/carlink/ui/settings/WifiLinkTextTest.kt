@@ -4,6 +4,7 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
 import com.carlink.link.SetupOverNetwork
+import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.WifiLinkInfo
@@ -27,8 +28,14 @@ class WifiLinkTextTest {
         // A hotspot set-up an earlier test build made keeps its own words.
         assertEquals("Connected over the iPhone's hotspot.", WifiLinkText.connectionLine(wifi, ConnectOrder.Route.WIFI))
         assertTrue(WifiLinkText.connectionLine(wifi, ConnectOrder.Route.USB_BRIDGE).contains("next connection"))
-        // ADDENDUM 24: Wi-Fi is the adapter's own.
-        assertEquals("Set up the adapter's Wi-Fi below.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null))
+        // Round 3: Wi-Fi in either mode; before a pick, neither.
+        assertEquals("Pick a Wi-Fi link below, then set it up.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null))
+        assertEquals(
+            "Send the hotspot's name and password to the adapter below.",
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT), null),
+        )
+        assertEquals("Set up the adapter's Wi-Fi below.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), null))
+        assertEquals("Over the iPhone's hotspot \"MyCar\".", WifiLinkText.connectionLine(wifi, null))
         assertEquals("Connected over the adapter's Wi-Fi.", WifiLinkText.connectionLine(ap, ConnectOrder.Route.WIFI))
         assertTrue(WifiLinkText.connectionLine(ap, ConnectOrder.Route.USB_BRIDGE).contains("next connection"))
         assertEquals("This head unit joins the adapter's Wi-Fi, \"CarLink-0000\".", WifiLinkText.connectionLine(ap, null))
@@ -105,6 +112,59 @@ class WifiLinkTextTest {
             val line = WifiLinkText.setupNetworkResult(r, "MyCar")
             assertTrue(line, line.lowercase().contains("nothing was sent"))
         }
+    }
+
+    @Test
+    fun `with no mode picked both are described side by side, and each mode says what it needs and costs`() {
+        val none = LinkModeText.modeLine(WifiLinkSettings(link = AdapterLink.WIFI))
+        assertTrue(none, none.startsWith("Pick one.") && none.contains("iPhone's hotspot") && none.contains("Adapter's Wi-Fi"))
+        assertTrue(none, none.contains("keeps its internet") && none.contains("no internet"))
+        val hotspot = LinkModeText.modeLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT))
+        assertTrue(hotspot, hotspot.contains("keeps its internet") && hotspot.contains("Personal Hotspot") && hotspot.contains("Maximize Compatibility (2.4 GHz)"))
+        val own = LinkModeText.modeLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP))
+        assertTrue(own, own.contains("No hotspot needed") && own.contains("no internet"))
+        assertEquals("a set-up's own mode reads the same as a pick", own, LinkModeText.modeLine(ap))
+    }
+
+    @Test
+    fun `while the other mode is picked but not set up, the line says which link Carlink keeps using`() {
+        val toHotspot = LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.HOTSPOT))
+        assertTrue(toHotspot, toHotspot.endsWith("Until this is set up, Carlink keeps using the adapter's Wi-Fi."))
+        val toAp = LinkModeText.modeLine(wifi.copy(pickedMode = LinkMode.AP))
+        assertTrue(toAp, toAp.endsWith("Until this is set up, Carlink keeps using the iPhone's hotspot."))
+        assertFalse(LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.AP)).contains("Until"))
+    }
+
+    @Test
+    fun `a send that replaced the AP link names the adapter's network to forget, so the head unit stays on the hotspot`() {
+        assertEquals(
+            "Sent. The adapter joins \"MyCar\", and Carlink reconnects there. In the car's Wi-Fi settings, forget \"CarLink-0000\", so the head unit stays on the hotspot.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT_RECONNECTING, "MyCar", leftAp = "CarLink-0000"),
+        )
+        assertTrue(WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar", leftAp = "").contains("forget the adapter's own Wi-Fi"))
+        assertEquals("a first send names nothing to forget", "Sent. The adapter joins \"MyCar\".", WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar"))
+        assertTrue(WifiLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not on the adapter's own Wi-Fi"))
+        assertTrue(WifiLinkText.missLine(WifiBoxSearch.Why.NO_WIFI).contains("Join the iPhone's hotspot"))
+    }
+
+    @Test
+    fun `firmware that retired the hotspot mode says so, over a session and over the set-up network`() {
+        val line = WifiLinkText.sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, "MyCar")
+        assertEquals("This adapter's firmware doesn't support the iPhone's hotspot. Update it, or use the adapter's Wi-Fi.", line)
+        assertEquals(line, WifiLinkText.setupNetworkResult(SetupOverNetwork.Result.MODE_NOT_SUPPORTED, "MyCar"))
+    }
+
+    @Test
+    fun `the hotspot link's lines follow the adapter's mode`() {
+        val apMode = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"linked","ap_band":"2.4","ap_channel":6,"band_pending":false}}""")!!
+        assertEquals("The adapter is set up for its own Wi-Fi. Send moves it to the iPhone's hotspot.", WifiLinkText.infoLine(apMode))
+        val none = WifiLinkInfo.parse("""{"wifi_link":{"mode":"off","state":"off","channel":0,"ap_channel":6}}""")!!
+        assertEquals("The adapter has no Wi-Fi link.", WifiLinkText.infoLine(none))
+        assertEquals("a hotspot link round 2's firmware removed", "The adapter has no Wi-Fi link. Send the hotspot again.", WifiLinkText.infoLine(none, setUp = true))
+        val joined = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}}""")!!
+        assertEquals(listOf("The adapter is on the hotspot."), WifiLinkText.stateLines(wifi, joined, null, null, true))
+        // The AP link set up, the hotspot picked: the AP link's last look is not the hotspot's.
+        assertTrue(WifiLinkText.stateLines(ap.copy(pickedMode = LinkMode.HOTSPOT), null, WifiBoxSearch.Why.NO_ANSWER, null, true).isEmpty())
     }
 
     @Test

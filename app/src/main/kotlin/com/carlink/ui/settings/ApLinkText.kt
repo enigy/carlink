@@ -9,22 +9,17 @@ import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.WifiLinkInfo
 
 /**
- * The AP link's words in Settings › Adapter Config › Adapter connection ([WifiLinkGroup]): since the plan's ADDENDUM 24
- * Wi-Fi means the head unit joins the adapter's own Wi-Fi. The words shared with the other choices, and the hotspot
- * link's, are [WifiLinkText]'s.
+ * The AP link's words in Settings › Adapter Config › Adapter connection ([WifiLinkGroup]): the head unit joins the
+ * adapter's own Wi-Fi (the plan's ADDENDUM 24). Its band's are [ApBandText]'s; the words shared with the other choices and
+ * the hotspot link's are [WifiLinkText]'s, the mode choice's [LinkModeText]'s.
  */
 internal object ApLinkText {
-    const val TITLE = "The adapter's Wi-Fi"
-
     /** Said plainly (ADDENDUM 24): the head unit's internet doesn't come over this network. */
     const val NO_INTERNET = "The head unit has no internet over this network."
-    const val BODY = "This head unit joins the adapter's own Wi-Fi network, the one your iPhone uses for CarPlay. $NO_INTERNET"
     const val SET_UP_TITLE = "Set up the adapter's Wi-Fi"
     const val SET_UP_AGAIN_TITLE = "Set up again"
     const val SET_UP_ACTION = "Set up"
     const val SETTING_UP = "Setting up..."
-    const val BAND_TITLE = "Adapter Wi-Fi band"
-    const val BAND_CONFIRM = "Move"
     const val JOIN_TITLE = "Join the adapter's Wi-Fi"
     const val NETWORK_LABEL = "Network"
     const val PASSWORD_LABEL = "Password"
@@ -43,7 +38,6 @@ internal object ApLinkText {
     const val PASSWORD_NONE = "None: the network is open."
     const val NOT_NAMED = "The adapter didn't name its Wi-Fi. Update its firmware, then tap Set up again."
     const val KEY_UNREADABLE = "This head unit can no longer read its Wi-Fi key. Tap Set up again."
-    const val HOTSPOT_LEFT = "Set up for the iPhone's hotspot by an earlier test version. Tap Set up for the adapter's own Wi-Fi."
     const val REMOVE_SUBTITLE = "The adapter's Wi-Fi goes back to how it was, and Carlink uses USB."
     private const val UNKNOWN_STATE = "The adapter's Wi-Fi state is new to this Carlink."
 
@@ -67,6 +61,17 @@ internal object ApLinkText {
         }
 
     /**
+     * What a set-up is about to change, worked out before it is sent: [fromHotspot], the hotspot link it replaces (the head
+     * unit may stay on the hotspot, which keeps its internet: the car's Wi-Fi settings should forget it); [movesTo], the
+     * band the adapter's Wi-Fi leaves the one it runs for (a change within the AP link, on the adapter's 3-minute trial;
+     * a move from the hotspot is not on trial: notes/ocbm.md, ROUND 3 CONTRACT, "Mode changes").
+     */
+    data class Change(
+        val fromHotspot: Boolean = false,
+        val movesTo: ApBand? = null,
+    )
+
+    /**
      * The set-up row's line after a set-up. [info]: what the adapter says of its Wi-Fi; one that names no mode is from
      * before ADDENDUM 24, and refuses this set-up. Otherwise a refusal may pass: the adapter refuses while it can't yet
      * say its Wi-Fi's name and password (notes/ocbm.md, ADDENDUM 24), so a try a moment later can work.
@@ -74,10 +79,10 @@ internal object ApLinkText {
     fun sentLine(
         sent: WifiLinkSetup.Sent,
         info: WifiLinkInfo?,
+        change: Change = Change(),
     ): String =
         when (sent) {
-            WifiLinkSetup.Sent.SENT -> "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings."
-            WifiLinkSetup.Sent.SENT_RECONNECTING -> "Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself."
+            WifiLinkSetup.Sent.SENT, WifiLinkSetup.Sent.SENT_RECONNECTING -> setUpLine(sent == WifiLinkSetup.Sent.SENT_RECONNECTING, change)
             WifiLinkSetup.Sent.REFUSED ->
                 if (info != null && info.mode == null) {
                     "The adapter refused: its firmware predates its own Wi-Fi link. Update it first."
@@ -85,41 +90,33 @@ internal object ApLinkText {
                     "The adapter refused. Try again in a moment."
                 }
             WifiLinkSetup.Sent.BUSY -> "Already setting up."
+            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use the iPhone's hotspot."
             else -> WifiLinkText.sentLine(sent, "")
         }
 
-    /**
-     * Under the band choice: what 2.4 GHz is for, or, when the adapter runs another band than the one picked (MGMT_INFO's
-     * `ap_band`), that the next set-up moves it.
-     */
-    fun bandLine(
-        s: WifiLinkSettings,
-        info: WifiLinkInfo?,
+    /** A set-up the adapter took, over the Wi-Fi link ([overWifi]) or another road, and what it changed. */
+    private fun setUpLine(
+        overWifi: Boolean,
+        change: Change,
     ): String {
-        val running = ApBand.ofCode(info?.apBand)
-        return if (s.apLink && running != null && running != s.band) {
-            "The adapter's Wi-Fi is on ${running.label} now. Tap Set up again to move it to ${s.band.label}."
-        } else {
-            "2.4 GHz works with most head units. The adapter takes the band at the set-up."
+        val to = change.movesTo
+        return when {
+            to != null && overWifi -> "Set up. The adapter restarts its Wi-Fi on ${to.label}, and Carlink reconnects by itself. ${ApBandText.trialLine(to)}"
+            to != null ->
+                "Set up. To keep ${to.label}, Carlink has to reach the adapter over Wi-Fi within ${ApBandText.TRIAL_MINUTES} minutes: tap " +
+                    "Reset connection in Troubleshoot. Otherwise its Wi-Fi goes back to ${to.other.label} by itself."
+            change.fromHotspot ->
+                "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the iPhone's hotspot there, or the head unit " +
+                    "may stay on it."
+            overWifi -> "Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself."
+            else -> "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings."
         }
     }
 
-    /** Whether a set-up of [s] now would move the adapter's Wi-Fi off the band it runs ([info]): then it asks first. */
-    fun movesBand(
-        s: WifiLinkSettings,
-        info: WifiLinkInfo?,
-    ): Boolean = ApBand.ofCode(info?.apBand)?.let { it != s.band } == true
-
-    fun bandDialogTitle(band: ApBand): String = "Move the adapter's Wi-Fi to ${band.label}?"
-
-    fun bandDialogText(band: ApBand): String =
-        "The adapter restarts its Wi-Fi on ${band.label}, and your iPhone reconnects to it. This head unit has to see " +
-            "${band.label} networks too, or Carlink reaches the adapter only over USB."
-
     /**
-     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session), a key this head unit
-     * can't read, a hotspot set-up left from an earlier build, why the last look found nothing, and the turn icons a missing
-     * bridge costs.
+     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session) and a band change it
+     * has on trial, a key this head unit can't read, why the last look found nothing, and the turn icons a missing bridge
+     * costs.
      */
     fun stateLines(
         s: WifiLinkSettings,
@@ -129,17 +126,24 @@ internal object ApLinkText {
         bridgeInstalled: Boolean,
     ): List<String> =
         buildList {
-            info?.let { add(infoLine(it)) }
+            info?.let { add(infoLine(it, s.apLink)) }
+            info?.let(ApBandText::pendingLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
-            if (s.setUp && !s.apLink) add(HOTSPOT_LEFT)
             if (s.apLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let { add(missLine(it)) }
             if (!bridgeInstalled) add(WifiLinkText.BRIDGE_MISSING)
         }
 
-    /** What the adapter says of its Wi-Fi link (MGMT_INFO), in the AP link's words. */
-    fun infoLine(info: WifiLinkInfo): String =
+    /**
+     * What the adapter says of its Wi-Fi link (MGMT_INFO), in the AP link's words. One with no link while this head unit is
+     * set up for the adapter's Wi-Fi ([setUp]) asks for a set-up again.
+     */
+    fun infoLine(
+        info: WifiLinkInfo,
+        setUp: Boolean = false,
+    ): String =
         when {
             info.mode == null -> "This adapter's firmware predates its own Wi-Fi link. Update it first."
+            info.mode == WifiLinkInfo.Mode.OFF && setUp -> "The adapter has no Wi-Fi link. Tap Set up again."
             info.mode == WifiLinkInfo.Mode.OFF -> "The adapter has no Wi-Fi link yet."
             info.mode == WifiLinkInfo.Mode.HOTSPOT -> "The adapter is set up for the iPhone's hotspot. Tap Set up to move it to its own Wi-Fi."
             info.mode != WifiLinkInfo.Mode.AP -> UNKNOWN_STATE
@@ -155,11 +159,14 @@ internal object ApLinkText {
         return if (parts.isEmpty()) "" else ": ${parts.joinToString(", ")}"
     }
 
-    /** Why the last look on Wi-Fi found nothing. */
+    /**
+     * Why the last look on Wi-Fi found nothing. The head unit has to be on the adapter's own Wi-Fi: on the iPhone's hotspot,
+     * which Android may prefer for its internet, it finds nothing.
+     */
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
             WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi."
+            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not the iPhone's hotspot."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
         }
 
@@ -172,6 +179,7 @@ internal object ApLinkText {
             phase == SetupOverNetwork.Phase.EXCHANGING -> "Setting up the adapter..."
             // A run starts by clearing its result, so this is the last run's.
             result == SetupOverNetwork.Result.SENT -> "Set up. Now join the adapter's Wi-Fi below."
+            result == SetupOverNetwork.Result.MODE_NOT_SUPPORTED -> sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, null)
             else -> WifiLinkText.setupNetworkLine(phase, result, "")
         }
 

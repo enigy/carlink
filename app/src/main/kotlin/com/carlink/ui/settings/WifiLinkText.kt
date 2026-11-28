@@ -11,35 +11,30 @@ import com.carlink.ocbm.WifiLinkInfo
 
 /**
  * The words of Settings › Adapter Config › Adapter connection ([WifiLinkGroup]): the choice's line, and the hotspot link's
- * words, kept for its kept, unreachable screens ([HotspotSetUp]) and for a hotspot set-up an earlier test build made.
- * Since the plan's ADDENDUM 24 Wi-Fi means the AP link, whose words are [ApLinkText]'s.
+ * words ([HotspotSetUp]). The Wi-Fi link's two modes are [LinkModeText]'s, the AP link's [ApLinkText]'s.
  */
 internal object WifiLinkText {
     const val TITLE = "Adapter connection"
-    const val HOTSPOT_TITLE = "iPhone's hotspot"
-    const val HOTSPOT_BODY = "The adapter joins your iPhone's Personal Hotspot and Carlink reaches it there. Only a hash of the password is sent."
+    const val HOTSPOT_BODY = "The name and Wi-Fi password your iPhone shows in Settings › Personal Hotspot. Only a hash of the password is sent."
     const val BRIDGE_MISSING = "Without the USB bridge, the cluster and HUD show no turn icons."
     const val KEY_UNREADABLE = "This head unit can no longer read its Wi-Fi key. Send the hotspot again."
     const val REMOVE_TITLE = "Remove the Wi-Fi link"
     const val REMOVE_SUBTITLE = "The adapter stops joining the hotspot, and Carlink uses USB."
     const val REMOVE_DIALOG_TITLE = "Remove the Wi-Fi link?"
 
-    /**
-     * Under the choice: how Carlink reaches the adapter now, or will. Wi-Fi is the AP link's (ADDENDUM 24); a hotspot set-up
-     * an earlier test build made keeps the hotspot's words.
-     */
+    /** Under the choice: how Carlink reaches the adapter now, or will, in the words of the Wi-Fi link's mode. */
     fun connectionLine(
         s: WifiLinkSettings,
         linkedOver: ConnectOrder.Route?,
         bridgeInstalled: Boolean = true,
     ): String {
-        val hotspot = s.setUp && !s.apLink
+        val hotspot = s.hotspotLink
         return when {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
             s.link == AdapterLink.USB_BRIDGE -> "The bridge app isn't installed: Carlink asks Android for the adapter itself."
             linkedOver == ConnectOrder.Route.WIFI -> if (hotspot) "Connected over the iPhone's hotspot." else "Connected over the adapter's Wi-Fi."
-            !s.setUp -> "Set up the adapter's Wi-Fi below."
+            !s.setUp -> LinkModeText.notSetUpLine(s.modeChoice)
             linkedOver != null -> "Over ${if (hotspot) "the hotspot" else "the adapter's Wi-Fi"} from the next connection. Reset connection applies it now."
             hotspot -> "Over the iPhone's hotspot \"${s.ssid}\"."
             s.apName.isNotEmpty() -> "This head unit joins the adapter's Wi-Fi, \"${s.apName}\"."
@@ -64,7 +59,7 @@ internal object WifiLinkText {
 
     /**
      * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session), a channel mismatch, a key
-     * this head unit can't read, why the last look found nothing, and the turn icons a missing bridge costs.
+     * this head unit can't read, why the hotspot link's last look found nothing, and the turn icons a missing bridge costs.
      */
     fun stateLines(
         s: WifiLinkSettings,
@@ -74,10 +69,10 @@ internal object WifiLinkText {
         bridgeInstalled: Boolean,
     ): List<String> =
         buildList {
-            info?.let { add(infoLine(it)) }
+            info?.let { add(infoLine(it, s.hotspotLink)) }
             info?.let(::channelLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
-            if (s.setUp && linkedOver != ConnectOrder.Route.WIFI) miss?.let { add(missLine(it)) }
+            if (s.hotspotLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let { add(missLine(it)) }
             if (!bridgeInstalled) add(BRIDGE_MISSING)
         }
 
@@ -96,14 +91,19 @@ internal object WifiLinkText {
             else -> "Ready to send."
         }
 
-    /** The Send row's line after a send. */
+    /**
+     * The Send row's line after a send. [leftAp]: the adapter's own Wi-Fi the head unit joined for the AP link this send
+     * replaced (its name, or empty when the adapter never named it), null for no such switch; the car's Wi-Fi settings
+     * should forget it, or the head unit may join it rather than the hotspot, where the adapter no longer listens.
+     */
     fun sentLine(
         sent: WifiLinkSetup.Sent,
         ssid: String,
+        leftAp: String? = null,
     ): String =
         when (sent) {
-            WifiLinkSetup.Sent.SENT -> "Sent. The adapter joins \"$ssid\"."
-            WifiLinkSetup.Sent.SENT_RECONNECTING -> "Sent. The adapter joins \"$ssid\", and Carlink reconnects there."
+            WifiLinkSetup.Sent.SENT -> "Sent. The adapter joins \"$ssid\".${LinkModeText.forgetAp(leftAp)}"
+            WifiLinkSetup.Sent.SENT_RECONNECTING -> "Sent. The adapter joins \"$ssid\", and Carlink reconnects there.${LinkModeText.forgetAp(leftAp)}"
             WifiLinkSetup.Sent.NO_SESSION -> "Connect to the adapter first."
             WifiLinkSetup.Sent.NOT_SUPPORTED -> "This adapter's firmware has no Wi-Fi link. Update it first."
             WifiLinkSetup.Sent.REFUSED -> "The adapter refused these settings."
@@ -183,17 +183,32 @@ internal object WifiLinkText {
                     "${OcbsSetup.SSID_PREFIX}... as connected."
             }
 
-    /** What the adapter says of its Wi-Fi link (MGMT_INFO). */
-    fun infoLine(info: WifiLinkInfo): String =
-        when (info.state) {
-            WifiLinkInfo.State.OFF -> "The adapter has no Wi-Fi link."
-            WifiLinkInfo.State.JOINING -> "The adapter is looking for the hotspot."
-            WifiLinkInfo.State.JOINED -> "The adapter is on the hotspot."
-            WifiLinkInfo.State.UP -> "The adapter's Wi-Fi is up."
-            WifiLinkInfo.State.LINKED -> "The adapter is connected to Carlink over the hotspot."
-            WifiLinkInfo.State.UNSUPPORTED -> "No Wi-Fi link on this adapter's radio: it can't join a hotspot beside its own Wi-Fi."
-            WifiLinkInfo.State.UNKNOWN -> "The adapter's Wi-Fi state is new to this Carlink."
+    /**
+     * What the adapter says of its Wi-Fi link (MGMT_INFO), in the hotspot link's words. An adapter on the AP link says so
+     * (Send moves it to the hotspot); one with no link while this head unit is set up for the hotspot ([setUp]) asks for
+     * the hotspot again: round 2's firmware removed a hotspot link at its start (notes/ocbm.md, ROUND 3 CONTRACT).
+     */
+    fun infoLine(
+        info: WifiLinkInfo,
+        setUp: Boolean = false,
+    ): String =
+        when {
+            info.mode == WifiLinkInfo.Mode.AP -> "The adapter is set up for its own Wi-Fi. Send moves it to the iPhone's hotspot."
+            info.mode == WifiLinkInfo.Mode.UNKNOWN -> UNKNOWN_STATE
+            info.state == WifiLinkInfo.State.OFF && setUp -> "The adapter has no Wi-Fi link. Send the hotspot again."
+            else ->
+                when (info.state) {
+                    WifiLinkInfo.State.OFF -> "The adapter has no Wi-Fi link."
+                    WifiLinkInfo.State.JOINING -> "The adapter is looking for the hotspot."
+                    WifiLinkInfo.State.JOINED -> "The adapter is on the hotspot."
+                    WifiLinkInfo.State.UP -> "The adapter's Wi-Fi is up."
+                    WifiLinkInfo.State.LINKED -> "The adapter is connected to Carlink over the hotspot."
+                    WifiLinkInfo.State.UNSUPPORTED -> "No Wi-Fi link on this adapter's radio: it can't join a hotspot beside its own Wi-Fi."
+                    WifiLinkInfo.State.UNKNOWN -> UNKNOWN_STATE
+                }
         }
+
+    private const val UNKNOWN_STATE = "The adapter's Wi-Fi state is new to this Carlink."
 
     /** One line when the hotspot and the adapter's own Wi-Fi are on different channels; null when they aren't. */
     fun channelLine(info: WifiLinkInfo): String? =
@@ -203,11 +218,15 @@ internal object WifiLinkText {
             "The hotspot is on channel ${info.channel}, the adapter's own Wi-Fi on ${info.apChannel}. One radio serves both, so CarPlay may slow down."
         }
 
-    /** Why the last look on Wi-Fi found nothing. */
+    /**
+     * Why the hotspot link's last look found nothing. The head unit has to be on the hotspot itself: on the adapter's own
+     * Wi-Fi (a network it joined for the AP link) it finds nothing, since the adapter listens on the hotspot only.
+     */
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
-            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network."
-            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer on Wi-Fi."
+            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the iPhone's hotspot in the car's Wi-Fi settings."
+            WifiBoxSearch.Why.NO_ANSWER ->
+                "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the iPhone's hotspot, not on the adapter's own Wi-Fi."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Send the hotspot again."
         }
 

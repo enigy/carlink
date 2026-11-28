@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.NetworkWifi
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SignalWifiConnectedNoInternet4
 import androidx.compose.material.icons.filled.Wifi
@@ -37,12 +38,14 @@ import androidx.compose.ui.unit.sp
 import com.carlink.CarlinkManager
 import com.carlink.link.AdapterLink
 import com.carlink.link.ApBand
+import com.carlink.link.HeadUnitWifi
 import com.carlink.link.LinkMode
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
+import com.carlink.ocbm.WifiLinkInfo
 import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.DialogWeight
 import kotlinx.coroutines.Dispatchers
@@ -54,14 +57,16 @@ import kotlinx.coroutines.withContext
 private const val INFO_POLL_MS = 3_000L
 
 /**
- * Settings › Adapter Config › Adapter connection (the Wi-Fi link plan of 23 Nov, and its ADDENDUM 24): Wi-Fi, USB direct
- * or USB bridge. Wi-Fi is the AP link: the head unit joins the adapter's own Wi-Fi network. Its set-up sends this head
- * unit's link key and the band picked here to the adapter over whatever session Carlink has
- * ([com.carlink.link.WifiLinkSetup.sendAp]), or with none over the adapter's set-up network, and shows the name and
- * password of the adapter's Wi-Fi with the steps to join it in the car's Wi-Fi settings. Offered whether or not an adapter
- * is connected (addendum 1: a driver with no bridge has no session to read the capability from); the adapter's capability
- * is checked once there is a session. Set-up and the password are for parked. A driver who never chose Wi-Fi sees the
- * choice and its line, as before, and nothing else.
+ * Settings › Adapter Config › Adapter connection (the Wi-Fi link plan of 23 Nov, its ADDENDUM 24, and round 3): Wi-Fi, USB
+ * direct or USB bridge. Wi-Fi has two modes, side by side ([LinkModeRow]), and a new set-up picks neither: the iPhone's
+ * hotspot, which the adapter and the head unit both join ([HotspotSetUp]: the hotspot's name and password, sent hashed),
+ * or the adapter's own Wi-Fi, which the head unit joins ([AdapterWifiSetUp]: the band, then the network's name and
+ * password with the steps to join it). Either set-up goes to the adapter over whatever session Carlink has
+ * ([com.carlink.link.WifiLinkSetup]), or with none over the adapter's set-up network; set up in one mode, the other's
+ * set-up replaces it on both sides. Offered whether or not an adapter is connected (addendum 1: a driver with no bridge
+ * has no session to read the capability from); the adapter's capability is checked once there is a session. Typing,
+ * set-ups and the password are for parked. A driver who never chose Wi-Fi sees the choice and its line, as before, and
+ * nothing else.
  */
 @Composable
 internal fun WifiLinkGroup(
@@ -94,7 +99,24 @@ internal fun WifiLinkGroup(
         )
         if (settings.wifiChosen) {
             GroupDivider()
-            AdapterWifiSetUp(carlinkManager, live, settings, busy, outcome) { outcome = it }
+            LinkModeRow(settings) {
+                // A line about the other mode's last set-up would read as this one's.
+                if (it != settings.modeChoice) outcome = null
+                carlinkManager.wifiLink.pickMode(it)
+                val linked = settings.linkedMode
+                logInfo("[UI_ACTION] Wi-Fi link mode: ${it.code}${if (linked != null && it != linked) " (set up: ${linked.code})" else ""}", tag = "UI")
+            }
+            when (settings.modeChoice) {
+                LinkMode.HOTSPOT -> {
+                    GroupDivider()
+                    HotspotSetUp(carlinkManager, live, settings, busy, outcome) { outcome = it }
+                }
+                LinkMode.AP -> {
+                    GroupDivider()
+                    AdapterWifiSetUp(carlinkManager, live, settings, busy, outcome) { outcome = it }
+                }
+                null -> Unit
+            }
         }
         if (settings.keyStored) {
             GroupDivider()
@@ -108,8 +130,28 @@ internal fun WifiLinkGroup(
 }
 
 /**
- * The AP link (ADDENDUM 24): what it is, the band, Set up, then the adapter's network to join and what the adapter and
- * the last search say; with no session to set up through, the adapter's own set-up network.
+ * The Wi-Fi link's two modes side by side, and what the one shown means ([LinkModeText.modeLine]). With none picked yet
+ * (a new set-up), neither shows as chosen and neither section opens: the driver picks. A pick sends nothing.
+ */
+@Composable
+internal fun LinkModeRow(
+    settings: WifiLinkSettings,
+    onPick: (LinkMode) -> Unit,
+) {
+    ChoiceSetting(
+        title = LinkModeText.TITLE,
+        options = LinkMode.CHOICES,
+        selected = settings.modeChoice,
+        onSelect = onPick,
+        subtitle = LinkModeText.modeLine(settings),
+        icon = Icons.Default.NetworkWifi,
+    )
+}
+
+/**
+ * The AP link (ADDENDUM 24): the band (a choice only where this head unit has 5 GHz), Set up, then the adapter's network
+ * to join and what the adapter and the last search say; with no session to set up through, the adapter's own set-up
+ * network.
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -122,31 +164,29 @@ private fun AdapterWifiSetUp(
     onOutcome: (String?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val info by carlinkManager.wifiSetup.info.collectAsState()
     val miss by carlinkManager.wifiMiss.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     val adapterInfo = info.takeIf { live.box.adapterConnected }
+    // Some head units see 2.4 GHz only: 5 GHz is offered only where Android reports it (round 2's contract).
+    val fiveGhz = remember { HeadUnitWifi.fiveGhz(context) }
+    val band = ApBand.toSend(settings.band, fiveGhz)
     var askBand by remember { mutableStateOf(false) }
-    Intro(ApLinkText.TITLE, ApLinkText.BODY)
-    ChoiceSetting(
-        title = ApLinkText.BAND_TITLE,
-        options = ApBand.entries,
-        selected = settings.band,
-        onSelect = {
-            carlinkManager.wifiLink.setBand(it)
-            logInfo("[UI_ACTION] Adapter Wi-Fi band: ${it.code}", tag = "UI")
-        },
-        subtitle = ApLinkText.bandLine(settings, adapterInfo),
-        icon = Icons.Default.Router,
-    )
+    BandRow(settings, adapterInfo, fiveGhz) {
+        carlinkManager.wifiLink.setBand(it)
+        logInfo("[UI_ACTION] Adapter Wi-Fi band: ${it.code}", tag = "UI")
+    }
     GroupDivider()
     val blocked = ApLinkText.blocked(live.wifiLinkSupported)
     val setUp = {
         onOutcome(null)
+        // Worked out before the send, from what the adapter and this head unit hold now.
+        val change = ApLinkText.Change(fromHotspot = settings.hotspotLink, movesTo = band.takeIf { ApBandText.movesBand(it, adapterInfo) })
         scope.launch {
-            val sent = carlinkManager.wifiSetup.sendAp(settings.band)
-            onOutcome(ApLinkText.sentLine(sent, adapterInfo))
-            logInfo("[UI_ACTION] Adapter Wi-Fi set up: $sent", tag = "UI")
+            val sent = carlinkManager.wifiSetup.sendAp(band)
+            onOutcome(ApLinkText.sentLine(sent, adapterInfo, change))
+            logInfo("[UI_ACTION] Adapter Wi-Fi set up on ${band.code}: $sent (5 GHz on this head unit: $fiveGhz)", tag = "UI")
         }
     }
     SettingRow(
@@ -155,21 +195,20 @@ private fun AdapterWifiSetUp(
         icon = Icons.Default.WifiTethering,
     ) {
         RowAction(ApLinkText.SET_UP_ACTION, enabled = !busy && blocked == null && live.parked, onClick = {
-            if (ApLinkText.movesBand(settings, adapterInfo)) askBand = true else setUp()
+            if (ApBandText.movesBand(band, adapterInfo)) askBand = true else setUp()
         })
     }
     if (settings.apLink) {
-        val context = LocalContext.current
         JoinCard(settings, live.parked, loadPassword = { carlinkManager.wifiLink.apPassword() }, openSettings = { WifiSettingsPage.open(context) })
     }
     StateLines(ApLinkText.stateLines(settings, adapterInfo, miss, linkedOver, live.bridgeInstalled))
     // M3: with no session to set up through, the adapter's own set-up network.
-    if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(carlinkManager, settings.band, enabled = live.parked && !busy)
+    if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(carlinkManager, band, enabled = live.parked && !busy)
     if (askBand) {
         CarlinkDialog(
-            title = ApLinkText.bandDialogTitle(settings.band),
-            text = ApLinkText.bandDialogText(settings.band),
-            confirmLabel = ApLinkText.BAND_CONFIRM,
+            title = ApBandText.dialogTitle(band),
+            text = ApBandText.dialogText(band),
+            confirmLabel = ApBandText.CONFIRM,
             weight = DialogWeight.CAUTION,
             icon = Icons.Default.Router,
             onConfirm = {
@@ -181,18 +220,29 @@ private fun AdapterWifiSetUp(
     }
 }
 
-/** A heading and its words, as the hotspot link's fields had them. */
+/**
+ * The adapter Wi-Fi's band: a choice of the bands this head unit's Wi-Fi has ([ApBand.offered]); where it has 2.4 GHz only,
+ * the same row with no choice, saying so.
+ */
 @Composable
-private fun Intro(
-    title: String,
-    body: String,
+private fun BandRow(
+    settings: WifiLinkSettings,
+    adapterInfo: WifiLinkInfo?,
+    fiveGhz: Boolean,
+    onPick: (ApBand) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(title, style = SettingsStyle.RowTitle)
-        Text(body, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val line = ApBandText.bandLine(settings, adapterInfo, fiveGhz)
+    if (fiveGhz) {
+        ChoiceSetting(
+            title = ApBandText.TITLE,
+            options = ApBand.offered(fiveGhz),
+            selected = settings.band,
+            onSelect = onPick,
+            subtitle = line,
+            icon = Icons.Default.Router,
+        )
+    } else {
+        SettingRow(title = ApBandText.TITLE, subtitle = line, icon = Icons.Default.Router)
     }
 }
 
