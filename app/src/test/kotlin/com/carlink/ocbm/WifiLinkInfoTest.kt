@@ -47,6 +47,28 @@ class WifiLinkInfoTest {
     }
 
     @Test
+    fun `the three objects of round 3, byte for byte as the adapter side writes them`() {
+        // notes/ocbm.md, ROUND 3 CONTRACT: no link, a hotspot stored (v1), mode ap (v2), each the last key of the object.
+        val off = WifiLinkInfo.parse(info("""{"mode":"off","state":"off","channel":0,"ap_channel":36}"""))!!
+        assertEquals(WifiLinkInfo(WifiLinkInfo.State.OFF, 0, 36, WifiLinkInfo.Mode.OFF), off)
+        val hotspot = WifiLinkInfo.parse(info("""{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}"""))!!
+        assertEquals(WifiLinkInfo(WifiLinkInfo.State.JOINED, 6, 6, WifiLinkInfo.Mode.HOTSPOT), hotspot)
+        assertFalse("the hotspot object carries no trial", hotspot.bandPending)
+        assertEquals(WifiLinkInfo.State.UNSUPPORTED, WifiLinkInfo.parse(info("""{"mode":"hotspot","state":"unsupported","channel":0,"ap_channel":6}"""))?.state)
+        val ap = WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","ap_band":"5","ap_channel":36,"band_pending":true}"""))!!
+        assertEquals(WifiLinkInfo(WifiLinkInfo.State.UP, 0, 36, WifiLinkInfo.Mode.AP, "5", bandPending = true), ap)
+    }
+
+    @Test
+    fun `a band change on trial is read only from the AP link's object, and only as a JSON true`() {
+        assertFalse(WifiLinkInfo.parse(info("""{"mode":"ap","state":"linked","ap_band":"2.4","ap_channel":6,"band_pending":false}"""))!!.bandPending)
+        assertFalse("round 1's object, no key", WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","ap_band":"2.4","ap_channel":6}"""))!!.bandPending)
+        assertFalse("not a boolean", WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","ap_band":"5","ap_channel":36,"band_pending":"true"}"""))!!.bandPending)
+        assertFalse("not a boolean", WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","ap_band":"5","ap_channel":36,"band_pending":1}"""))!!.bandPending)
+        assertFalse("another mode's object", WifiLinkInfo.parse(info("""{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6,"band_pending":true}"""))!!.bandPending)
+    }
+
+    @Test
     fun `an adapter from before ADDENDUM 24 names no mode, and a band or mode this Carlink doesn't know reads as such`() {
         assertNull(WifiLinkInfo.parse(info("""{"state":"joined","channel":36,"ap_channel":36}"""))!!.mode)
         val odd = WifiLinkInfo.parse(info("""{"mode":"mesh","state":"up","ap_band":"6","ap_channel":5}"""))!!

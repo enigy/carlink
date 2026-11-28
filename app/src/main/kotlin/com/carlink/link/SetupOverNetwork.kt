@@ -24,9 +24,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * when the driver says they match sends CT_HELLO and the set-up, through the same [WifiLinkSetup] as any session. Then it
  * lets the network go.
  *
- * Since the plan's ADDENDUM 24 the set-up is the AP link's ([runAp]): the adapter answers with its own Wi-Fi's name and
- * password, which Settings shows, and the driver joins that network in the car's Wi-Fi settings, where the Wi-Fi search
- * finds the adapter at the gateway. The hotspot link's set-up ([run]) is kept working, and no longer offered.
+ * Either mode's set-up, the driver's pick: the AP link's ([runAp]), whose answer names the adapter's own Wi-Fi, which
+ * Settings shows and the driver joins in the car's Wi-Fi settings, where the Wi-Fi search finds the adapter at the
+ * gateway; or the hotspot link's ([run], round 1's), after which the adapter joins the iPhone's hotspot and the search
+ * finds it there by its advert.
  */
 class SetupOverNetwork(
     private val port: Port,
@@ -94,6 +95,9 @@ class SetupOverNetwork(
 
         /** The link ended while the driver was asked: nothing was sent. */
         LINK_LOST,
+
+        /** The adapter's firmware doesn't take this mode at all ([WifiLinkSetup.Sent.MODE_NOT_SUPPORTED]). */
+        MODE_NOT_SUPPORTED,
     }
 
     /** How the question ended; [result] is what the set-up then ends in, null to go on. */
@@ -131,7 +135,7 @@ class SetupOverNetwork(
     /** The AP link: join, exchange, ask, send the link key and [band], and let the network go. */
     suspend fun runAp(band: ApBand): Result = runWith { it.sendAp(band) }
 
-    /** The hotspot link, no longer offered: join, exchange, ask, send [ssid] and [password] (checked by the caller), let go. */
+    /** The hotspot link: join, exchange, ask, send [ssid] and [password] (checked by the caller), let go. */
     suspend fun run(
         ssid: String,
         password: String,
@@ -237,6 +241,7 @@ class SetupOverNetwork(
             WifiLinkSetup.Sent.NO_SESSION -> Result.NO_ADAPTER
             WifiLinkSetup.Sent.BUSY -> Result.BUSY
             WifiLinkSetup.Sent.KEY_STORE -> Result.KEY_STORE
+            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> Result.MODE_NOT_SUPPORTED
         }
     }
 

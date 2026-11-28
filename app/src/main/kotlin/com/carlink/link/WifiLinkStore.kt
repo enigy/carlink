@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * How Carlink reaches the adapter (Settings › Adapter Config › Adapter connection), in the order Settings lists them.
  * Persisted by [code], never ordinal.
  *
- * - Wi-Fi: the link over Wi-Fi ([com.carlink.ocbm.WifiBulkTransport]); since the plan's ADDENDUM 24 the head unit joins
- *   the adapter's own Wi-Fi ([LinkMode.AP]).
+ * - Wi-Fi: the link over Wi-Fi ([com.carlink.ocbm.WifiBulkTransport]), in one of two modes ([LinkMode]): the head unit
+ *   and the adapter on the iPhone's hotspot, or the head unit on the adapter's own Wi-Fi.
  * - USB direct: Carlink opens the adapter itself, where Android lets it ([com.carlink.ocbm.UsbDirectTransport]).
  * - USB bridge: through the sideloaded USB bridge, the way Carlink has always reached it, and the default; code "usb",
  *   as before. With no bridge installed it asks Android for the adapter itself too (the owner, 24 Nov).
@@ -36,22 +36,33 @@ enum class AdapterLink(
     }
 }
 
-/** How the head unit and the adapter meet on Wi-Fi. Persisted by [code]. */
+/**
+ * How the head unit and the adapter meet on Wi-Fi (Settings › Adapter Config › Adapter connection › Wi-Fi link). Both are
+ * offered since round 3 (the owner, 28 Nov: "restore the client program and bench the original hotspot design"), and a
+ * new set-up picks neither by itself. Persisted by [code], never ordinal.
+ */
 enum class LinkMode(
     val code: String,
-) {
+    override val label: String,
+) : Labelled {
     /**
      * The plan's ADDENDUM 24 (the owner, 27 Nov): the head unit joins the adapter's own Wi-Fi network, the one the iPhone's
-     * CarPlay uses, and finds the adapter at its gateway. The only mode Carlink's Settings set up.
+     * CarPlay uses, and finds the adapter at its gateway. No hotspot needed; the head unit has no internet over it.
      */
-    AP("ap"),
+    AP("ap", "Adapter's Wi-Fi"),
 
-    /** Before ADDENDUM 24: the adapter and the head unit both join the phone's hotspot. Kept working, no longer offered. */
-    HOTSPOT("hotspot"),
+    /**
+     * The original design: the adapter and the head unit both join the iPhone's Personal Hotspot (2.4 GHz, Maximize
+     * Compatibility), and Carlink finds the adapter there by its mDNS advert. The head unit keeps the hotspot's internet.
+     */
+    HOTSPOT("hotspot", "iPhone's hotspot"),
     ;
 
     companion object {
         fun fromCode(code: String?): LinkMode? = entries.find { it.code == code }
+
+        /** The choice in Settings' order: the original design first. */
+        val CHOICES = listOf(HOTSPOT, AP)
     }
 }
 
@@ -69,6 +80,9 @@ enum class ApBand(
     GHZ_5("5", "5 GHz", WifiLinkProvisioning.BAND_5),
     ;
 
+    /** The band the adapter's Wi-Fi goes back to when a change to this one fails its trial: with two bands, the other. */
+    val other: ApBand get() = if (this == GHZ_2_4) GHZ_5 else GHZ_2_4
+
     companion object {
         /** Many head units, the owner's included, see only 2.4 GHz (ADDENDUM 24 item 4). */
         val DEFAULT = GHZ_2_4
@@ -77,14 +91,27 @@ enum class ApBand(
 
         /** The band [code] names (MGMT_INFO's `ap_band`), or null for none this Carlink knows. */
         fun ofCode(code: String?): ApBand? = entries.find { it.code == code }
+
+        /**
+         * The bands Settings offers on this head unit: 5 GHz only where Android reports it ([HeadUnitWifi.fiveGhz]); some
+         * head units see 2.4 GHz networks only, and the adapter's Wi-Fi on 5 GHz would be out of their sight.
+         */
+        fun offered(fiveGhz: Boolean): List<ApBand> = if (fiveGhz) entries else listOf(GHZ_2_4)
+
+        /** The band a set-up sends: the driver's [picked] one where it is offered here, else 2.4 GHz. */
+        fun toSend(
+            picked: ApBand,
+            fiveGhz: Boolean,
+        ): ApBand = if (picked in offered(fiveGhz)) picked else GHZ_2_4
     }
 }
 
 /**
- * What Carlink knows about the adapter's Wi-Fi link: the connection the driver chose, the link's mode, whether a link key
- * is held, and the address the adapter answered on last, which is tried first. On the AP link: the band the driver picked
- * and the adapter's network name (its password is kept only sealed, [WifiLinkStore.apPassword]). On the hotspot link: the
- * hotspot the adapter was told to join (its name only: the password is hashed and sent, never kept).
+ * What Carlink knows about the adapter's Wi-Fi link: the connection the driver chose, the link's mode and the one the driver
+ * picked next, whether a link key is held, and the address the adapter answered on last, which is tried first. On the AP
+ * link: the band the driver picked and the adapter's network name (its password is kept only sealed,
+ * [WifiLinkStore.apPassword]). On the hotspot link: the hotspot the adapter was told to join (its name only: the password
+ * is hashed and sent, never kept).
  */
 data class WifiLinkSettings(
     val link: AdapterLink = AdapterLink.DEFAULT,
@@ -104,12 +131,42 @@ data class WifiLinkSettings(
     val apName: String = "",
     /** That network's password is kept here, sealed by the Android Keystore. */
     val apPasswordKept: Boolean = false,
+    /**
+     * The mode the driver picked in Settings for the next set-up; null until they pick one. Nothing is sent for a pick: the
+     * set-up sends it. Cleared by a set-up the adapter took (its mode is then the one shown) and by Remove.
+     */
+    val pickedMode: LinkMode? = null,
 ) {
     /** The adapter took a key this head unit can still read, for its own Wi-Fi or a hotspot. */
     val setUp: Boolean get() = keyStored && !keyUnreadable && (mode == LinkMode.AP || ssid.isNotEmpty())
 
+    /** The mode of the link that is set up; null with none. A set-up that names a hotspot and no mode is the hotspot link. */
+    val linkedMode: LinkMode?
+        get() =
+            when {
+                !setUp -> null
+                mode == LinkMode.AP -> LinkMode.AP
+                else -> LinkMode.HOTSPOT
+            }
+
     /** Set up on the AP link: the head unit joins the adapter's own Wi-Fi. */
-    val apLink: Boolean get() = setUp && mode == LinkMode.AP
+    val apLink: Boolean get() = linkedMode == LinkMode.AP
+
+    /** Set up on the hotspot link: the adapter and the head unit join the iPhone's hotspot. */
+    val hotspotLink: Boolean get() = linkedMode == LinkMode.HOTSPOT
+
+    /**
+     * The mode Settings shows chosen: the driver's pick, else the one the adapter was set up in (also when this head unit
+     * can no longer read its key, so that mode's set-up shows to be done again). Null before either: a new set-up offers
+     * both modes and picks neither (the owner's rule for round 3).
+     */
+    val modeChoice: LinkMode? get() = pickedMode ?: linkedMode ?: mode
+
+    /**
+     * The driver picked the other mode than the link that is set up. Until that one's set-up is taken (its request
+     * replaces the link on the adapter, and here), Carlink keeps connecting over the link it has.
+     */
+    val switching: Boolean get() = linkedMode != null && modeChoice != linkedMode
 
     val wifiChosen: Boolean get() = link == AdapterLink.WIFI
 
@@ -152,6 +209,7 @@ interface LinkKeySealer {
  * key and the adapter's Wi-Fi password are kept only sealed ([LinkKeySealer]), never in plain preferences, and are opened
  * only when Carlink connects or sends the key ([linkKey]) and when Settings shows the password ([apPassword]).
  */
+@Suppress("TooManyFunctions") // one writer per kept setting (road, band, pick, each mode's set-up, address, Remove), and the Keystore's reads
 class WifiLinkStore internal constructor(
     context: Context,
     private val sealer: LinkKeySealer,
@@ -175,6 +233,7 @@ class WifiLinkStore internal constructor(
                     band = ApBand.fromCode(prefs.getString(KEY_BAND, null)),
                     apName = prefs.getString(KEY_AP_NAME, null).orEmpty(),
                     apPasswordKept = prefs.contains(KEY_AP_PASSWORD_SEALED),
+                    pickedMode = LinkMode.fromCode(prefs.getString(KEY_PICKED_MODE, null)),
                 )
             },
         )
@@ -196,6 +255,17 @@ class WifiLinkStore internal constructor(
         if (band == state.value.band) return
         prefs.edit().putString(KEY_BAND, band.code).apply()
         state.value = state.value.copy(band = band)
+    }
+
+    /**
+     * The mode the driver picked in Settings ([WifiLinkSettings.pickedMode]). Nothing changes on the adapter, nor in how
+     * Carlink connects: the link already set up stays until the picked mode's set-up is taken.
+     */
+    @Synchronized
+    fun pickMode(mode: LinkMode) {
+        if (mode == state.value.pickedMode) return
+        prefs.edit().putString(KEY_PICKED_MODE, mode.code).apply()
+        state.value = state.value.copy(pickedMode = mode)
     }
 
     /**
@@ -236,7 +306,9 @@ class WifiLinkStore internal constructor(
 
     /**
      * The adapter took [key] and the hotspot [ssid] (the hotspot link): keep both (the key sealed). The last address and
-     * anything of the AP link are forgotten. False, with nothing kept, when the Keystore couldn't seal it.
+     * anything of the AP link (its network's name and password) are forgotten, so nothing of a link the adapter no longer
+     * has is tried again; the driver's pick of a mode gives way to this one. False, with nothing kept, when the Keystore
+     * couldn't seal it.
      */
     @Synchronized
     fun setUp(
@@ -255,6 +327,7 @@ class WifiLinkStore internal constructor(
             .remove(KEY_UNREADABLE)
             .remove(KEY_LAST_HOST)
             .remove(KEY_LAST_PORT)
+            .remove(KEY_PICKED_MODE)
             .apply()
         state.value =
             state.value.copy(
@@ -266,6 +339,7 @@ class WifiLinkStore internal constructor(
                 mode = LinkMode.HOTSPOT,
                 apName = "",
                 apPasswordKept = false,
+                pickedMode = null,
             )
         return true
     }
@@ -273,7 +347,8 @@ class WifiLinkStore internal constructor(
     /**
      * The adapter took [key] for the AP link on [band], and named its own Wi-Fi [network] (null when its answer didn't):
      * keep the key and the network's password sealed, its name and the band plain. The last address and any hotspot are
-     * forgotten. False, with nothing kept, when the Keystore couldn't seal either.
+     * forgotten; the driver's pick of a mode gives way to this one. False, with nothing kept, when the Keystore couldn't
+     * seal either.
      */
     @Synchronized
     fun setUpAp(
@@ -294,6 +369,7 @@ class WifiLinkStore internal constructor(
                 .remove(KEY_UNREADABLE)
                 .remove(KEY_LAST_HOST)
                 .remove(KEY_LAST_PORT)
+                .remove(KEY_PICKED_MODE)
         if (network != null && sealedPassword != null) {
             edit.putString(KEY_AP_NAME, network.ssid).putString(KEY_AP_PASSWORD_SEALED, sealedPassword)
         } else {
@@ -311,6 +387,7 @@ class WifiLinkStore internal constructor(
                 band = band,
                 apName = network?.ssid.orEmpty(),
                 apPasswordKept = sealedPassword != null,
+                pickedMode = null,
             )
         return true
     }
@@ -344,8 +421,8 @@ class WifiLinkStore internal constructor(
     }
 
     /**
-     * Remove: the key, the mode, the adapter's network and password (or the hotspot), the band and the address go, and the
-     * connection is USB bridge again, the default.
+     * Remove: the key, the mode and the driver's pick of one, the adapter's network and password (or the hotspot), the band
+     * and the address go, and the connection is USB bridge again, the default.
      */
     @Synchronized
     fun forget() {
@@ -360,6 +437,7 @@ class WifiLinkStore internal constructor(
             .remove(KEY_BAND)
             .remove(KEY_AP_NAME)
             .remove(KEY_AP_PASSWORD_SEALED)
+            .remove(KEY_PICKED_MODE)
             .putString(KEY_LINK, AdapterLink.DEFAULT.code)
             .apply()
         state.value = WifiLinkSettings(link = AdapterLink.DEFAULT)
@@ -378,6 +456,7 @@ class WifiLinkStore internal constructor(
         private const val KEY_BAND = "ap_band"
         private const val KEY_AP_NAME = "ap_name"
         private const val KEY_AP_PASSWORD_SEALED = "ap_password_sealed_v1"
+        private const val KEY_PICKED_MODE = "picked_mode"
 
         @Volatile private var instance: WifiLinkStore? = null
 

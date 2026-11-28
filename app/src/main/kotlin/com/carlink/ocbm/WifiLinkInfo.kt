@@ -3,16 +3,18 @@ package com.carlink.ocbm
 import org.json.JSONObject
 
 /**
- * MGMT_INFO's `"wifi_link"` object (the Wi-Fi link plan, contract item 5, and its ADDENDUM 24 item 9): the link's mode,
- * where it stands, and the channel (and, on the AP link, the band) of the adapter's own Wi-Fi. It holds no network name,
- * key or address. An adapter without the Wi-Fi link sends no such object.
+ * MGMT_INFO's `"wifi_link"` object (the Wi-Fi link plan, contract item 5, its ADDENDUM 24 item 9, and notes/ocbm.md's
+ * ROUND 2 and ROUND 3 contracts): the link's mode, where it stands, and the channel (and, on the AP link, the band and a
+ * band change on trial) of the adapter's own Wi-Fi. It holds no network name, key or address. An adapter without the
+ * Wi-Fi link sends no such object. One of three, each byte for byte a round's:
  *
  * ```json
- * "wifi_link": {"mode": "ap", "state": "off" | "up" | "linked", "ap_band": "2.4" | "5", "ap_channel": 6}
- * "wifi_link": {"mode": "hotspot", "state": "off" | "joining" | "joined" | "linked", "channel": 149, "ap_channel": 36}
+ * "wifi_link": {"mode": "off", "state": "off", "channel": 0, "ap_channel": 36}
+ * "wifi_link": {"mode": "hotspot", "state": "joining" | "joined" | "linked" | "unsupported", "channel": 6, "ap_channel": 6}
+ * "wifi_link": {"mode": "ap", "state": "off" | "up" | "linked", "ap_band": "2.4" | "5", "ap_channel": 6, "band_pending": false}
  * ```
  *
- * An adapter from before ADDENDUM 24 sends the second form without `mode` ([mode] null).
+ * An adapter from before ADDENDUM 24 sends the hotspot form without `mode` ([mode] null).
  */
 data class WifiLinkInfo(
     val state: State,
@@ -24,6 +26,12 @@ data class WifiLinkInfo(
     val mode: Mode? = null,
     /** The band of the adapter's own Wi-Fi on the AP link: `"2.4"` or `"5"`; null when not said, or not one of those. */
     val apBand: String? = null,
+    /**
+     * The AP link's band change is on trial (`band_pending`, round 2): unless a Wi-Fi host links on [apBand] within 3
+     * minutes of the change, the adapter puts its Wi-Fi back on the other band by itself. False when not said: the hotspot
+     * and no-link objects carry no such key, and only a JSON `true` in the AP link's object counts.
+     */
+    val bandPending: Boolean = false,
 ) {
     enum class Mode(
         val code: String,
@@ -89,6 +97,7 @@ data class WifiLinkInfo(
                 apChannel = o.optInt("ap_channel", 0).coerceAtLeast(0),
                 mode = mode,
                 apBand = o.optString("ap_band").takeIf { it in BANDS },
+                bandPending = mode == Mode.AP && o.opt("band_pending") == true,
             )
         }
 

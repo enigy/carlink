@@ -111,6 +111,7 @@ internal object WifiLinkText {
             WifiLinkSetup.Sent.BUSY -> "Already sending."
             WifiLinkSetup.Sent.KEY_STORE -> "This head unit couldn't read or keep its Wi-Fi key just now. Try again."
             WifiLinkSetup.Sent.NO_STATION -> "This adapter's radio can't join a hotspot beside its own Wi-Fi, so it has no Wi-Fi link. Use USB."
+            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support the iPhone's hotspot. Update it, or use the adapter's Wi-Fi."
         }
 
     const val SETUP_NETWORK_TITLE = "Set up over the adapter's Wi-Fi"
@@ -155,6 +156,7 @@ internal object WifiLinkText {
             SetupOverNetwork.Result.NOT_CONFIRMED -> "No answer in time, so nothing was sent. $SET_UP_AGAIN"
             SetupOverNetwork.Result.NO_MATCH -> "Nothing was sent: another adapter or network answered. Try again closer to your adapter."
             SetupOverNetwork.Result.LINK_LOST -> "The link to the adapter dropped, so nothing was sent. $SET_UP_AGAIN"
+            SetupOverNetwork.Result.MODE_NOT_SUPPORTED -> sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, ssid)
         }
 
     private const val SET_UP_AGAIN = "Tap Set up again within 10 minutes of the adapter's power-up."

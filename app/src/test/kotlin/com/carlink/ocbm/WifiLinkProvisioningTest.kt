@@ -8,11 +8,46 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * MGMT_WIFI_LINK's body, laid out as ocbmd parses it, and the WPA key pinned by IEEE 802.11i's test vectors; v2 (the AP
- * link) and its answer, pinned by the ADDENDUM 24 wire proposal's vectors.
+ * MGMT_WIFI_LINK's body, laid out as ocbmd parses it, and the WPA key pinned by IEEE 802.11i's test vectors; v1 (the hotspot
+ * link) byte for byte the adapter side's round-3 vectors (notes/ocbm.md, ROUND 3 CONTRACT); v2 (the AP link) and its
+ * answer, pinned by the ADDENDUM 24 wire proposal's vectors.
  */
 class WifiLinkProvisioningTest {
     private val key = ByteArray(32) { 0x11 }
+
+    // ---- v1, the hotspot link: round 1's bytes, restored in round 3 ----
+
+    @Test
+    fun `v1's layout is byte for byte the adapter side's round 3 vector`() {
+        // key 0x11 x32, ssid "example-hotspot", psk the 64 characters "0123456789abcdef" x4: 115 bytes with the verb.
+        val expected = hex("0e01" + "11".repeat(32) + "0f6578616d706c652d686f7473706f7440" + "30313233343536373839616263646566".repeat(4))
+        val sent =
+            byteArrayOf(Ocbm.MGMT_WIFI_LINK) +
+                WifiLinkProvisioning.hotspotBody(key, "example-hotspot".toByteArray(), "0123456789abcdef".repeat(4).toByteArray())
+        assertEquals(115, sent.size)
+        assertArrayEquals(expected, sent)
+        // The key-only form (the bench's "key, no hotspot", 36 bytes): the same layout with both lengths 0. Carlink never sends it.
+        assertArrayEquals(
+            hex("0e01" + "11".repeat(32) + "0000"),
+            byteArrayOf(Ocbm.MGMT_WIFI_LINK) + WifiLinkProvisioning.hotspotBody(key, ByteArray(0), ByteArray(0)),
+        )
+    }
+
+    @Test
+    fun `v1 as Carlink sends it, the password hashed on the head unit, byte for byte`() {
+        // Python's hashlib.pbkdf2_hmac("sha1", b"example-pass", b"example-hotspot", 4096, 32), as 64 lower-case hex digits.
+        val psk = "be4cbfcacec4b51114dc535b98afb2ca9a6e97c2d6f29af8d82e2f5769b06cac"
+        assertEquals(psk, WifiLinkProvisioning.wpaPsk("example-pass", "example-hotspot"))
+        val expected = hex("0e01" + "11".repeat(32) + "0f6578616d706c652d686f7473706f7440" + psk.toByteArray().toHex())
+        val sent = byteArrayOf(Ocbm.MGMT_WIFI_LINK) + WifiLinkProvisioning.body(key, "example-hotspot", "example-pass")
+        assertArrayEquals(expected, sent)
+        assertFalse("the password itself is never in the request", String(sent, Charsets.ISO_8859_1).contains("example-pass"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `v1's layout refuses a name longer than a Wi-Fi network's`() {
+        WifiLinkProvisioning.hotspotBody(key, ByteArray(33), ByteArray(64))
+    }
 
     @Test
     fun `the WPA key matches IEEE 802_11i's test vectors`() {
@@ -97,6 +132,10 @@ class WifiLinkProvisioningTest {
         val refused = WifiLinkProvisioning.answer(byteArrayOf(Ocbm.MGMT_ACK, Ocbm.MGMT_WIFI_LINK, 1))!!
         assertEquals(1, refused.status)
         assertNull(refused.network)
+        // Round 2's firmware answers a v1 with status 2 (its hotspot mode retired): read as such, with no network.
+        val retired = WifiLinkProvisioning.answer(hex("820e02"))!!
+        assertEquals(WifiLinkProvisioning.STATUS_MODE_UNSUPPORTED, retired.status)
+        assertNull(retired.network)
         // A refusal with a tail is still a refusal, and its tail is not read.
         assertNull(WifiLinkProvisioning.answer(ack(1, "CarLink-0000", "example-pass"))!!.network)
         val bare = WifiLinkProvisioning.answer(byteArrayOf(Ocbm.MGMT_ACK, Ocbm.MGMT_WIFI_LINK, 0))!!

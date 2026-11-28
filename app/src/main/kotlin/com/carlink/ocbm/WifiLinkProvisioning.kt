@@ -8,18 +8,22 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * What MGMT_WIFI_LINK carries ([Ocbm.MGMT_WIFI_LINK]), the checks before Carlink sends it, and the adapter's answer.
- * Nothing here knows how the session reached the adapter. Two versions of the body (notes/carlink.md, "ADDENDUM 24 wire
- * proposal"):
+ * Nothing here knows how the session reached the adapter. Two versions of the body, one per mode, both offered in Settings
+ * since round 3 (notes/ocbm.md, "ROUND 3 CONTRACT"; v2 is notes/carlink.md's "ADDENDUM 24 wire proposal"):
  *
  * ```text
- * v2, the AP link (the head unit joins the adapter's own Wi-Fi; the only one Carlink's Settings send)
+ * v1, the hotspot link (the adapter and the head unit both join the iPhone's hotspot): round 1's bytes
+ *   request [MGMT_WIFI_LINK][ver 1][link key 32][ssid_len u8][ssid][psk_len u8][psk]
+ *   answer  [MGMT_ACK][MGMT_WIFI_LINK][status]
+ * v2, the AP link (the head unit joins the adapter's own Wi-Fi)
  *   request [MGMT_WIFI_LINK][ver 2][link key 32][band u8]                       band 0x02 = 2.4 GHz, 0x05 = 5 GHz
  *   answer  [MGMT_ACK][MGMT_WIFI_LINK][0][ssid_len u8][ssid][pass_len u8][pass] the adapter's own network ([network])
  *           [MGMT_ACK][MGMT_WIFI_LINK][1]                                       refused, nothing changed
- * v1, the hotspot link (both join the phone's hotspot; kept, no longer offered)
- *   request [MGMT_WIFI_LINK][ver 1][link key 32][ssid_len u8][ssid][psk_len u8][psk]
- *   answer  [MGMT_ACK][MGMT_WIFI_LINK][status]
  * ```
+ *
+ * Status 0 = taken; any other = refused, nothing changed on the adapter. 2 ([STATUS_MODE_UNSUPPORTED]) comes only from
+ * round 2's firmware, which retired the hotspot mode and answers every v1 so. Either version sent while the adapter holds
+ * the other mode replaces its link (hotspot -> ap, ap -> hotspot: the contract's "Mode changes", no other bytes).
  *
  * v1: the phone hotspot's password is hashed here, on the head unit, into the WPA key ([wpaPsk]), and that hash is all
  * the adapter gets: the password itself is sent nowhere and kept nowhere. psk = the WPA key as 64 lower-case hex digits;
@@ -42,6 +46,12 @@ object WifiLinkProvisioning {
 
     /** An answer's status byte: 0 = taken. */
     const val STATUS_OK = 0
+
+    /**
+     * Status 2: this adapter's firmware doesn't take the mode at all. Round 2's firmware answers every v1 so ("the hotspot
+     * mode retired": nothing stored, never taken again, so not worth a retry); a round-3 adapter never sends it.
+     */
+    const val STATUS_MODE_UNSUPPORTED = 2
 
     /** A raw WPA key in place of a passphrase: 64 hex digits. */
     private const val RAW_PSK_LEN = 64
@@ -123,8 +133,20 @@ object WifiLinkProvisioning {
     ): ByteArray {
         require(key.size == OcbwLink.KEY_LEN) { "a 32-byte link key" }
         problem(ssid, passphrase)?.let { throw IllegalArgumentException(it) }
-        val name = ssid.toByteArray(Charsets.UTF_8)
-        val psk = wpaPsk(passphrase, ssid).toByteArray(Charsets.US_ASCII)
+        return hotspotBody(key, ssid.toByteArray(Charsets.UTF_8), wpaPsk(passphrase, ssid).toByteArray(Charsets.US_ASCII))
+    }
+
+    /**
+     * v1's layout over the hotspot name's bytes and the psk's ([body] makes both, checked): split out so a test pins it
+     * byte for byte against the adapter side's vector, whose psk is not a hash of anything.
+     */
+    internal fun hotspotBody(
+        key: ByteArray,
+        name: ByteArray,
+        psk: ByteArray,
+    ): ByteArray {
+        require(key.size == OcbwLink.KEY_LEN) { "a 32-byte link key" }
+        require(name.size <= SSID_MAX_BYTES && psk.size <= RAW_PSK_LEN) { "a name of at most 32 bytes and a psk of at most 64" }
         return byteArrayOf(BODY_VERSION) + key + byteArrayOf(name.size.toByte()) + name + byteArrayOf(psk.size.toByte()) + psk
     }
 

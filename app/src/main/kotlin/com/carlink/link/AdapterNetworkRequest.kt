@@ -82,6 +82,13 @@ class AdapterNetworkRequest(
         private const val NO_INTERNET = 1
         private const val INTERNET = 2
 
+        /**
+         * Whether Carlink asks Android for the network: on the AP link, chosen and set up, only. On the hotspot link the head
+         * unit's Wi-Fi is the iPhone's hotspot, which has internet and is Android's to keep; a switch from the AP link to the
+         * hotspot lets the request go, so nothing of Carlink's keeps the head unit on the adapter's network.
+         */
+        fun wanted(s: WifiLinkSettings): Boolean = s.wifiActive && s.apLink
+
         /** Any Wi-Fi network, internet not required: the adapter's own network has none. */
         fun request(): NetworkRequest =
             NetworkRequest

@@ -817,8 +817,8 @@ class CarlinkManager(
         }
 
     /**
-     * The hotspot link's set-up over the adapter's set-up network, no longer offered by Settings (ADDENDUM 24): as
-     * [setUpApOverSetupNetwork], and on success look for the adapter on the phone's hotspot, where it goes next.
+     * The hotspot link's set-up over the adapter's set-up network (offered again in round 3): as [setUpApOverSetupNetwork],
+     * and on success look for the adapter on the phone's hotspot, where it goes next.
      */
     suspend fun setUpOverSetupNetwork(
         ssid: String,
@@ -2407,12 +2407,12 @@ class CarlinkManager(
 
     /**
      * The AP link's network, asked of Android for as long as the AP link is chosen and set up ([adapterNetwork]): from a
-     * set-up, a choice of Wi-Fi, or the start, until Remove or another choice. Off otherwise, and so for every driver who
-     * never chose Wi-Fi: nothing is asked and nothing is said.
+     * set-up, a choice of Wi-Fi, or the start, until Remove, another choice, or a switch to the hotspot link. Off
+     * otherwise, and so for every driver who never chose Wi-Fi: nothing is asked and nothing is said.
      */
     private suspend fun holdAdapterNetwork() {
         wifiLink.flow
-            .map { it.wifiActive && it.apLink }
+            .map { AdapterNetworkRequest.wanted(it) }
             .distinctUntilChanged()
             .collect { on -> if (on && !released) adapterNetwork.hold() else adapterNetwork.release() }
     }
