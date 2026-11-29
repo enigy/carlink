@@ -270,7 +270,8 @@ private fun CategoryPane(
         SettingsCategory.VEHICLE -> VehiclePane()
         SettingsCategory.TROUBLESHOOT -> TroubleshootPane(panes.carlinkManager, panes.live, connected = panes.connected)
         SettingsCategory.ADAPTER -> AdapterPane(panes.carlinkManager, panes.live)
-        SettingsCategory.ABOUT -> AboutPane()
+        // The adapter's status card is About's (owner, 28 Nov): read here, so it follows the live state as it did in Adapter Config.
+        SettingsCategory.ABOUT -> AboutPane(panes.carlinkManager.adapterName, panes.live.box)
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
     }
 }

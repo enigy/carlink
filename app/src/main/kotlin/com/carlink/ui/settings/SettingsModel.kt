@@ -26,7 +26,7 @@ data class ConnectedPhone(
     val device: CarlinkManager.DeviceInfo?,
 )
 
-/** The box's own status (CT_PROJ_MODE + CT_BOX_HEALTH) as the Adapter pane shows it. */
+/** The box's own status (CT_PROJ_MODE + CT_BOX_HEALTH) as About's adapter card shows it, and Adapter Config's line in the list. */
 data class BoxSnapshot(
     val adapterConnected: Boolean = false,
     val projectionMode: Byte = Ocbm.PM_NONE,
