@@ -22,12 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.carlink.CarlinkManager
+import com.carlink.link.HeadUnitWifi
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
@@ -37,12 +39,14 @@ import kotlinx.coroutines.launch
 
 /*
  * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join the
- * iPhone's Personal Hotspot): the hotspot's name and password, Send, and the set-up over the adapter's set-up network
- * that sends them. [WifiLinkGroup] shows it when the driver picks the iPhone's hotspot. Round 1's, with what round 3 adds:
- * the Wi-Fi link's mode named above it instead of here, and a send that replaces the AP link names the network to forget.
+ * iPhone's Personal Hotspot): the hotspot's band, the hotspot's name and password, Send, and the set-up over the adapter's
+ * set-up network that sends them. [WifiLinkGroup] shows it when the driver picks the iPhone's hotspot. Round 1's, with what
+ * round 3 adds: the Wi-Fi link's mode named above it instead of here, and a send that replaces the AP link names the network
+ * to forget; and since 28 Nov the band row ([HotspotBandRow]), which says the iPhone sets the band rather than asking every
+ * driver for Maximize Compatibility.
  */
 
-/** The hotspot's fields, Send, and what the adapter and the last search say. */
+/** The hotspot's band, its fields, Send, and what the adapter and the last search say. */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
 internal fun HotspotSetUp(
@@ -54,11 +58,15 @@ internal fun HotspotSetUp(
     onOutcome: (String?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val info by carlinkManager.wifiSetup.info.collectAsState()
     val miss by carlinkManager.wifiMiss.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     var ssid by remember(settings.ssid) { mutableStateOf(WifiLinkProvisioning.hotspotName(settings.ssid)) }
     var password by remember { mutableStateOf("") }
+    // The band is the iPhone's to set (the owner, 28 Nov); Android's word on 5 GHz only shapes the hint.
+    HotspotBandRow(fiveGhz = remember { HeadUnitWifi.fiveGhz(context) })
+    GroupDivider()
     HotspotFields(ssid, password, enabled = live.parked && !busy, onSsid = { ssid = it }, onPassword = { password = it })
     val name = ssid.trim()
     val problem = WifiLinkProvisioning.problem(name, password)

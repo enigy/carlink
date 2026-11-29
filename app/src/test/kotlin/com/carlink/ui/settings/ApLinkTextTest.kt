@@ -52,33 +52,15 @@ class ApLinkTextTest {
     }
 
     @Test
-    fun `the band line says what 2_4 GHz is for, and when the adapter runs another band, that a set-up moves it`() {
-        assertTrue(ApBandText.bandLine(ap, null, fiveGhz = true).startsWith("2.4 GHz works with most head units"))
-        assertTrue(ApBandText.bandLine(ap, apInfo("up", "2.4", 6), fiveGhz = true).startsWith("2.4 GHz"))
-        val picked5 = ap.copy(band = ApBand.GHZ_5)
-        assertEquals(
-            "The adapter's Wi-Fi is on 2.4 GHz now. Tap Set up again to move it to 5 GHz.",
-            ApBandText.bandLine(picked5, apInfo("up", "2.4", 6), fiveGhz = true),
-        )
-        assertTrue(ApBandText.movesBand(ApBand.GHZ_5, apInfo("up", "2.4", 6)))
-        assertFalse(ApBandText.movesBand(ApBand.GHZ_2_4, apInfo("up", "2.4", 6)))
-        assertFalse("the adapter's band not known: nothing to ask", ApBandText.movesBand(ApBand.GHZ_5, null))
-        assertFalse(
-            "a move from the hotspot is no band change: its object names no band, so nothing is asked",
-            ApBandText.movesBand(ApBand.GHZ_5, WifiLinkInfo(WifiLinkInfo.State.JOINED, 6, 6, WifiLinkInfo.Mode.HOTSPOT)),
-        )
-    }
-
-    @Test
-    fun `a head unit with no 5 GHz is offered no choice, and is told when the adapter runs a band it can't see`() {
-        // A 5 GHz pick from before (or another head unit's) is not sent from here: the set-up sends 2.4 GHz.
-        val picked5 = ap.copy(band = ApBand.GHZ_5)
-        assertEquals("2.4 GHz: this head unit's Wi-Fi has no 5 GHz.", ApBandText.bandLine(picked5, null, fiveGhz = false))
-        assertEquals("2.4 GHz: this head unit's Wi-Fi has no 5 GHz.", ApBandText.bandLine(picked5, apInfo("up", "2.4", 6), fiveGhz = false))
-        assertEquals(
-            "The adapter's Wi-Fi is on 5 GHz, which this head unit can't see. Tap Set up again to move it to 2.4 GHz.",
-            ApBandText.bandLine(ap, apInfo("linked", "5", 36), fiveGhz = false),
-        )
+    fun `the set-up waits for a band the driver picks, and says so under Set up and under the set-up network's row`() {
+        assertEquals("Pick a band above first.", ApLinkText.readyLine(null, parked = true, bandChosen = false))
+        assertEquals("the session first", "Connect to the adapter first.", ApLinkText.readyLine(WifiLinkSetup.Sent.NO_SESSION, parked = true, bandChosen = false))
+        assertEquals("then parked", "While parked.", ApLinkText.readyLine(null, parked = false, bandChosen = false))
+        assertTrue(ApLinkText.readyLine(null, parked = true, bandChosen = true).contains("name and password"))
+        val idle = ApLinkText.setupNetworkLine(SetupOverNetwork.Phase.IDLE, null, bandChosen = false)
+        assertTrue(idle, idle.startsWith("No other way to the adapter?") && idle.endsWith(" Pick a band above first."))
+        assertFalse(ApLinkText.setupNetworkLine(SetupOverNetwork.Phase.IDLE, null).contains("Pick a band"))
+        assertFalse("not while a set-up runs", ApLinkText.setupNetworkLine(SetupOverNetwork.Phase.EXCHANGING, null, bandChosen = false).contains("Pick a band"))
     }
 
     @Test

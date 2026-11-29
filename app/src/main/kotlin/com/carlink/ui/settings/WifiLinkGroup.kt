@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NetworkWifi
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SignalWifiConnectedNoInternet4
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
@@ -45,7 +44,6 @@ import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
-import com.carlink.ocbm.WifiLinkInfo
 import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.DialogWeight
 import kotlinx.coroutines.Dispatchers
@@ -149,9 +147,10 @@ internal fun LinkModeRow(
 }
 
 /**
- * The AP link (ADDENDUM 24): the band (a choice only where this head unit has 5 GHz), Set up, then the adapter's network
- * to join and what the adapter and the last search say; with no session to set up through, the adapter's own set-up
- * network.
+ * The AP link (ADDENDUM 24): the band ([BandRow]: both on every head unit, none picked for a new set-up), Set up, then the
+ * adapter's network to join and what the adapter and the last search say; with no session to set up through, the adapter's
+ * own set-up network. Set up waits for a band, and asks first only when it would move the band of the AP link the adapter
+ * runs (a move on the adapter's trial; a first set-up keeps its band).
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -169,33 +168,37 @@ private fun AdapterWifiSetUp(
     val miss by carlinkManager.wifiMiss.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     val adapterInfo = info.takeIf { live.box.adapterConnected }
-    // Some head units see 2.4 GHz only: 5 GHz is offered only where Android reports it (round 2's contract).
+    // Android's word on 5 GHz: a hint under the band choice, never a gate (the owner, 28 Nov).
     val fiveGhz = remember { HeadUnitWifi.fiveGhz(context) }
-    val band = ApBand.toSend(settings.band, fiveGhz)
-    var askBand by remember { mutableStateOf(false) }
+    // The driver's pick, else the band the adapter runs or took: none for a new set-up, and then Set up waits.
+    val band = ApBandText.selected(settings, adapterInfo)
+    var asking by remember { mutableStateOf<ApBand?>(null) }
     BandRow(settings, adapterInfo, fiveGhz) {
-        carlinkManager.wifiLink.setBand(it)
+        carlinkManager.wifiLink.pickBand(it)
         logInfo("[UI_ACTION] Adapter Wi-Fi band: ${it.code}", tag = "UI")
     }
     GroupDivider()
     val blocked = ApLinkText.blocked(live.wifiLinkSupported)
-    val setUp = {
+    val setUp: (ApBand) -> Unit = { to ->
         onOutcome(null)
         // Worked out before the send, from what the adapter and this head unit hold now.
-        val change = ApLinkText.Change(fromHotspot = settings.hotspotLink, movesTo = band.takeIf { ApBandText.movesBand(it, adapterInfo) })
+        val change = ApLinkText.Change(fromHotspot = settings.hotspotLink, movesTo = to.takeIf { ApBandText.movesBand(it, adapterInfo) })
         scope.launch {
-            val sent = carlinkManager.wifiSetup.sendAp(band)
+            // A set-up the adapter took drops its MGMT_INFO from before (WifiLinkSetup.info): the band row shows the band it
+            // took until the group's next poll brings the adapter's own word.
+            val sent = carlinkManager.wifiSetup.sendAp(to)
             onOutcome(ApLinkText.sentLine(sent, adapterInfo, change))
-            logInfo("[UI_ACTION] Adapter Wi-Fi set up on ${band.code}: $sent (5 GHz on this head unit: $fiveGhz)", tag = "UI")
+            logInfo("[UI_ACTION] Adapter Wi-Fi set up on ${to.code}: $sent (5 GHz on this head unit: $fiveGhz)", tag = "UI")
         }
     }
     SettingRow(
         title = if (settings.apLink) ApLinkText.SET_UP_AGAIN_TITLE else ApLinkText.SET_UP_TITLE,
-        subtitle = if (busy) ApLinkText.SETTING_UP else outcome ?: ApLinkText.readyLine(blocked, live.parked),
+        subtitle = if (busy) ApLinkText.SETTING_UP else outcome ?: ApLinkText.readyLine(blocked, live.parked, bandChosen = band != null),
         icon = Icons.Default.WifiTethering,
     ) {
-        RowAction(ApLinkText.SET_UP_ACTION, enabled = !busy && blocked == null && live.parked, onClick = {
-            if (ApBandText.movesBand(band, adapterInfo)) askBand = true else setUp()
+        RowAction(ApLinkText.SET_UP_ACTION, enabled = !busy && blocked == null && live.parked && band != null, onClick = {
+            val to = band ?: return@RowAction
+            if (ApBandText.movesBand(to, adapterInfo)) asking = to else setUp(to)
         })
     }
     if (settings.apLink) {
@@ -204,45 +207,11 @@ private fun AdapterWifiSetUp(
     StateLines(ApLinkText.stateLines(settings, adapterInfo, miss, linkedOver, live.bridgeInstalled))
     // M3: with no session to set up through, the adapter's own set-up network.
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(carlinkManager, band, enabled = live.parked && !busy)
-    if (askBand) {
-        CarlinkDialog(
-            title = ApBandText.dialogTitle(band),
-            text = ApBandText.dialogText(band),
-            confirmLabel = ApBandText.CONFIRM,
-            weight = DialogWeight.CAUTION,
-            icon = Icons.Default.Router,
-            onConfirm = {
-                askBand = false
-                setUp()
-            },
-            onDismiss = { askBand = false },
-        )
-    }
-}
-
-/**
- * The adapter Wi-Fi's band: a choice of the bands this head unit's Wi-Fi has ([ApBand.offered]); where it has 2.4 GHz only,
- * the same row with no choice, saying so.
- */
-@Composable
-private fun BandRow(
-    settings: WifiLinkSettings,
-    adapterInfo: WifiLinkInfo?,
-    fiveGhz: Boolean,
-    onPick: (ApBand) -> Unit,
-) {
-    val line = ApBandText.bandLine(settings, adapterInfo, fiveGhz)
-    if (fiveGhz) {
-        ChoiceSetting(
-            title = ApBandText.TITLE,
-            options = ApBand.offered(fiveGhz),
-            selected = settings.band,
-            onSelect = onPick,
-            subtitle = line,
-            icon = Icons.Default.Router,
-        )
-    } else {
-        SettingRow(title = ApBandText.TITLE, subtitle = line, icon = Icons.Default.Router)
+    asking?.let { to ->
+        BandMoveDialog(to, onMove = {
+            asking = null
+            setUp(to)
+        }, onDismiss = { asking = null })
     }
 }
 
@@ -336,11 +305,14 @@ internal object WifiSettingsPage {
         }
 }
 
-/** The AP link's set-up over the adapter's set-up network: join it, set the adapter up, let it go (parked only). */
+/**
+ * The AP link's set-up over the adapter's set-up network: join it, set the adapter up on [band], let it go (parked only).
+ * It waits for a band ([band] null): an adapter that offers this network has no link, and the set-up's band is its first.
+ */
 @Composable
 private fun ApSetupNetworkRow(
     carlinkManager: CarlinkManager,
-    band: ApBand,
+    band: ApBand?,
     enabled: Boolean,
 ) {
     val scope = rememberCoroutineScope()
@@ -349,11 +321,16 @@ private fun ApSetupNetworkRow(
     val confirm by carlinkManager.setupNetwork.confirm.collectAsState()
     val running = phase != SetupOverNetwork.Phase.IDLE && phase != SetupOverNetwork.Phase.DONE
     GroupDivider()
-    SettingRow(title = WifiLinkText.SETUP_NETWORK_TITLE, subtitle = ApLinkText.setupNetworkLine(phase, result), icon = Icons.Default.WifiTethering) {
-        RowAction(ApLinkText.SET_UP_ACTION, enabled = enabled && !running, onClick = {
+    SettingRow(
+        title = WifiLinkText.SETUP_NETWORK_TITLE,
+        subtitle = ApLinkText.setupNetworkLine(phase, result, bandChosen = band != null),
+        icon = Icons.Default.WifiTethering,
+    ) {
+        RowAction(ApLinkText.SET_UP_ACTION, enabled = enabled && !running && band != null, onClick = {
+            val to = band ?: return@RowAction
             scope.launch {
-                val r = carlinkManager.setUpApOverSetupNetwork(band)
-                logInfo("[UI_ACTION] Set up over the adapter's Wi-Fi: $r", tag = "UI")
+                val r = carlinkManager.setUpApOverSetupNetwork(to)
+                logInfo("[UI_ACTION] Set up over the adapter's Wi-Fi on ${to.code}: $r", tag = "UI")
             }
         })
     }

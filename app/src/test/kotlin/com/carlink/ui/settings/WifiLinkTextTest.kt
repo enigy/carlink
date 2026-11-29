@@ -120,10 +120,25 @@ class WifiLinkTextTest {
         assertTrue(none, none.startsWith("Pick one.") && none.contains("iPhone's hotspot") && none.contains("Adapter's Wi-Fi"))
         assertTrue(none, none.contains("keeps its internet") && none.contains("no internet"))
         val hotspot = LinkModeText.modeLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT))
-        assertTrue(hotspot, hotspot.contains("keeps its internet") && hotspot.contains("Personal Hotspot") && hotspot.contains("Maximize Compatibility (2.4 GHz)"))
+        assertTrue(hotspot, hotspot.contains("keeps its internet") && hotspot.contains("Personal Hotspot"))
+        assertFalse("no driver is told to turn Maximize Compatibility on (the owner, 28 Nov)", hotspot.contains("Maximize Compatibility"))
         val own = LinkModeText.modeLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP))
         assertTrue(own, own.contains("No hotspot needed") && own.contains("no internet"))
         assertEquals("a set-up's own mode reads the same as a pick", own, LinkModeText.modeLine(ap))
+    }
+
+    @Test
+    fun `the hotspot's band is the iPhone's to set, on is 2_4 GHz, off is 5 GHz, and a head unit without 5 GHz likely needs it on`() {
+        assertEquals("Hotspot band", LinkModeText.HOTSPOT_BAND_TITLE)
+        assertEquals(
+            "Set on the iPhone, in Personal Hotspot. Maximize Compatibility on: 2.4 GHz, needed when the head unit has 2.4 GHz Wi-Fi only. " +
+                "Off: 5 GHz, if this head unit can join it. The adapter joins either.",
+            LinkModeText.hotspotBandLine(fiveGhz = true),
+        )
+        assertEquals(
+            LinkModeText.hotspotBandLine(fiveGhz = true) + " This head unit doesn't report 5 GHz Wi-Fi, so it likely needs Maximize Compatibility on.",
+            LinkModeText.hotspotBandLine(fiveGhz = false),
+        )
     }
 
     @Test

@@ -52,8 +52,9 @@ enum class LinkMode(
     AP("ap", "Adapter's Wi-Fi"),
 
     /**
-     * The original design: the adapter and the head unit both join the iPhone's Personal Hotspot (2.4 GHz, Maximize
-     * Compatibility), and Carlink finds the adapter there by its mDNS advert. The head unit keeps the hotspot's internet.
+     * The original design: the adapter and the head unit both join the iPhone's Personal Hotspot, on the band the iPhone
+     * runs it on (2.4 GHz with Maximize Compatibility on, else 5 GHz; the adapter follows it, and Carlink sends no band for
+     * it), and Carlink finds the adapter there by its mDNS advert. The head unit keeps the hotspot's internet.
      */
     HOTSPOT("hotspot", "iPhone's hotspot"),
     ;
@@ -68,8 +69,10 @@ enum class LinkMode(
 
 /**
  * The band of the adapter's own Wi-Fi on the AP link (ADDENDUM 24 item 4), as the driver picks it in Settings ›
- * Adapter Config; it goes to the adapter with each set-up ([WifiLinkProvisioning.apBody]). Persisted by [code], which is
- * also MGMT_INFO's `ap_band`.
+ * Adapter Config; it goes to the adapter with each set-up ([WifiLinkProvisioning.apBody]). Both are offered on every head
+ * unit and neither is picked for a new set-up (the owner, 28 Nov: "let's not presume it has to be 2.4ghz for all makes and
+ * models"); Android's word on this head unit's 5 GHz ([HeadUnitWifi.fiveGhz]) is a hint beside the choice, never a gate.
+ * Persisted by [code], which is also MGMT_INFO's `ap_band`.
  */
 enum class ApBand(
     val code: String,
@@ -84,34 +87,17 @@ enum class ApBand(
     val other: ApBand get() = if (this == GHZ_2_4) GHZ_5 else GHZ_2_4
 
     companion object {
-        /** Many head units, the owner's included, see only 2.4 GHz (ADDENDUM 24 item 4). */
-        val DEFAULT = GHZ_2_4
-
-        fun fromCode(code: String?): ApBand = ofCode(code) ?: DEFAULT
-
-        /** The band [code] names (MGMT_INFO's `ap_band`), or null for none this Carlink knows. */
+        /** The band [code] names (MGMT_INFO's `ap_band`, or one kept here), or null for none this Carlink knows. */
         fun ofCode(code: String?): ApBand? = entries.find { it.code == code }
-
-        /**
-         * The bands Settings offers on this head unit: 5 GHz only where Android reports it ([HeadUnitWifi.fiveGhz]); some
-         * head units see 2.4 GHz networks only, and the adapter's Wi-Fi on 5 GHz would be out of their sight.
-         */
-        fun offered(fiveGhz: Boolean): List<ApBand> = if (fiveGhz) entries else listOf(GHZ_2_4)
-
-        /** The band a set-up sends: the driver's [picked] one where it is offered here, else 2.4 GHz. */
-        fun toSend(
-            picked: ApBand,
-            fiveGhz: Boolean,
-        ): ApBand = if (picked in offered(fiveGhz)) picked else GHZ_2_4
     }
 }
 
 /**
  * What Carlink knows about the adapter's Wi-Fi link: the connection the driver chose, the link's mode and the one the driver
  * picked next, whether a link key is held, and the address the adapter answered on last, which is tried first. On the AP
- * link: the band the driver picked and the adapter's network name (its password is kept only sealed,
- * [WifiLinkStore.apPassword]). On the hotspot link: the hotspot the adapter was told to join (its name only: the password
- * is hashed and sent, never kept).
+ * link: the band the adapter took at its set-up, the one the driver picked next, and the adapter's network name (its
+ * password is kept only sealed, [WifiLinkStore.apPassword]). On the hotspot link: the hotspot the adapter was told to join
+ * (its name only: the password is hashed and sent, never kept).
  */
 data class WifiLinkSettings(
     val link: AdapterLink = AdapterLink.DEFAULT,
@@ -125,8 +111,12 @@ data class WifiLinkSettings(
     val lastPort: Int = OcbwLink.PORT,
     /** The mode the adapter was set up in; null before any set-up. A hotspot set-up from before ADDENDUM 24 reads [LinkMode.HOTSPOT]. */
     val mode: LinkMode? = null,
-    /** The band the driver picked for the adapter's own Wi-Fi: the one the next set-up sends. */
-    val band: ApBand = ApBand.DEFAULT,
+    /**
+     * The band the adapter took at this head unit's last set-up of the AP link (its answer, status 0); null before one, and
+     * on the hotspot link. What the adapter's Wi-Fi runs now is MGMT_INFO's `ap_band` ([com.carlink.ocbm.WifiLinkInfo]),
+     * which may differ: a band change it took on trial goes back by itself when no Wi-Fi host reaches it on the new band.
+     */
+    val band: ApBand? = null,
     /** The adapter's own Wi-Fi network's name, as its answer to the set-up gave it; empty when not known. */
     val apName: String = "",
     /** That network's password is kept here, sealed by the Android Keystore. */
@@ -136,6 +126,12 @@ data class WifiLinkSettings(
      * set-up sends it. Cleared by a set-up the adapter took (its mode is then the one shown) and by Remove.
      */
     val pickedMode: LinkMode? = null,
+    /**
+     * The band the driver picked for the next set-up of the AP link; null until they pick one, as none is picked for them
+     * (the owner, 28 Nov). Nothing is sent for a pick: the set-up sends it. Cleared by a set-up the adapter took, of either
+     * mode, and by Remove.
+     */
+    val pickedBand: ApBand? = null,
 ) {
     /** The adapter took a key this head unit can still read, for its own Wi-Fi or a hotspot. */
     val setUp: Boolean get() = keyStored && !keyUnreadable && (mode == LinkMode.AP || ssid.isNotEmpty())
@@ -209,7 +205,7 @@ interface LinkKeySealer {
  * key and the adapter's Wi-Fi password are kept only sealed ([LinkKeySealer]), never in plain preferences, and are opened
  * only when Carlink connects or sends the key ([linkKey]) and when Settings shows the password ([apPassword]).
  */
-@Suppress("TooManyFunctions") // one writer per kept setting (road, band, pick, each mode's set-up, address, Remove), and the Keystore's reads
+@Suppress("TooManyFunctions") // one writer per kept setting (road, the band's and the mode's picks, each mode's set-up, address, Remove), and the Keystore's reads
 class WifiLinkStore internal constructor(
     context: Context,
     private val sealer: LinkKeySealer,
@@ -221,6 +217,8 @@ class WifiLinkStore internal constructor(
     private val state =
         MutableStateFlow(
             prefs.getString(KEY_SSID, null).orEmpty().let { ssid ->
+                // A set-up from before ADDENDUM 24 kept no mode: it was the hotspot link.
+                val mode = LinkMode.fromCode(prefs.getString(KEY_MODE, null)) ?: LinkMode.HOTSPOT.takeIf { ssid.isNotEmpty() }
                 WifiLinkSettings(
                     link = AdapterLink.fromCode(prefs.getString(KEY_LINK, null)),
                     ssid = ssid,
@@ -228,12 +226,13 @@ class WifiLinkStore internal constructor(
                     keyUnreadable = prefs.getBoolean(KEY_UNREADABLE, false),
                     lastHost = prefs.getString(KEY_LAST_HOST, null),
                     lastPort = prefs.getInt(KEY_LAST_PORT, OcbwLink.PORT),
-                    // A set-up from before ADDENDUM 24 kept no mode: it was the hotspot link.
-                    mode = LinkMode.fromCode(prefs.getString(KEY_MODE, null)) ?: LinkMode.HOTSPOT.takeIf { ssid.isNotEmpty() },
-                    band = ApBand.fromCode(prefs.getString(KEY_BAND, null)),
+                    mode = mode,
+                    // Until 28 Nov this key held the driver's pick too: one kept beside no AP link was never sent, so no band.
+                    band = ApBand.ofCode(prefs.getString(KEY_BAND, null))?.takeIf { mode == LinkMode.AP },
                     apName = prefs.getString(KEY_AP_NAME, null).orEmpty(),
                     apPasswordKept = prefs.contains(KEY_AP_PASSWORD_SEALED),
                     pickedMode = LinkMode.fromCode(prefs.getString(KEY_PICKED_MODE, null)),
+                    pickedBand = ApBand.ofCode(prefs.getString(KEY_PICKED_BAND, null)),
                 )
             },
         )
@@ -249,12 +248,15 @@ class WifiLinkStore internal constructor(
         state.value = state.value.copy(link = link)
     }
 
-    /** The band the next set-up sends (Settings › Adapter Config); the adapter's own changes only with a set-up. */
+    /**
+     * The band the driver picked for the next set-up of the AP link ([WifiLinkSettings.pickedBand]). Nothing changes on the
+     * adapter: its Wi-Fi moves to a band only with a set-up.
+     */
     @Synchronized
-    fun setBand(band: ApBand) {
-        if (band == state.value.band) return
-        prefs.edit().putString(KEY_BAND, band.code).apply()
-        state.value = state.value.copy(band = band)
+    fun pickBand(band: ApBand) {
+        if (band == state.value.pickedBand) return
+        prefs.edit().putString(KEY_PICKED_BAND, band.code).apply()
+        state.value = state.value.copy(pickedBand = band)
     }
 
     /**
@@ -306,9 +308,9 @@ class WifiLinkStore internal constructor(
 
     /**
      * The adapter took [key] and the hotspot [ssid] (the hotspot link): keep both (the key sealed). The last address and
-     * anything of the AP link (its network's name and password) are forgotten, so nothing of a link the adapter no longer
-     * has is tried again; the driver's pick of a mode gives way to this one. False, with nothing kept, when the Keystore
-     * couldn't seal it.
+     * anything of the AP link (its network's name and password, its band) are forgotten, so nothing of a link the adapter no
+     * longer has is tried again or shown; the driver's picks of a mode and a band give way to this set-up. False, with nothing
+     * kept, when the Keystore couldn't seal it.
      */
     @Synchronized
     fun setUp(
@@ -322,12 +324,14 @@ class WifiLinkStore internal constructor(
             .putString(KEY_SEALED, sealed)
             .putString(KEY_SSID, ssid)
             .putString(KEY_MODE, LinkMode.HOTSPOT.code)
+            .remove(KEY_BAND)
             .remove(KEY_AP_NAME)
             .remove(KEY_AP_PASSWORD_SEALED)
             .remove(KEY_UNREADABLE)
             .remove(KEY_LAST_HOST)
             .remove(KEY_LAST_PORT)
             .remove(KEY_PICKED_MODE)
+            .remove(KEY_PICKED_BAND)
             .apply()
         state.value =
             state.value.copy(
@@ -337,9 +341,11 @@ class WifiLinkStore internal constructor(
                 lastHost = null,
                 lastPort = OcbwLink.PORT,
                 mode = LinkMode.HOTSPOT,
+                band = null,
                 apName = "",
                 apPasswordKept = false,
                 pickedMode = null,
+                pickedBand = null,
             )
         return true
     }
@@ -347,8 +353,8 @@ class WifiLinkStore internal constructor(
     /**
      * The adapter took [key] for the AP link on [band], and named its own Wi-Fi [network] (null when its answer didn't):
      * keep the key and the network's password sealed, its name and the band plain. The last address and any hotspot are
-     * forgotten; the driver's pick of a mode gives way to this one. False, with nothing kept, when the Keystore couldn't
-     * seal either.
+     * forgotten; the driver's picks of a mode and a band give way to this set-up. False, with nothing kept, when the Keystore
+     * couldn't seal either.
      */
     @Synchronized
     fun setUpAp(
@@ -370,6 +376,7 @@ class WifiLinkStore internal constructor(
                 .remove(KEY_LAST_HOST)
                 .remove(KEY_LAST_PORT)
                 .remove(KEY_PICKED_MODE)
+                .remove(KEY_PICKED_BAND)
         if (network != null && sealedPassword != null) {
             edit.putString(KEY_AP_NAME, network.ssid).putString(KEY_AP_PASSWORD_SEALED, sealedPassword)
         } else {
@@ -388,6 +395,7 @@ class WifiLinkStore internal constructor(
                 apName = network?.ssid.orEmpty(),
                 apPasswordKept = sealedPassword != null,
                 pickedMode = null,
+                pickedBand = null,
             )
         return true
     }
@@ -421,8 +429,8 @@ class WifiLinkStore internal constructor(
     }
 
     /**
-     * Remove: the key, the mode and the driver's pick of one, the adapter's network and password (or the hotspot), the band
-     * and the address go, and the connection is USB bridge again, the default.
+     * Remove: the key, the mode, the band and the driver's picks of either, the adapter's network and password (or the
+     * hotspot) and the address go, and the connection is USB bridge again, the default.
      */
     @Synchronized
     fun forget() {
@@ -438,6 +446,7 @@ class WifiLinkStore internal constructor(
             .remove(KEY_AP_NAME)
             .remove(KEY_AP_PASSWORD_SEALED)
             .remove(KEY_PICKED_MODE)
+            .remove(KEY_PICKED_BAND)
             .putString(KEY_LINK, AdapterLink.DEFAULT.code)
             .apply()
         state.value = WifiLinkSettings(link = AdapterLink.DEFAULT)
@@ -457,6 +466,9 @@ class WifiLinkStore internal constructor(
         private const val KEY_AP_NAME = "ap_name"
         private const val KEY_AP_PASSWORD_SEALED = "ap_password_sealed_v1"
         private const val KEY_PICKED_MODE = "picked_mode"
+
+        /** The driver's band for the next AP set-up (28 Nov); [KEY_BAND] is the band the adapter took at the last one. */
+        private const val KEY_PICKED_BAND = "picked_band"
 
         @Volatile private var instance: WifiLinkStore? = null
 

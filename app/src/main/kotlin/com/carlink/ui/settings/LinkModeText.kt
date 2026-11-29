@@ -5,11 +5,23 @@ import com.carlink.link.WifiLinkSettings
 
 /**
  * The Wi-Fi link's mode in words (round 3, Settings › Adapter Config › Adapter connection › Wi-Fi link, [LinkModeRow]): the
- * two modes side by side, what each needs and costs the head unit, and what a switch from one to the other leaves behind
- * in the car's Wi-Fi settings.
+ * two modes side by side, what each needs and costs the head unit, what a switch from one to the other leaves behind in the
+ * car's Wi-Fi settings, and the iPhone hotspot's band ([HotspotBandRow]), which the iPhone sets, not Carlink.
  */
 internal object LinkModeText {
     const val TITLE = "Wi-Fi link"
+    const val HOTSPOT_BAND_TITLE = "Hotspot band"
+
+    /**
+     * The hotspot's band (the owner, 28 Nov: not 2.4 GHz for every head unit): the iPhone's Maximize Compatibility sets it
+     * (on: 2.4 GHz; off: 5 GHz) and the adapter follows it; the hotspot link's request carries no band (notes/ocbm.md,
+     * ROUND 3 CONTRACT), so there is nothing to pick here. Where Android reports no 5 GHz ([fiveGhz] false), that this head
+     * unit likely needs it on.
+     */
+    fun hotspotBandLine(fiveGhz: Boolean): String =
+        "Set on the iPhone, in Personal Hotspot. Maximize Compatibility on: 2.4 GHz, needed when the head unit has 2.4 GHz Wi-Fi " +
+            "only. Off: 5 GHz, if this head unit can join it. The adapter joins either." +
+            if (fiveGhz) "" else " This head unit doesn't report 5 GHz Wi-Fi, so it likely needs Maximize Compatibility on."
 
     /**
      * Under the mode choice: what the shown mode means for the head unit, or, with none picked yet, both side by side (the
@@ -23,7 +35,7 @@ internal object LinkModeText {
                         "Adapter's Wi-Fi: no hotspot needed, but no internet for the head unit."
                 LinkMode.HOTSPOT ->
                     "The adapter and this head unit both join your iPhone's hotspot, so the head unit keeps its internet. On the " +
-                        "iPhone, turn on Personal Hotspot and Maximize Compatibility (2.4 GHz), and join it in the car's Wi-Fi settings."
+                        "iPhone, turn on Personal Hotspot, and join it in the car's Wi-Fi settings."
                 LinkMode.AP ->
                     "This head unit joins the adapter's own Wi-Fi, the one your iPhone uses for CarPlay. No hotspot needed, but the " +
                         "head unit has no internet over it."

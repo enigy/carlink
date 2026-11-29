@@ -91,7 +91,10 @@ class WifiLinkSetup(
 
     private val infoState = MutableStateFlow<WifiLinkInfo?>(null)
 
-    /** The adapter's last `wifi_link` from MGMT_INFO, for this session; null when none is known. */
+    /**
+     * The adapter's last `wifi_link` from MGMT_INFO, for this session; null when none is known, and from an AP set-up the
+     * adapter took until its next MGMT_INFO (the one before says nothing of the band, mode or link it just took).
+     */
     val info: StateFlow<WifiLinkInfo?> = infoState.asStateFlow()
 
     /** Every MGMT_INFO the session hears ([com.carlink.CarlinkManager]): its `wifi_link`, or null without one. */
@@ -145,6 +148,8 @@ class WifiLinkSetup(
     ): Sent {
         val before = store.current.linkedMode
         if (withContext(Dispatchers.IO) { store.setUpAp(key, band, network) }) {
+            // Settings shows the band the adapter took ([WifiLinkSettings.band]) until it says so itself, not the one before.
+            infoState.value = null
             modeChangeLine(before, LinkMode.AP)?.let(log)
             return if (overWifi) Sent.SENT_RECONNECTING else Sent.SENT
         }

@@ -39,6 +39,9 @@ internal object ApLinkText {
     const val NOT_NAMED = "The adapter didn't name its Wi-Fi. Update its firmware, then tap Set up again."
     const val KEY_UNREADABLE = "This head unit can no longer read its Wi-Fi key. Tap Set up again."
     const val REMOVE_SUBTITLE = "The adapter's Wi-Fi goes back to how it was, and Carlink uses USB."
+
+    /** Why Set up waits: no band is picked for a new set-up (the owner, 28 Nov), and the band row is above it. */
+    const val PICK_BAND = "Pick a band above first."
     private const val UNKNOWN_STATE = "The adapter's Wi-Fi state is new to this Carlink."
 
     /** What stands in the set-up's way on the session's side: none, no session, or an adapter without the link. */
@@ -49,14 +52,19 @@ internal object ApLinkText {
             true -> null
         }
 
-    /** The set-up row's line before a set-up: what stands in the way, or what it does. */
+    /**
+     * The set-up row's line before a set-up: what stands in the way (the session, parked, or no band chosen yet:
+     * [bandChosen] false), or what it does.
+     */
     fun readyLine(
         blocked: WifiLinkSetup.Sent?,
         parked: Boolean,
+        bandChosen: Boolean = true,
     ): String =
         when {
             blocked != null -> sentLine(blocked, null)
             !parked -> "While parked."
+            !bandChosen -> PICK_BAND
             else -> "Sends this head unit's key, and shows the adapter's Wi-Fi name and password."
         }
 
@@ -170,18 +178,26 @@ internal object ApLinkText {
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
         }
 
-    /** The set-up over the adapter's set-up network (M3): where the last run stands. */
+    /**
+     * The set-up over the adapter's set-up network (M3): where the last run stands, and between runs, while no band is
+     * chosen ([bandChosen] false), that its Set up waits for one.
+     */
     fun setupNetworkLine(
         phase: SetupOverNetwork.Phase,
         result: SetupOverNetwork.Result?,
-    ): String =
-        when {
-            phase == SetupOverNetwork.Phase.EXCHANGING -> "Setting up the adapter..."
-            // A run starts by clearing its result, so this is the last run's.
-            result == SetupOverNetwork.Result.SENT -> "Set up. Now join the adapter's Wi-Fi below."
-            result == SetupOverNetwork.Result.MODE_NOT_SUPPORTED -> sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, null)
-            else -> WifiLinkText.setupNetworkLine(phase, result, "")
-        }
+        bandChosen: Boolean = true,
+    ): String {
+        val line =
+            when {
+                phase == SetupOverNetwork.Phase.EXCHANGING -> "Setting up the adapter..."
+                // A run starts by clearing its result, so this is the last run's.
+                result == SetupOverNetwork.Result.SENT -> "Set up. Now join the adapter's Wi-Fi below."
+                result == SetupOverNetwork.Result.MODE_NOT_SUPPORTED -> sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, null)
+                else -> WifiLinkText.setupNetworkLine(phase, result, "")
+            }
+        val between = phase == SetupOverNetwork.Phase.IDLE || phase == SetupOverNetwork.Phase.DONE
+        return if (between && !bandChosen) "$line $PICK_BAND" else line
+    }
 
     fun removeDialogText(
         s: WifiLinkSettings,

@@ -37,7 +37,7 @@ object WifiLinkProvisioning {
     /** v2: the AP link. An adapter that predates it refuses the version (status 1) and changes nothing. */
     const val AP_BODY_VERSION: Byte = 2
 
-    /** v2's band byte: the adapter's own Wi-Fi on 2.4 GHz (the AP link's default, ADDENDUM 24 item 4) or on 5 GHz. */
+    /** v2's band byte: the adapter's own Wi-Fi on 2.4 GHz or on 5 GHz, the one the driver picked (no default since 28 Nov). */
     const val BAND_2_4: Byte = 0x02
     const val BAND_5: Byte = 0x05
 

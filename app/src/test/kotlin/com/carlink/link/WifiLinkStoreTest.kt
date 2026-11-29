@@ -158,13 +158,35 @@ class WifiLinkStoreTest {
     }
 
     @Test
-    fun `the band is the driver's choice, 2_4 GHz until they pick, and kept`() {
-        assertEquals(ApBand.GHZ_2_4, store().current.band)
-        store().setBand(ApBand.GHZ_5)
+    fun `no band until the driver picks one, the pick kept, and an AP set-up keeps the band the adapter took in its place`() {
+        assertNull("none presumed for a new set-up (the owner, 28 Nov)", store().current.pickedBand)
+        assertNull(store().current.band)
+        store().pickBand(ApBand.GHZ_5)
+        assertEquals("kept across a restart", ApBand.GHZ_5, store().current.pickedBand)
+        assertNull("a pick sets nothing up", store().current.band)
+        assertTrue(store().setUpAp(OcbwLink.random32(), ApBand.GHZ_5, network))
         assertEquals(ApBand.GHZ_5, store().current.band)
-        assertEquals(ApBand.GHZ_2_4, ApBand.fromCode("6"))
-        assertEquals(null, ApBand.ofCode(null))
+        assertNull("the pick gives way to the set-up", store().current.pickedBand)
+        assertEquals(ApBand.GHZ_2_4, ApBand.ofCode("2.4"))
+        assertNull("no band this Carlink doesn't know, and no default", ApBand.ofCode("6"))
+        assertNull(ApBand.ofCode(null))
         assertEquals(listOf("2.4 GHz", "5 GHz"), ApBand.entries.map { it.label })
+    }
+
+    @Test
+    fun `a band an earlier build kept beside no AP link was a pick never sent, so it reads as no band`() {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString("ap_band", "2.4").commit()
+        assertNull(store().current.band)
+        assertNull(store().current.pickedBand)
+        // Beside an AP link it is the band the adapter took at that set-up, as it always was then.
+        prefs
+            .edit()
+            .putString("mode", "ap")
+            .putString("link_key_sealed_v1", FakeSealer().seal(OcbwLink.random32()))
+            .commit()
+        assertEquals(ApBand.GHZ_2_4, store().current.band)
+        assertNull(store().current.pickedBand)
     }
 
     @Test
@@ -190,10 +212,11 @@ class WifiLinkStoreTest {
     }
 
     @Test
-    fun `Remove forgets the AP link's network, password and band too`() {
+    fun `Remove forgets the AP link's network, password and band too, and the band picked next`() {
         val s = store()
         s.setLink(AdapterLink.WIFI)
         s.setUpAp(OcbwLink.random32(), ApBand.GHZ_5, network)
+        s.pickBand(ApBand.GHZ_2_4)
         s.rememberAddress("192.0.2.1", OcbwLink.PORT)
         s.forget()
         val again = store()

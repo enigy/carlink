@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.carlink.ocbm.Ocbm
 import com.carlink.ocbm.OcbwLink
+import com.carlink.ocbm.WifiLinkInfo
 import com.carlink.ocbm.WifiLinkProvisioning
+import com.carlink.ui.settings.ApBandText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -225,14 +227,64 @@ class WifiLinkModeSwitchTest {
     }
 
     @Test
-    fun `5 GHz is offered only where this head unit's Wi-Fi has it, and a set-up then sends 2_4 GHz`() {
-        assertEquals(listOf(ApBand.GHZ_2_4), ApBand.offered(fiveGhz = false))
-        assertEquals(listOf(ApBand.GHZ_2_4, ApBand.GHZ_5), ApBand.offered(fiveGhz = true))
-        assertEquals(ApBand.GHZ_2_4, ApBand.toSend(ApBand.GHZ_5, fiveGhz = false))
-        assertEquals(ApBand.GHZ_5, ApBand.toSend(ApBand.GHZ_5, fiveGhz = true))
-        assertEquals(ApBand.GHZ_2_4, ApBand.toSend(ApBand.GHZ_2_4, fiveGhz = true))
+    fun `the first set-up sends the band the driver picked, 5 GHz as well as 2_4, and none is picked for them`() {
+        for ((pick, wire) in listOf(ApBand.GHZ_5 to WifiLinkProvisioning.BAND_5, ApBand.GHZ_2_4 to WifiLinkProvisioning.BAND_2_4)) {
+            val prefs = "$PREFS-${pick.code}"
+            val s = store(prefs)
+            s.setLink(AdapterLink.WIFI)
+            s.pickMode(LinkMode.AP)
+            assertNull("a new set-up: no band until the driver picks one", ApBandText.selected(s.current, NO_LINK))
+            s.pickBand(pick)
+            assertEquals("the pick survives a restart", pick, store(prefs).current.pickedBand)
+            val session = FakeSession()
+            assertEquals(WifiLinkSetup.Sent.SENT, runBlocking { setupOf(s, session).sendAp(ApBandText.selected(s.current, NO_LINK)!!) })
+            val v2 = session.bodies.single()
+            assertEquals("[ver 2][key 32][band]", WifiLinkProvisioning.AP_BODY_LEN, v2.size)
+            assertEquals(WifiLinkProvisioning.AP_BODY_VERSION, v2.first())
+            assertEquals(wire, v2.last())
+            val now = store(prefs).current
+            assertEquals("kept: the band the adapter took", pick, now.band)
+            assertNull("the pick gives way to the set-up", now.pickedBand)
+        }
         assertEquals(ApBand.GHZ_5, ApBand.GHZ_2_4.other)
         assertEquals(ApBand.GHZ_2_4, ApBand.GHZ_5.other)
+    }
+
+    @Test
+    fun `the hotspot link's request carries no band whatever was picked, and its set-up forgets the AP link's band and the pick`() {
+        val s = store()
+        val session = FakeSession()
+        apLinkSetUp(s, session)
+        val key = s.linkKey()!!
+        s.pickBand(ApBand.GHZ_5)
+        s.pickMode(LinkMode.HOTSPOT)
+        assertEquals(WifiLinkSetup.Sent.SENT, runBlocking { setupOf(s, session).send(HOTSPOT_NAME, HOTSPOT_PASSWORD) })
+        assertArrayEquals("round 1's v1, byte for byte: no band in it", WifiLinkProvisioning.body(key, HOTSPOT_NAME, HOTSPOT_PASSWORD), session.bodies.last())
+        val now = store().current
+        assertNull(now.band)
+        assertNull(now.pickedBand)
+        val kept = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys
+        assertFalse(kept.toString(), "ap_band" in kept || "picked_band" in kept)
+    }
+
+    @Test
+    fun `after a set-up the adapter took, its word from before is forgotten, so Settings shows the band it took`() {
+        val s = store()
+        s.setLink(AdapterLink.WIFI)
+        val session = FakeSession()
+        val setup = setupOf(s, session)
+        setup.onAdapterInfo(NO_LINK)
+        s.pickBand(ApBand.GHZ_5)
+        assertEquals(WifiLinkSetup.Sent.SENT, runBlocking { setup.sendAp(ApBand.GHZ_5) })
+        assertNull("the adapter's MGMT_INFO from before the set-up", setup.info.value)
+        assertEquals(ApBand.GHZ_5, ApBandText.selected(s.current, setup.info.value))
+        // Its next word is the one shown: here a band change on trial that went back.
+        setup.onAdapterInfo(apInfo("2.4"))
+        assertEquals(ApBand.GHZ_2_4, ApBandText.selected(s.current, setup.info.value))
+        // A set-up the adapter refused changed nothing on it: its word stays.
+        session.reply = { status(1) }
+        assertEquals(WifiLinkSetup.Sent.REFUSED, runBlocking { setup.sendAp(ApBand.GHZ_5) })
+        assertEquals(apInfo("2.4"), setup.info.value)
     }
 
     private companion object {
@@ -245,6 +297,11 @@ class WifiLinkModeSwitchTest {
         const val AP_PASSWORD = "example-ap-pass"
 
         fun status(s: Int) = byteArrayOf(Ocbm.MGMT_ACK, Ocbm.MGMT_WIFI_LINK, s.toByte())
+
+        /** MGMT_INFO's `wifi_link` from an adapter with no link (the ROUND 3 CONTRACT's object), and on the AP link. */
+        val NO_LINK = WifiLinkInfo.parse("""{"wifi_link":{"mode":"off","state":"off","channel":0,"ap_channel":36}}""")!!
+
+        fun apInfo(band: String) = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"up","ap_band":"$band","ap_channel":6,"band_pending":false}}""")!!
 
         /** As a round-3 adapter takes a request: v2's ACK names its network, v1's and the clear's are bare. */
         fun taken(body: ByteArray): ByteArray {
