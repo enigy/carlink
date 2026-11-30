@@ -11,7 +11,7 @@ import com.carlink.ocbm.WifiLinkInfo
  * ([com.carlink.link.HeadUnitWifi]) is a hint under the choice ([NO_5GHZ]), never a gate.
  *
  * What the adapter does with the band (notes/ocbm.md, ROUND 2 and the ROUND 3 CONTRACT): a first set-up, and one that moves
- * it from the iPhone's hotspot, takes the band at once and undoes nothing by itself; a band change within the AP link is on
+ * it from the hotspot, takes the band at once and undoes nothing by itself; a band change within the AP link is on
  * the adapter's trial: unless a Wi-Fi host links on the new band within 3 minutes, it goes back to the other one by itself
  * (`band_pending`). Only the words for such a change speak of going back.
  */

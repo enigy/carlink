@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Persisted by [code], never ordinal.
  *
  * - Wi-Fi: the link over Wi-Fi ([com.carlink.ocbm.WifiBulkTransport]), in one of two modes ([LinkMode]): the head unit
- *   and the adapter on the iPhone's hotspot, or the head unit on the adapter's own Wi-Fi.
+ *   and the adapter on a hotspot, or the head unit on the adapter's own Wi-Fi.
  * - USB direct: Carlink opens the adapter itself, where Android lets it ([com.carlink.ocbm.UsbDirectTransport]).
  * - USB bridge: through the sideloaded USB bridge, the way Carlink has always reached it, and the default; code "usb",
  *   as before. With no bridge installed it asks Android for the adapter itself too (the owner, 24 Nov).
@@ -52,11 +52,12 @@ enum class LinkMode(
     AP("ap", "Adapter's Wi-Fi"),
 
     /**
-     * The original design: the adapter and the head unit both join the iPhone's Personal Hotspot, on the band the iPhone
-     * runs it on (2.4 GHz with Maximize Compatibility on, else 5 GHz; the adapter follows it, and Carlink sends no band for
-     * it), and Carlink finds the adapter there by its mDNS advert. The head unit keeps the hotspot's internet.
+     * The original design: the adapter and the head unit both join a hotspot, on the band its device runs it on (the adapter
+     * follows it, and Carlink sends no band for it), and Carlink finds the adapter there by its mDNS advert. The head unit
+     * keeps the hotspot's internet. Named "Hotspot", not "iPhone's hotspot", since 30 Nov (the owner): the user decides
+     * what device serves it, a phone or the vehicle's own hotspot. The code stays "hotspot" (persisted).
      */
-    HOTSPOT("hotspot", "iPhone's hotspot"),
+    HOTSPOT("hotspot", "Hotspot"),
     ;
 
     companion object {
@@ -148,7 +149,7 @@ data class WifiLinkSettings(
     /** Set up on the AP link: the head unit joins the adapter's own Wi-Fi. */
     val apLink: Boolean get() = linkedMode == LinkMode.AP
 
-    /** Set up on the hotspot link: the adapter and the head unit join the iPhone's hotspot. */
+    /** Set up on the hotspot link: the adapter and the head unit join the hotspot. */
     val hotspotLink: Boolean get() = linkedMode == LinkMode.HOTSPOT
 
     /**

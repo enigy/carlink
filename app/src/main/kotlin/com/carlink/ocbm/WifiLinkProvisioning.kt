@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
  * since round 3 (notes/ocbm.md, "ROUND 3 CONTRACT"; v2 is notes/carlink.md's "ADDENDUM 24 wire proposal"):
  *
  * ```text
- * v1, the hotspot link (the adapter and the head unit both join the iPhone's hotspot): round 1's bytes
+ * v1, the hotspot link (the adapter and the head unit both join a hotspot): round 1's bytes
  *   request [MGMT_WIFI_LINK][ver 1][link key 32][ssid_len u8][ssid][psk_len u8][psk]
  *   answer  [MGMT_ACK][MGMT_WIFI_LINK][status]
  * v2, the AP link (the head unit joins the adapter's own Wi-Fi)

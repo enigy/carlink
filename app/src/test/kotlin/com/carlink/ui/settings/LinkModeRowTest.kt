@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Settings › Adapter Config › Adapter connection › Wi-Fi link (round 3): the iPhone's hotspot and the adapter's own Wi-Fi
+ * Settings › Adapter Config › Adapter connection › Wi-Fi link (round 3): the hotspot and the adapter's own Wi-Fi
  * side by side; a new set-up shows neither as chosen (the owner: never pick one silently). On the truck's panel as Carlink
  * logs it (1920x768 dp).
  */

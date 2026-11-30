@@ -87,15 +87,15 @@ class ApLinkTextTest {
     @Test
     fun `a move from the hotspot says to join the adapter's Wi-Fi and forget the hotspot, and is no band trial`() {
         val fromHotspot = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null, ApLinkText.Change(fromHotspot = true))
-        assertTrue(fromHotspot, fromHotspot.contains("join the adapter's Wi-Fi") && fromHotspot.contains("forget the iPhone's hotspot"))
+        assertTrue(fromHotspot, fromHotspot.contains("join the adapter's Wi-Fi") && fromHotspot.contains("forget the hotspot"))
         assertFalse(fromHotspot.contains("3 minutes"))
-        assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not the iPhone's hotspot"))
+        assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not a hotspot"))
     }
 
     @Test
     fun `firmware that doesn't take the mode says so, and never to try again in a moment`() {
         val line = ApLinkText.sentLine(WifiLinkSetup.Sent.MODE_NOT_SUPPORTED, apInfo("up", "2.4", 6))
-        assertEquals("This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use the iPhone's hotspot.", line)
+        assertEquals("This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use a hotspot.", line)
         assertEquals(line, ApLinkText.setupNetworkLine(SetupOverNetwork.Phase.DONE, SetupOverNetwork.Result.MODE_NOT_SUPPORTED))
     }
 

@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The Wi-Fi link's band rows (the owner, 28 Nov): the adapter's own Wi-Fi offers 2.4 and 5 GHz on every head unit, none
  * chosen for a new set-up, the adapter's own band chosen once it says it, and a hint where Android reports no 5 GHz; the
- * iPhone's hotspot says the iPhone sets its band and offers nothing to tap. On the truck's panel as Carlink logs it
+ * hotspot says the device serving it sets its band and offers nothing to tap. On the truck's panel as Carlink logs it
  * (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -91,7 +91,7 @@ class BandRowTest {
     }
 
     @Test
-    fun `the hotspot's band row says the iPhone sets it, offers nothing to tap, and gives the hint where Android reports no 5 GHz`() {
+    fun `the hotspot's band row says its device sets it, offers nothing to tap, and gives the hint where Android reports no 5 GHz`() {
         compose.setContent { MaterialTheme { Column { HotspotBandRow(fiveGhz = false) } } }
         compose.onNodeWithText(LinkModeText.HOTSPOT_BAND_TITLE).assertIsDisplayed()
         compose.onNodeWithText(LinkModeText.hotspotBandLine(fiveGhz = false)).assertIsDisplayed()

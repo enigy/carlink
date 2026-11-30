@@ -83,11 +83,11 @@ class WifiLinkModeSwitchTest {
         assertNull(again.mode)
         assertFalse(AdapterNetworkRequest.wanted(again))
         assertEquals(listOf(LinkMode.HOTSPOT, LinkMode.AP), LinkMode.CHOICES)
-        assertEquals(listOf("iPhone's hotspot", "Adapter's Wi-Fi"), LinkMode.CHOICES.map { it.label })
+        assertEquals(listOf("Hotspot", "Adapter's Wi-Fi"), LinkMode.CHOICES.map { it.label })
     }
 
     @Test
-    fun `from the adapter's Wi-Fi to the iPhone's hotspot, v1 with the same key replaces the link and the AP link's network goes`() {
+    fun `from the adapter's Wi-Fi to the hotspot, v1 with the same key replaces the link and the AP link's network goes`() {
         val s = store()
         val session = FakeSession()
         apLinkSetUp(s, session)
@@ -126,7 +126,7 @@ class WifiLinkModeSwitchTest {
     }
 
     @Test
-    fun `from the iPhone's hotspot to the adapter's Wi-Fi, v2 with the same key replaces the link and the hotspot goes`() {
+    fun `from the hotspot to the adapter's Wi-Fi, v2 with the same key replaces the link and the hotspot goes`() {
         val s = store()
         val session = FakeSession()
         hotspotLinkSetUp(s, session)
@@ -290,7 +290,7 @@ class WifiLinkModeSwitchTest {
     private companion object {
         const val PREFS = "wifi_link_mode_switch_test"
 
-        /** Made-up networks: the iPhone's hotspot, and the adapter's own Wi-Fi as its answer to v2 names it. */
+        /** Made-up networks: the hotspot, and the adapter's own Wi-Fi as its answer to v2 names it. */
         const val HOTSPOT_NAME = "example-hotspot"
         const val HOTSPOT_PASSWORD = "example-pass"
         const val AP_NAME = "CarLink-0000"

@@ -1940,7 +1940,7 @@ class CarlinkManager(
     /** The connecting screen's line for a Wi-Fi search that found nothing, the bridge not there to try next. */
     private fun wifiMissStatus(why: WifiBoxSearch.Why?): String =
         when (why) {
-            WifiBoxSearch.Why.NO_WIFI -> if (wifiLink.current.apLink) ADAPTER_WIFI_WAIT_STATUS else "Waiting for the iPhone's hotspot"
+            WifiBoxSearch.Why.NO_WIFI -> if (wifiLink.current.apLink) ADAPTER_WIFI_WAIT_STATUS else "Waiting for the hotspot"
             WifiBoxSearch.Why.KEY_REFUSED -> "The adapter refused this head unit's Wi-Fi key"
             WifiBoxSearch.Why.NO_ANSWER, null -> "Adapter not found on Wi-Fi"
         }

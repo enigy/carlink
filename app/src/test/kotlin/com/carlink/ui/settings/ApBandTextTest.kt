@@ -25,7 +25,7 @@ class ApBandTextTest {
     /** Set up here for the adapter's Wi-Fi, on 2.4 GHz. */
     private val ap = WifiLinkSettings(link = AdapterLink.WIFI, keyStored = true, mode = LinkMode.AP, band = ApBand.GHZ_2_4, apName = "CarLink-0000")
 
-    /** Set up here for the iPhone's hotspot, the adapter's Wi-Fi picked next. */
+    /** Set up here for the hotspot, the adapter's Wi-Fi picked next. */
     private val hotspot = WifiLinkSettings(link = AdapterLink.WIFI, ssid = "example-hotspot", keyStored = true, mode = LinkMode.HOTSPOT, pickedMode = LinkMode.AP)
 
     private fun apInfo(band: String) = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"up","ap_band":"$band","ap_channel":6,"band_pending":false}}""")!!

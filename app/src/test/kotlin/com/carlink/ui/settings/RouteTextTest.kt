@@ -28,7 +28,7 @@ class RouteTextTest {
     fun `each road says plainly which it is`() {
         assertEquals("Connected over USB (bridge)", RouteText.connected(bridge))
         assertEquals("Connected over USB (direct)", RouteText.connected(SessionRoute(Route.USB_DIRECT, WifiSkip.NOT_CHOSEN)))
-        assertEquals("Connected over Wi-Fi (iPhone's hotspot)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
+        assertEquals("Connected over Wi-Fi (hotspot)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
         assertEquals("Connected over Wi-Fi (adapter's Wi-Fi)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.AP)))
         assertEquals("Connected over Wi-Fi", RouteText.connected(SessionRoute(Route.WIFI)))
         assertEquals("connected over USB (bridge)", RouteText.summaryWords(bridge))
@@ -39,7 +39,7 @@ class RouteTextTest {
     fun `About's card claims no road without a session, and says the road chosen as it is`() {
         assertNull(RouteText.cardLine(hotspot, null, bridgeInstalled = true))
         assertEquals("Connected over USB (bridge)", RouteText.cardLine(usb, bridge, bridgeInstalled = true))
-        assertEquals("Connected over Wi-Fi (iPhone's hotspot)", RouteText.cardLine(hotspot, SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT), true))
+        assertEquals("Connected over Wi-Fi (hotspot)", RouteText.cardLine(hotspot, SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT), true))
         assertEquals(
             "USB bridge chosen without the bridge: direct is the road",
             "Connected over USB (direct)",
@@ -70,7 +70,7 @@ class RouteTextTest {
     @Test
     fun `a USB choice made during a session on another road applies from the next connection`() {
         val onWifi = SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)
-        assertEquals("Connected over Wi-Fi (iPhone's hotspot) — USB bridge from the next connection", RouteText.cardLine(usb, onWifi, bridgeInstalled = true))
+        assertEquals("Connected over Wi-Fi (hotspot) — USB bridge from the next connection", RouteText.cardLine(usb, onWifi, bridgeInstalled = true))
         assertEquals(
             "Connected over USB (bridge) — USB direct from the next connection",
             RouteText.cardLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), bridge, bridgeInstalled = true),
@@ -118,14 +118,14 @@ class RouteTextTest {
             "This head unit can no longer read its Wi-Fi key — using USB. Set up the adapter's Wi-Fi below.",
             WifiLinkText.connectionLine(ap.copy(keyUnreadable = true), null),
         )
-        // Set up, no session: as before.
-        assertEquals("Over the iPhone's hotspot \"Test Hotspot 0000\".", WifiLinkText.connectionLine(hotspot, null))
+        // Set up, no session: the hotspot, whatever device serves it (the owner, 30 Nov).
+        assertEquals("Over the hotspot \"Test Hotspot 0000\".", WifiLinkText.connectionLine(hotspot, null))
     }
 
     @Test
     fun `near the hotspot's set-up, joining it in the car's Wi-Fi settings is said to be not enough, until it is sent`() {
         val picked = LinkModeText.modeLine(wifiNew.copy(pickedMode = LinkMode.HOTSPOT))
-        assertTrue(picked, picked.endsWith("join it in the car's Wi-Fi settings. ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH}"))
+        assertTrue(picked, picked.contains("join it in the car's Wi-Fi settings. ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH} ${LinkModeText.HOTSPOT_EXAMPLE}"))
         assertEquals(
             "Joining it there isn't enough by itself: send it to the adapter below too, once, from this head unit.",
             RouteText.HOTSPOT_JOIN_NOT_ENOUGH,

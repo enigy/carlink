@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Either mode's set-up, the driver's pick: the AP link's ([runAp]), whose answer names the adapter's own Wi-Fi, which
  * Settings shows and the driver joins in the car's Wi-Fi settings, where the Wi-Fi search finds the adapter at the
- * gateway; or the hotspot link's ([run], round 1's), after which the adapter joins the iPhone's hotspot and the search
+ * gateway; or the hotspot link's ([run], round 1's), after which the adapter joins the hotspot and the search
  * finds it there by its advert.
  */
 class SetupOverNetwork(

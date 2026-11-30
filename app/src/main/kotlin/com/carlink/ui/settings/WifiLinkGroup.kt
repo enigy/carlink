@@ -59,8 +59,8 @@ private const val INFO_POLL_MS = 3_000L
 
 /**
  * Settings › Adapter Config › Adapter connection (the Wi-Fi link plan of 23 Nov, its ADDENDUM 24, and round 3): Wi-Fi, USB
- * direct or USB bridge. Wi-Fi has two modes, side by side ([LinkModeRow]), and a new set-up picks neither: the iPhone's
- * hotspot, which the adapter and the head unit both join ([HotspotSetUp]: the hotspot's name and password, sent hashed),
+ * direct or USB bridge. Wi-Fi has two modes, side by side ([LinkModeRow]), and a new set-up picks neither: a hotspot,
+ * which the adapter and the head unit both join ([HotspotSetUp]: the hotspot's name and password, sent hashed),
  * or the adapter's own Wi-Fi, which the head unit joins ([AdapterWifiSetUp]: the band, then the network's name and
  * password with the steps to join it). Either set-up goes to the adapter over whatever session Carlink has
  * ([com.carlink.link.WifiLinkSetup]), or with none over the adapter's set-up network; set up in one mode, the other's

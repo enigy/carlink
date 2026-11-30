@@ -174,17 +174,17 @@ The code lets you see that Carlink is talking to your adapter (not a neighbour's
 
 An adapter that has been used doesn't offer the set-up Wi-Fi; to offer it again, power the adapter up with a USB stick in it that holds an empty file named `OCBM_WIFI_RESET`.
 
-### Wi-Fi link: iPhone's hotspot and channels
+### Wi-Fi link: hotspot and channels
 
-With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **iPhone's hotspot**, the adapter and the head unit both join your iPhone's Personal Hotspot. Its band is set on the iPhone: **Maximize Compatibility** on is 2.4 GHz, off is 5 GHz. The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
+With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **Hotspot**, the adapter and the head unit both join a hotspot: a phone's, the vehicle's own, or another device's. Its band is set on the device that serves it (on an iPhone, **Settings › Personal Hotspot › Maximize Compatibility** on is 2.4 GHz, off is 5 GHz). The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
 
-If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or Maximize Compatibility is switched mid-drive. Then:
+If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or the hotspot's band is switched mid-drive. Then:
 
 - The Wi-Fi link stays off for that drive, and Carlink uses USB through the bridge. With no bridge, Carlink waits for Wi-Fi instead, and since nothing is on the screen to cut, the adapter moves by itself.
 - At the next start of CarPlay or of the adapter, the adapter follows the hotspot and the Wi-Fi link works again.
 - Before any iPhone has connected for wireless CarPlay, the adapter moves by itself once it has heard the hotspot twice, a minute apart.
 
-**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (iPhone's hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
+**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
 
 ### About the bridge
 

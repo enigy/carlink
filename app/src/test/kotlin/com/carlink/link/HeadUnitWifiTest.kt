@@ -30,7 +30,7 @@ class HeadUnitWifiTest {
         assertFalse(HeadUnitWifi.fiveGhz(context))
         assertEquals("a 5 GHz pick is kept, and is what Set up sends", ApBand.GHZ_5, ApBandText.selected(picked5, null))
         assertTrue(ApBandText.bandLine(picked5, null, HeadUnitWifi.fiveGhz(context)).endsWith(ApBandText.NO_5GHZ))
-        assertTrue(LinkModeText.hotspotBandLine(HeadUnitWifi.fiveGhz(context)).endsWith("likely needs Maximize Compatibility on."))
+        assertTrue(LinkModeText.hotspotBandLine(HeadUnitWifi.fiveGhz(context)).endsWith("the hotspot likely needs to be on 2.4 GHz."))
 
         shadowOf(wifi).setIs5GHzBandSupported(true)
         assertTrue(HeadUnitWifi.fiveGhz(context))

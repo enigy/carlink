@@ -12,11 +12,18 @@ import com.carlink.ocbm.WifiLinkInfo
 
 /**
  * The words of Settings › Adapter Config › Adapter connection ([WifiLinkGroup]): the choice's line, and the hotspot link's
- * words ([HotspotSetUp]). The Wi-Fi link's two modes are [LinkModeText]'s, the AP link's [ApLinkText]'s.
+ * words ([HotspotSetUp]). The Wi-Fi link's two modes are [LinkModeText]'s, the AP link's [ApLinkText]'s. The hotspot is
+ * whatever device serves it, a phone, the vehicle's own or another (the owner, 30 Nov: "Hotspot" instead of "iPhone
+ * hotspot", so the user can decide what device serves it); an iPhone's place for it is an example, not the instruction.
  */
 internal object WifiLinkText {
     const val TITLE = "Adapter connection"
-    const val HOTSPOT_BODY = "The name and Wi-Fi password your iPhone shows in Settings › Personal Hotspot. Only a hash of the password is sent."
+    const val HOTSPOT_BODY =
+        "The hotspot's name and Wi-Fi password, as the device serving it shows them: a phone, the vehicle's own hotspot, or " +
+            "another device. Only a hash of the password is sent."
+
+    /** The iPhone's place for them: an example under [HOTSPOT_BODY], not the instruction. */
+    const val HOTSPOT_EXAMPLE = "For example, an iPhone shows them in Settings › Personal Hotspot."
     const val BRIDGE_MISSING = "Without the USB bridge, the cluster and HUD show no turn icons."
     const val KEY_UNREADABLE = "This head unit can no longer read its Wi-Fi key. Send the hotspot again."
     const val REMOVE_TITLE = "Remove the Wi-Fi link"
@@ -39,7 +46,7 @@ internal object WifiLinkText {
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
             s.link == AdapterLink.USB_BRIDGE -> "The bridge app isn't installed: Carlink asks Android for the adapter itself."
             !s.setUp -> RouteText.notSetUpLine(s, unreadable = s.keyUnreadable)
-            s.hotspotLink -> "Over the iPhone's hotspot \"${s.ssid}\"."
+            s.hotspotLink -> "Over the hotspot \"${s.ssid}\"."
             s.apName.isNotEmpty() -> "This head unit joins the adapter's Wi-Fi, \"${s.apName}\"."
             else -> "This head unit joins the adapter's Wi-Fi."
         }
@@ -114,7 +121,7 @@ internal object WifiLinkText {
             WifiLinkSetup.Sent.BUSY -> "Already sending."
             WifiLinkSetup.Sent.KEY_STORE -> "This head unit couldn't read or keep its Wi-Fi key just now. Try again."
             WifiLinkSetup.Sent.NO_STATION -> "This adapter's radio can't join a hotspot beside its own Wi-Fi, so it has no Wi-Fi link. Use USB."
-            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support the iPhone's hotspot. Update it, or use the adapter's Wi-Fi."
+            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support the hotspot link. Update it, or use the adapter's Wi-Fi."
         }
 
     const val SETUP_NETWORK_TITLE = "Set up over the adapter's Wi-Fi"
@@ -196,7 +203,7 @@ internal object WifiLinkText {
         setUp: Boolean = false,
     ): String =
         when {
-            info.mode == WifiLinkInfo.Mode.AP -> "The adapter is set up for its own Wi-Fi. Send moves it to the iPhone's hotspot."
+            info.mode == WifiLinkInfo.Mode.AP -> "The adapter is set up for its own Wi-Fi. Send moves it to the hotspot."
             info.mode == WifiLinkInfo.Mode.UNKNOWN -> UNKNOWN_STATE
             info.state == WifiLinkInfo.State.OFF && setUp -> "The adapter has no Wi-Fi link. Send the hotspot again."
             else ->
@@ -227,9 +234,9 @@ internal object WifiLinkText {
      */
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
-            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the iPhone's hotspot in the car's Wi-Fi settings."
+            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings."
             WifiBoxSearch.Why.NO_ANSWER ->
-                "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the iPhone's hotspot, not on the adapter's own Wi-Fi."
+                "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the hotspot, not on the adapter's own Wi-Fi."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Send the hotspot again."
         }
 

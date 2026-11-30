@@ -98,7 +98,7 @@ internal object ApLinkText {
                     "The adapter refused. Try again in a moment."
                 }
             WifiLinkSetup.Sent.BUSY -> "Already setting up."
-            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use the iPhone's hotspot."
+            WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support its own Wi-Fi link. Update it, or use a hotspot."
             else -> WifiLinkText.sentLine(sent, "")
         }
 
@@ -114,7 +114,7 @@ internal object ApLinkText {
                 "Set up. To keep ${to.label}, Carlink has to reach the adapter over Wi-Fi within ${ApBandText.TRIAL_MINUTES} minutes: tap " +
                     "Reset connection in Troubleshoot. Otherwise its Wi-Fi goes back to ${to.other.label} by itself."
             change.fromHotspot ->
-                "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the iPhone's hotspot there, or the head unit " +
+                "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the hotspot there, or the head unit " +
                     "may stay on it."
             overWifi -> "Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself."
             else -> "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings."
@@ -153,7 +153,7 @@ internal object ApLinkText {
             info.mode == null -> "This adapter's firmware predates its own Wi-Fi link. Update it first."
             info.mode == WifiLinkInfo.Mode.OFF && setUp -> "The adapter has no Wi-Fi link. Tap Set up again."
             info.mode == WifiLinkInfo.Mode.OFF -> "The adapter has no Wi-Fi link yet."
-            info.mode == WifiLinkInfo.Mode.HOTSPOT -> "The adapter is set up for the iPhone's hotspot. Tap Set up to move it to its own Wi-Fi."
+            info.mode == WifiLinkInfo.Mode.HOTSPOT -> "The adapter is set up for a hotspot. Tap Set up to move it to its own Wi-Fi."
             info.mode != WifiLinkInfo.Mode.AP -> UNKNOWN_STATE
             info.state == WifiLinkInfo.State.UP -> "The adapter's Wi-Fi is up${radioOf(info)}."
             info.state == WifiLinkInfo.State.LINKED -> "Carlink is connected over the adapter's Wi-Fi${radioOf(info)}."
@@ -168,13 +168,13 @@ internal object ApLinkText {
     }
 
     /**
-     * Why the last look on Wi-Fi found nothing. The head unit has to be on the adapter's own Wi-Fi: on the iPhone's hotspot,
-     * which Android may prefer for its internet, it finds nothing.
+     * Why the last look on Wi-Fi found nothing. The head unit has to be on the adapter's own Wi-Fi: on a hotspot, which
+     * Android may prefer for its internet, it finds nothing.
      */
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
             WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not the iPhone's hotspot."
+            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not a hotspot."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
         }
 

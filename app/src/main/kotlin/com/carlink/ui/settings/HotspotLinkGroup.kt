@@ -38,12 +38,12 @@ import com.carlink.ocbm.WifiLinkProvisioning
 import kotlinx.coroutines.launch
 
 /*
- * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join the
- * iPhone's Personal Hotspot): the hotspot's band, the hotspot's name and password, Send, and the set-up over the adapter's
- * set-up network that sends them. [WifiLinkGroup] shows it when the driver picks the iPhone's hotspot. Round 1's, with what
- * round 3 adds: the Wi-Fi link's mode named above it instead of here, and a send that replaces the AP link names the network
- * to forget; and since 28 Nov the band row ([HotspotBandRow]), which says the iPhone sets the band rather than asking every
- * driver for Maximize Compatibility.
+ * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join a
+ * hotspot, a phone's, the vehicle's own or another device's; the owner, 30 Nov: "Hotspot", not "iPhone hotspot"): the
+ * hotspot's band, the hotspot's name and password, Send, and the set-up over the adapter's set-up network that sends them.
+ * [WifiLinkGroup] shows it when the driver picks the hotspot. Round 1's, with what round 3 adds: the Wi-Fi link's mode named
+ * above it instead of here, and a send that replaces the AP link names the network to forget; and since 28 Nov the band row
+ * ([HotspotBandRow]), which says the device serving the hotspot sets the band rather than asking every driver for one.
  */
 
 /** The hotspot's band, its fields, Send, and what the adapter and the last search say. */
@@ -64,7 +64,7 @@ internal fun HotspotSetUp(
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     var ssid by remember(settings.ssid) { mutableStateOf(WifiLinkProvisioning.hotspotName(settings.ssid)) }
     var password by remember { mutableStateOf("") }
-    // The band is the iPhone's to set (the owner, 28 Nov); Android's word on 5 GHz only shapes the hint.
+    // The band is the hotspot's device's to set (the owner, 28 Nov); Android's word on 5 GHz only shapes the hint.
     HotspotBandRow(fiveGhz = remember { HeadUnitWifi.fiveGhz(context) })
     GroupDivider()
     HotspotFields(ssid, password, enabled = live.parked && !busy, onSsid = { ssid = it }, onPassword = { password = it })
@@ -118,7 +118,7 @@ internal fun HotspotSetupNetworkRow(
     confirm?.let { asked -> SetupCodeDialog(asked) { match -> carlinkManager.setupNetwork.answer(match) } }
 }
 
-/** The hotspot's name and password, typed on the head unit's keyboard, parked, under where the iPhone shows them. */
+/** The hotspot's name and password, typed on the head unit's keyboard, parked, under where the device serving it shows them. */
 @Composable
 internal fun HotspotFields(
     ssid: String,
@@ -133,6 +133,7 @@ internal fun HotspotFields(
     ) {
         var shown by remember { mutableStateOf(false) }
         Text(WifiLinkText.HOTSPOT_BODY, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(WifiLinkText.HOTSPOT_EXAMPLE, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = ssid,
             onValueChange = { onSsid(WifiLinkProvisioning.hotspotName(it).take(WifiLinkProvisioning.SSID_MAX_BYTES)) },

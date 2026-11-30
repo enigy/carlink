@@ -54,7 +54,7 @@ internal object RouteText {
         when (session.route) {
             ConnectOrder.Route.WIFI ->
                 when (session.mode) {
-                    LinkMode.HOTSPOT -> "$OVER_WIFI (iPhone's hotspot)"
+                    LinkMode.HOTSPOT -> "$OVER_WIFI (hotspot)"
                     LinkMode.AP -> "$OVER_WIFI (adapter's Wi-Fi)"
                     null -> OVER_WIFI
                 }

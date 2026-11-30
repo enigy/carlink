@@ -109,7 +109,7 @@ class LoadingStepsTest {
     @Test
     fun `the Wi-Fi link's lines that ask the driver to act come through, and its search stays on the first step`() {
         assertEquals("Adapter not found on Wi-Fi", action("Adapter not found on Wi-Fi"))
-        assertEquals("Waiting for the iPhone's hotspot", action("Waiting for the iPhone's hotspot"))
+        assertEquals("Waiting for the hotspot", action("Waiting for the hotspot"))
         // The AP link (ADDENDUM 24): the head unit not yet on the adapter's own Wi-Fi.
         val join = "Waiting for the adapter's Wi-Fi: join it in the car's Wi-Fi settings"
         assertEquals(join, action(join))
