@@ -11,6 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.net.InetAddress
 
 /**
@@ -63,6 +65,80 @@ class AdapterNetworkTest {
         assertEquals(before, shadowOf(cm).networkCallbacks.size)
         hold.release()
         assertEquals("one line each way, none for the repeats", 2, lines.size)
+    }
+
+    /** A request held for [settings] with [ssid] readable or not, its delayed checks kept to run by hand. */
+    private class Held(
+        cm: ConnectivityManager,
+        settings: WifiLinkSettings,
+        ssid: String?,
+    ) {
+        val lines = ArrayList<String>()
+        val later = ArrayList<Pair<Long, () -> Unit>>()
+        val request = AdapterNetworkRequest({ cm }, { settings }, { ssid }, { ms, run -> later.add(ms to run) }) { lines.add(it) }
+        val callback: ConnectivityManager.NetworkCallback
+
+        init {
+            val before = shadowOf(cm).networkCallbacks.toSet()
+            request.hold()
+            callback = (shadowOf(cm).networkCallbacks - before).single()
+        }
+    }
+
+    private val ap = WifiLinkSettings(link = AdapterLink.WIFI, keyStored = true, mode = LinkMode.AP, apName = "CarLink-0000")
+
+    private fun validated(): NetworkCapabilities =
+        ShadowNetworkCapabilities.newInstance().also {
+            shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+    @Test
+    fun `what Android hands the request is said to be the adapter's own only when its name says so`() {
+        val own = Held(cm, ap, "CarLink-0000")
+        own.callback.onAvailable(ShadowNetwork.newInstance(51))
+        assertEquals("[WIFI] Android has a Wi-Fi network for Carlink's request: the adapter's own (its name matches)", own.lines.last())
+        own.request.release()
+        // 30 Nov 09:35: Android handed the request the hotspot, and the log took it for the adapter's.
+        val other = Held(cm, ap, "Test Hotspot 0000")
+        other.callback.onAvailable(ShadowNetwork.newInstance(52))
+        assertEquals(
+            "[WIFI] Android has a Wi-Fi network for Carlink's request: not the adapter's own (another name); Carlink doesn't look for the adapter there",
+            other.lines.last(),
+        )
+        other.request.release()
+        val unread = Held(cm, ap, null)
+        unread.callback.onAvailable(ShadowNetwork.newInstance(53))
+        assertEquals(
+            "[WIFI] Android has a Wi-Fi network for Carlink's request: whether it is the adapter's own can't be told yet (its name can't be read here)",
+            unread.lines.last(),
+        )
+        assertFalse((own.lines + other.lines + unread.lines).any { it.contains("CarLink-0000") || it.contains("Test Hotspot") })
+    }
+
+    @Test
+    fun `no internet is said only after Android had time to validate, and internet said once it did`() {
+        val h = Held(cm, ap, null)
+        val net = ShadowNetwork.newInstance(54)
+        h.callback.onAvailable(net)
+        h.callback.onCapabilitiesChanged(net, ShadowNetworkCapabilities.newInstance())
+        assertFalse("nothing said of its internet yet", h.lines.any { it.contains("internet") && !it.contains("not required") })
+        assertEquals(AdapterNetworkRequest.NO_INTERNET_AFTER_MS, h.later.single().first)
+        h.later.single().second()
+        assertEquals("[WIFI] that Wi-Fi network has no internet after 15 s, as the adapter's own has none", h.lines.last())
+        h.callback.onCapabilitiesChanged(net, validated())
+        assertEquals("validated late: said, and it isn't the adapter's", AdapterNetworkRequest.INTERNET_LINE, h.lines.last())
+        val said = h.lines.size
+        h.callback.onCapabilitiesChanged(net, validated())
+        assertEquals("once", said, h.lines.size)
+        h.request.release()
+
+        val hotspot = Held(cm, ap, null)
+        val n2 = ShadowNetwork.newInstance(55)
+        hotspot.callback.onAvailable(n2)
+        hotspot.callback.onCapabilitiesChanged(n2, validated())
+        hotspot.later.single().second()
+        assertEquals("validated in time: no \"no internet\" after it", AdapterNetworkRequest.INTERNET_LINE, hotspot.lines.last())
     }
 
     @Test

@@ -66,6 +66,19 @@ class WifiLinkStoreTest {
     }
 
     @Test
+    fun `a link sent again, the same one, forgets the last address too, on either mode`() {
+        val s = store()
+        s.setUp(OcbwLink.random32(), "MyCar")
+        s.rememberAddress("192.0.2.10", OcbwLink.PORT)
+        s.setUp(s.linkKey()!!, "MyCar")
+        assertNull("30 Nov: an old address is never tried for a link sent anew", store().current.lastHost)
+        s.setUpAp(s.linkKey()!!, ApBand.GHZ_2_4, null)
+        s.rememberAddress("192.0.2.1", OcbwLink.PORT)
+        s.setUpAp(s.linkKey()!!, ApBand.GHZ_2_4, null)
+        assertNull(store().current.lastHost)
+    }
+
+    @Test
     fun `a key this head unit can no longer open reads as not set up`() {
         store().apply {
             setLink(AdapterLink.WIFI)
