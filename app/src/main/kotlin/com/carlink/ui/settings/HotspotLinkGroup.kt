@@ -94,7 +94,8 @@ internal fun HotspotSetUp(
     HotspotPickerRow(
         source = carlinkManager.hotspotScan,
         subtitle = HotspotPickerText.rowLine(live.hotspotScanSupported, picked?.takeIf { pickedName == ssid }, fiveGhz),
-        enabled = editable && live.hotspotScanSupported == true,
+        enabled = editable,
+        available = live.hotspotScanSupported == true,
         on = names.on,
     ) { entry ->
         picked = entry

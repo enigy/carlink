@@ -2,6 +2,9 @@ package com.carlink.ui.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -15,7 +18,11 @@ import com.carlink.link.HotspotNetworks
 import com.carlink.link.HotspotNetworks.Band
 import com.carlink.link.HotspotNetworks.Name
 import com.carlink.link.HotspotNetworks.Reply
+import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.Seen
+import com.carlink.link.HotspotNetworks.State
+import com.carlink.link.HotspotNetworks.Status
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,14 +31,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
- * Settings › Adapter connection › Hotspot › Choose a network ([HotspotPickerRow]): the list opens on the adapter's last
- * look at once, the head unit's network first; a tap gives that network's exact name; a full scan only on Refresh, said to
- * pause CarPlay's picture, a failed one leaving the list; a name Carlink can't send takes no tap; Choose waits when the list
- * can't be had. The adapter is a fake source. On the truck's panel as Carlink logs it (1920x768 dp).
+ * Settings › Adapter connection › Hotspot › Choose a network ([HotspotPickerRow]): the list opens on the adapter's last look,
+ * the head unit's network first and the adapter's own hotspot marked; a tap gives a network's exact name; one the hotspot
+ * link can't take is dimmed with why; Refresh scans, said to pause CarPlay, and an answer without a list keeps the list;
+ * the session dropped by a scan keeps it too, and the outcome is asked once the session is back; OK alone where Refresh
+ * can't help; Choose waits when the list can't be had. The adapter is a fake source. On the truck's panel as Carlink logs it
+ * (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h768dp-land")
@@ -42,24 +49,34 @@ class HotspotPickerTest {
 
     private val picks = mutableListOf<HotspotNetworks.Entry>()
 
-    /** The adapter as the picker asks it: [lastReply] at once, [scanReply] for a full scan, held at [hold] until let go. */
+    /** The adapter as the picker asks it: each LAST answers the next of [lasts]; a scan says it runs, then waits for [scanDone]. */
     private class FakeSource(
-        val lastReply: Reply,
-        val scanReply: Reply = Reply.Failed,
+        private val lasts: List<Reply>,
     ) : HotspotNetworks.Source {
-        @Volatile var scans = 0
-        var hold = CountDownLatch(0)
+        var lastsAsked = 0
+        var scans = 0
+        val scanDone = CompletableDeferred<Reply>()
 
-        override fun last(): Reply = lastReply
+        override suspend fun last(onScanning: () -> Unit): Reply = lasts[minOf(lastsAsked++, lasts.size - 1)]
 
-        override fun scan(): Reply {
+        override suspend fun scan(onScanning: () -> Unit): Reply {
             scans++
-            hold.await(5, TimeUnit.SECONDS)
-            return scanReply
+            onScanning()
+            return scanDone.await()
         }
     }
 
-    private fun heard(vararg seen: Seen) = Reply.Networks(seen.toList())
+    private fun heard(vararg seen: Seen) = Reply.Answer(Status.OK, seen.toList(), 3)
+
+    private fun text(
+        name: String,
+        band: Band,
+        dbm: Int,
+        security: Security = Security.PSK,
+        stored: Boolean = false,
+    ) = Seen(Name.Text(name), setOf(band), dbm, security, stored)
+
+    private var available by mutableStateOf(true)
 
     private fun show(
         source: HotspotNetworks.Source,
@@ -67,7 +84,7 @@ class HotspotPickerTest {
         on: String? = null,
         subtitle: String = HotspotPickerText.ROW_LINE,
     ) {
-        compose.setContent { MaterialTheme { Column { HotspotPickerRow(source, subtitle, enabled, on) { picks += it } } } }
+        compose.setContent { MaterialTheme { Column { HotspotPickerRow(source, subtitle, enabled, available, on) { picks += it } } } }
     }
 
     private fun waitForText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -78,93 +95,100 @@ class HotspotPickerTest {
         return node.boundsInWindow.top
     }
 
-    @Test
-    fun `Choose opens the adapter's last look at once, the head unit's network first, and a tap gives its exact name`() {
-        val source =
-            FakeSource(
-                heard(
-                    Seen(Name.Text(HOTSPOT), Band.GHZ_2_4, -50),
-                    Seen(Name.Text(PHONE), Band.GHZ_5, -70),
-                    Seen(Name.Text(PHONE), Band.GHZ_2_4, -60),
-                    Seen(Name.Text(CAR), Band.GHZ_2_4, -80),
-                ),
-            )
-        show(source, on = PHONE)
+    private fun open() {
         compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
+    }
+
+    @Test
+    fun `the list opens on the adapter's last look, the head unit's network first, and a tap gives its exact name`() {
+        val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50, stored = true), text(PHONE, Band.GHZ_5, -60), text(CAR, Band.GHZ_2_4, -80))))
+        show(source, on = PHONE)
+        open()
         waitForText(PHONE)
-        compose.onNodeWithText(HotspotPickerText.stateLine(HotspotNetworks.State.LISTED, listed = true)).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.REFRESH_NOTE).assertIsDisplayed()
-        // The head unit's network first, marked, both its bands in one entry; then the strongest.
-        compose.onNodeWithText("2.4 and 5 GHz. Good signal. This head unit is on it now.").assertIsDisplayed()
+        compose.onNodeWithText("5 GHz. Good signal. This head unit is on it now.").assertIsDisplayed()
+        compose.onNodeWithText("2.4 GHz. Strong signal. The adapter is set up for this one.").assertIsDisplayed()
         assertTrue(top(PHONE) < top(HOTSPOT))
         assertTrue(top(HOTSPOT) < top(CAR))
         // Large enough to tap at arm's length, as Settings' rows are.
         compose.onNodeWithText(CAR).assertHeightIsAtLeast(SettingsStyle.RowMinHeight)
-        assertEquals("no full scan just for opening the list", 0, source.scans)
+        assertEquals("no scan just for opening the list", 0, source.scans)
         compose.onNodeWithText(CAR).performScrollTo().performClick()
         assertEquals(CAR, picks.single().text)
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
     }
 
     @Test
-    fun `Refresh asks for a full scan, says CarPlay's picture may pause, and a failed one keeps the list`() {
-        val source = FakeSource(heard(Seen(Name.Text(HOTSPOT), Band.GHZ_2_4, -50)), scanReply = Reply.Failed)
-        source.hold = CountDownLatch(1)
+    fun `a network the hotspot link can't take is listed with why, and takes no tap`() {
+        val latin = Name.ofBytes("Test Caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte()))!!
+        show(FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_5, -50, Security.NOT_JOINABLE), text(CAR, Band.GHZ_2_4, -55, Security.OPEN), Seen(latin, setOf(Band.GHZ_2_4), -60)))))
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText("5 GHz. Strong signal. ${HotspotPickerText.NOT_JOINABLE}").assertIsDisplayed()
+        compose.onNodeWithText("2.4 GHz. Strong signal. ${HotspotPickerText.OPEN}").assertIsDisplayed()
+        compose.onNodeWithText("2.4 GHz. Good signal. ${HotspotPickerText.NOT_TEXT}").assertIsDisplayed()
+        for (name in listOf(HOTSPOT, CAR, "Test Caf�")) {
+            compose.onNodeWithText(name).assertIsNotEnabled().performClick()
+        }
+        assertTrue(picks.isEmpty())
+    }
+
+    @Test
+    fun `Refresh scans, said to pause CarPlay, and an answer without a list keeps the list on screen`() {
+        val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50))))
         show(source)
-        compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
+        open()
         waitForText(HOTSPOT)
         val refresh = compose.onNodeWithText(HotspotPickerText.REFRESH)
         refresh.assertIsEnabled()
         refresh.performClick()
-        val scanning = HotspotPickerText.stateLine(HotspotNetworks.State.SCANNING, listed = true)
-        waitForText(scanning)
+        waitForText(HotspotPickerText.stateLine(State.SCANNING, listed = true))
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsNotEnabled()
         compose.onNodeWithText(HOTSPOT).assertIsDisplayed()
-        source.hold.countDown()
-        waitForText(HotspotPickerText.stateLine(HotspotNetworks.State.FAILED, listed = true))
+        source.scanDone.complete(Reply.Answer(Status.BUSY, emptyList(), null))
+        waitForText(HotspotPickerText.stateLine(State.BUSY, listed = true))
         compose.onNodeWithText(HOTSPOT).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsEnabled()
         assertEquals(1, source.scans)
     }
 
     @Test
-    fun `a full scan's networks replace the last look's`() {
-        val source = FakeSource(Reply.Networks(emptyList(), ageSeconds = 600), scanReply = heard(Seen(Name.Text(PHONE), Band.GHZ_5, -60)))
+    fun `a session the scan dropped keeps the list, and once the session is back the scan's outcome is asked`() {
+        val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50)), heard(text(PHONE, Band.GHZ_5, -55))))
         show(source)
-        compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
-        waitForText(HotspotPickerText.stateLine(HotspotNetworks.State.NONE_HEARD, listed = false))
+        open()
+        waitForText(HOTSPOT)
         compose.onNodeWithText(HotspotPickerText.REFRESH).performClick()
-        waitForText(PHONE)
-        compose.onNodeWithText("5 GHz. Good signal.").assertIsDisplayed()
-        compose.onNodeWithText(PHONE).performClick()
-        assertEquals(PHONE, picks.single().text)
-    }
-
-    @Test
-    fun `a name that isn't UTF-8 is listed with why, and takes no tap`() {
-        val latin = Name.ofBytes("Test Caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte()))!!
-        show(FakeSource(heard(Seen(latin, Band.GHZ_2_4, -50))))
-        compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
-        waitForText("Test Caf�")
-        compose.onNodeWithText("2.4 GHz. Strong signal. ${HotspotPickerText.NOT_TEXT}").assertIsDisplayed()
-        compose.onNodeWithText("Test Caf�").assertIsNotEnabled().performClick()
-        assertTrue(picks.isEmpty())
-    }
-
-    @Test
-    fun `an adapter that can't answer says so in the list, with no Refresh to tap`() {
-        show(FakeSource(Reply.NotSupported))
-        compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
-        waitForText(HotspotPickerText.stateLine(HotspotNetworks.State.NOT_SUPPORTED, listed = false))
+        available = false
+        source.scanDone.complete(Reply.LinkLost)
+        waitForText(HotspotPickerText.stateLine(State.LINK_LOST, listed = true))
+        compose.onNodeWithText(HOTSPOT).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsNotEnabled()
+        available = true
+        waitForText(PHONE)
+        assertEquals("the outcome asked with LAST, no second scan", 2, source.lastsAsked)
+        assertEquals(1, source.scans)
+    }
+
+    @Test
+    fun `an adapter with no station to scan with says so, with OK alone`() {
+        show(FakeSource(listOf(Reply.Answer(Status.NO_RADIO, emptyList(), null))))
+        open()
+        waitForText(HotspotPickerText.stateLine(State.NO_RADIO, listed = false))
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.REFRESH_NOTE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.OK).performClick()
+        compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
     }
 
     @Test
     fun `Choose waits while the list can't be had, and the row says why`() {
-        val noSession = HotspotPickerText.rowLine(supported = null, picked = null, fiveGhz = true)
-        show(FakeSource(Reply.NoSession), enabled = false, subtitle = noSession)
-        compose.onNodeWithText(noSession).assertIsDisplayed()
+        available = false
+        val noScan = HotspotPickerText.rowLine(supported = false, picked = null, fiveGhz = true)
+        show(FakeSource(listOf(Reply.NotSupported)), subtitle = noScan)
+        compose.onNodeWithText(noScan).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.CHOOSE).assertIsNotEnabled()
     }
 

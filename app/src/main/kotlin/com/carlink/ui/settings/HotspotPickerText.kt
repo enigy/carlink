@@ -1,6 +1,7 @@
 package com.carlink.ui.settings
 
 import com.carlink.link.HotspotNetworks
+import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
 
 /**
@@ -14,6 +15,10 @@ internal object HotspotPickerText {
     const val CHOOSE = "Choose"
     const val DIALOG_TITLE = "Choose the hotspot"
     const val REFRESH = "Refresh"
+    const val CANCEL = "Cancel"
+
+    /** The one answer where Refresh can't help: an adapter that can't list networks. */
+    const val OK = "OK"
 
     /** Over the hotspot's name field: the field is the way for a hotspot the list doesn't show. */
     const val TYPE_IT = "Not listed? Type its name."
@@ -21,27 +26,42 @@ internal object HotspotPickerText {
     /** The row's line, the list at hand: what it does for the name. */
     const val ROW_LINE = "Pick the hotspot from the Wi-Fi networks the adapter hears, and its name goes in exactly as the network has it."
 
-    /** Over the list while Refresh is offered: a full scan takes the adapter's one radio off CarPlay's channel for a few seconds. */
-    const val REFRESH_NOTE = "Refresh has the adapter look again; CarPlay's picture may pause for a moment."
+    /**
+     * Over the list while Refresh would scan: a scan takes the adapter's one radio off CarPlay's channel, so CarPlay's
+     * picture and sound may stall for up to the scan's seconds (the protocol doc: most scans about 10 s).
+     */
+    const val REFRESH_NOTE = "Refresh has the adapter scan again: CarPlay may pause for a few seconds."
 
     /** In the entry of the network the head unit is on (listed first). */
     const val ON_IT = "This head unit is on it now."
 
-    /** In the entry of a name Carlink can't send ([HotspotNetworks.Name.NotText]): it sends a name as UTF-8 text. */
+    /** In the entry of the hotspot the adapter's link holds. */
+    const val STORED = "The adapter is set up for this one."
+
+    /** Why an entry takes no tap: security the adapter's station can't join (WPA3-only, 802.1X, WEP, OWE). */
+    const val NOT_JOINABLE = "This network's security isn't one the adapter can join."
+
+    /** Why an entry takes no tap: an open network, and the hotspot link's request always carries a key made from a password. */
+    const val OPEN = "This network has no password, and the Wi-Fi link needs one."
+
+    /** Why an entry takes no tap: a name that isn't UTF-8 ([HotspotNetworks.Name.NotText]); Carlink sends a name as text. */
     const val NOT_TEXT = "Its name isn't UTF-8 text, so Carlink can't send it."
 
     private const val NO_SESSION = "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below."
     private const val NOT_SUPPORTED = "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below."
-    private const val TYPE_INSTEAD = "or type the hotspot's name below."
+    private const val NO_RADIO = "This adapter has no Wi-Fi station to scan with, so it can't list networks. Type the hotspot's name below."
+    private const val SCANNING = "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds."
+    private const val NONE_HEARD = "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below."
     private const val HEARD_BEFORE = "the list shows what it heard before."
+    private const val TYPE_INSTEAD = "or type the hotspot's name below."
 
-    /** Seconds in a minute and in an hour, for how old the adapter's last look is. */
+    /** Seconds in a minute and in an hour, for how old the adapter's look is. */
     private const val MINUTE_S = 60
     private const val HOUR_S = 3600
 
     /**
-     * What the list says ([HotspotNetworks.State.of]), with what to do. [listed]: entries show under it (a failed Refresh
-     * leaves the earlier list); [ageSeconds]: how old the adapter said its look was.
+     * What the list says ([HotspotNetworks.State.of]), with what to do. [listed]: entries show under it (an answer that
+     * brought no list leaves the one before); [ageSeconds]: how old the adapter said its list was.
      */
     fun stateLine(
         state: State,
@@ -50,22 +70,45 @@ internal object HotspotPickerText {
     ): String =
         when (state) {
             State.ASKING -> "Asking the adapter which Wi-Fi networks it hears..."
-            State.SCANNING ->
-                "The adapter is looking for Wi-Fi networks; CarPlay's picture may pause for a moment." + if (listed) " Meanwhile $HEARD_BEFORE" else ""
+            State.SCANNING -> either(listed, SCANNING, "$SCANNING Meanwhile $HEARD_BEFORE")
             State.NO_SESSION -> NO_SESSION
             State.NOT_SUPPORTED -> NOT_SUPPORTED
+            State.NO_RADIO -> NO_RADIO
             State.BUSY ->
-                if (listed) "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment." else "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD"
-            State.FAILED ->
-                if (listed) "The adapter didn't answer: $HEARD_BEFORE Tap Refresh to try again." else "The adapter didn't answer. Tap Refresh to try again, $TYPE_INSTEAD"
-            State.NONE_HEARD -> "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below."
+                either(
+                    listed,
+                    "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD",
+                    "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment.",
+                )
+            State.SCAN_FAILED ->
+                either(
+                    listed,
+                    "The adapter's scan didn't finish. Tap Refresh to try again, $TYPE_INSTEAD",
+                    "The adapter's scan didn't finish: $HEARD_BEFORE Tap Refresh to try again.",
+                )
+            State.NO_ANSWER ->
+                either(
+                    listed,
+                    "The adapter didn't answer. Tap Refresh to try again, $TYPE_INSTEAD",
+                    "The adapter didn't answer: $HEARD_BEFORE Tap Refresh to try again.",
+                )
+            State.LINK_LOST ->
+                either(
+                    listed,
+                    "The link to the adapter dropped during the scan. Carlink asks again once it has reconnected, $TYPE_INSTEAD",
+                    "The link to the adapter dropped during the scan: $HEARD_BEFORE Carlink asks again once it has reconnected.",
+                )
+            State.NONE_HEARD -> NONE_HEARD
             State.LISTED -> ago(ageSeconds)?.let { "The Wi-Fi networks the adapter heard $it. Tap the hotspot." } ?: "The Wi-Fi networks the adapter hears. Tap the hotspot."
         }
 
-    /** Refresh is offered: the adapter could be asked and isn't being asked now. */
-    fun refreshOffered(state: State): Boolean = state in setOf(State.LISTED, State.NONE_HEARD, State.BUSY, State.FAILED)
+    private fun either(
+        listed: Boolean,
+        alone: String,
+        withList: String,
+    ): String = if (listed) withList else alone
 
-    /** How old the adapter's look is, in words; null under a minute (or not said), when the list counts as now. */
+    /** How old the adapter's list is, in words; null under a minute (or not said), when the list counts as now. */
     fun ago(seconds: Int?): String? =
         when {
             seconds == null || seconds < MINUTE_S -> null
@@ -117,13 +160,23 @@ internal object HotspotPickerText {
             is HotspotNetworks.Name.NotText -> n.shown
         }
 
-    /** An entry's line: its bands, its signal, that the head unit is on it, and that Carlink can't send its name. */
+    /** Why an entry takes no tap, the first that holds: its security, no password, a name that isn't UTF-8; null when it takes one. */
+    fun reason(e: HotspotNetworks.Entry): String? =
+        when {
+            e.security == Security.NOT_JOINABLE -> NOT_JOINABLE
+            e.security == Security.OPEN -> OPEN
+            e.text == null -> NOT_TEXT
+            else -> null
+        }
+
+    /** An entry's line: its bands, its signal, the head unit's mark, the adapter's hotspot, and why it takes no tap. */
     fun entryLine(e: HotspotNetworks.Entry): String =
         listOfNotNull(
             bandLabel(e.bands).takeIf { it.isNotEmpty() }?.let { "$it." },
             "${signalWords(e.level)}.",
             ON_IT.takeIf { e.current },
-            NOT_TEXT.takeIf { e.text == null },
+            STORED.takeIf { e.stored },
+            reason(e),
         ).joinToString(" ")
 
     /**

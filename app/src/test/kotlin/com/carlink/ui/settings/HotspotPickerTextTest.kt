@@ -3,6 +3,7 @@ package com.carlink.ui.settings
 import com.carlink.link.HotspotNetworks.Band
 import com.carlink.link.HotspotNetworks.Entry
 import com.carlink.link.HotspotNetworks.Name
+import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,66 +13,56 @@ import org.junit.Test
 
 /**
  * The hotspot picker's words ([HotspotPickerText]): one plain line per cause with what to do, the typed name always the
- * way out; an entry's bands, signal in words and the head unit's mark; and after a pick, the hotspot band's own hint only
- * where the adapter heard the network on 5 GHz alone and this head unit reports no 5 GHz. Made-up names only.
+ * way out; an entry's bands, signal in words, the head unit's mark, the adapter's hotspot, and why one takes no tap; and
+ * after a pick, the hotspot band's own hint only where the adapter heard the network on 5 GHz alone and this head unit
+ * reports no 5 GHz. Made-up names only.
  */
 class HotspotPickerTextTest {
     private fun entry(
         name: String,
         bands: Set<Band>,
         dbm: Int = -50,
-        current: Boolean = false,
-    ) = Entry(Name.Text(name), bands, dbm, current)
+    ) = Entry(Name.Text(name), bands, dbm, current = false)
 
     @Test
-    fun `each cause in one line with what to do, and a failed Refresh keeps the list it had`() {
-        assertEquals("Asking the adapter which Wi-Fi networks it hears...", HotspotPickerText.stateLine(State.ASKING, listed = false))
-        assertEquals(
-            "The adapter is looking for Wi-Fi networks; CarPlay's picture may pause for a moment.",
-            HotspotPickerText.stateLine(State.SCANNING, listed = false),
-        )
-        assertEquals(
-            "The adapter is looking for Wi-Fi networks; CarPlay's picture may pause for a moment. Meanwhile the list shows what it heard before.",
-            HotspotPickerText.stateLine(State.SCANNING, listed = true),
-        )
-        assertEquals(
-            "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below.",
-            HotspotPickerText.stateLine(State.NO_SESSION, listed = false),
-        )
-        assertEquals(
-            "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below.",
-            HotspotPickerText.stateLine(State.NOT_SUPPORTED, listed = false),
-        )
-        assertEquals(
-            "The adapter is busy just now. Tap Refresh in a moment, or type the hotspot's name below.",
-            HotspotPickerText.stateLine(State.BUSY, listed = false),
-        )
-        assertEquals(
-            "The adapter is busy just now: the list shows what it heard before. Tap Refresh in a moment.",
-            HotspotPickerText.stateLine(State.BUSY, listed = true),
-        )
-        assertEquals(
-            "The adapter didn't answer. Tap Refresh to try again, or type the hotspot's name below.",
-            HotspotPickerText.stateLine(State.FAILED, listed = false),
-        )
-        assertEquals(
-            "The adapter didn't answer: the list shows what it heard before. Tap Refresh to try again.",
-            HotspotPickerText.stateLine(State.FAILED, listed = true),
-        )
-        assertEquals(
-            "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below.",
-            HotspotPickerText.stateLine(State.NONE_HEARD, listed = false),
-        )
-        assertEquals("The Wi-Fi networks the adapter hears. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true))
-        assertEquals("The Wi-Fi networks the adapter hears. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 59))
-        assertEquals(
-            "The Wi-Fi networks the adapter heard 3 minutes ago. Tap the hotspot.",
-            HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 200),
-        )
+    fun `each cause in one line with what to do`() {
+        val alone =
+            mapOf(
+                State.ASKING to "Asking the adapter which Wi-Fi networks it hears...",
+                State.SCANNING to "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds.",
+                State.NO_SESSION to "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below.",
+                State.NOT_SUPPORTED to "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below.",
+                State.NO_RADIO to "This adapter has no Wi-Fi station to scan with, so it can't list networks. Type the hotspot's name below.",
+                State.BUSY to "The adapter is busy just now. Tap Refresh in a moment, or type the hotspot's name below.",
+                State.SCAN_FAILED to "The adapter's scan didn't finish. Tap Refresh to try again, or type the hotspot's name below.",
+                State.NO_ANSWER to "The adapter didn't answer. Tap Refresh to try again, or type the hotspot's name below.",
+                State.LINK_LOST to "The link to the adapter dropped during the scan. Carlink asks again once it has reconnected, or type the hotspot's name below.",
+                State.NONE_HEARD to "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below.",
+                State.LISTED to "The Wi-Fi networks the adapter hears. Tap the hotspot.",
+            )
+        assertEquals("every state has its line", State.entries.toSet(), alone.keys)
+        for ((state, line) in alone) assertEquals(state.name, line, HotspotPickerText.stateLine(state, listed = state == State.LISTED))
     }
 
     @Test
-    fun `how old the adapter's look is, in words, and when Refresh is offered`() {
+    fun `with a list on screen from before, the line says so`() {
+        val withList =
+            mapOf(
+                State.SCANNING to
+                    "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds. Meanwhile the list shows what it heard before.",
+                State.BUSY to "The adapter is busy just now: the list shows what it heard before. Tap Refresh in a moment.",
+                State.SCAN_FAILED to "The adapter's scan didn't finish: the list shows what it heard before. Tap Refresh to try again.",
+                State.NO_ANSWER to "The adapter didn't answer: the list shows what it heard before. Tap Refresh to try again.",
+                State.LINK_LOST to "The link to the adapter dropped during the scan: the list shows what it heard before. Carlink asks again once it has reconnected.",
+            )
+        for ((state, line) in withList) assertEquals(state.name, line, HotspotPickerText.stateLine(state, listed = true))
+        assertEquals("The Wi-Fi networks the adapter hears. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 59))
+        assertEquals("The Wi-Fi networks the adapter heard 3 minutes ago. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 200))
+        assertEquals("Refresh has the adapter scan again: CarPlay may pause for a few seconds.", HotspotPickerText.REFRESH_NOTE)
+    }
+
+    @Test
+    fun `how old the adapter's list is, in words`() {
         assertNull(HotspotPickerText.ago(null))
         assertNull(HotspotPickerText.ago(30))
         assertEquals("a minute ago", HotspotPickerText.ago(60))
@@ -79,29 +70,34 @@ class HotspotPickerTextTest {
         assertEquals("2 minutes ago", HotspotPickerText.ago(120))
         assertEquals("59 minutes ago", HotspotPickerText.ago(3599))
         assertEquals("over an hour ago", HotspotPickerText.ago(3600))
-        val offered = State.entries.filter(HotspotPickerText::refreshOffered)
-        assertEquals("not while asking or scanning, nor with nothing to ask", listOf(State.BUSY, State.FAILED, State.NONE_HEARD, State.LISTED), offered)
-        assertEquals("Refresh has the adapter look again; CarPlay's picture may pause for a moment.", HotspotPickerText.REFRESH_NOTE)
+        assertEquals("over an hour ago", HotspotPickerText.ago(0xFFFE))
     }
 
     @Test
-    fun `an entry - its bands, its signal in words, the head unit's mark, and a name Carlink can't send`() {
+    fun `an entry - its bands, its signal in words, the head unit's mark, the adapter's hotspot, and why it takes no tap`() {
         assertEquals("2.4 GHz", HotspotPickerText.bandLabel(setOf(Band.GHZ_2_4)))
         assertEquals("5 GHz", HotspotPickerText.bandLabel(setOf(Band.GHZ_5)))
         assertEquals("2.4 and 5 GHz", HotspotPickerText.bandLabel(setOf(Band.GHZ_5, Band.GHZ_2_4)))
-        assertEquals("2.4, 5 and 6 GHz", HotspotPickerText.bandLabel(Band.entries.toSet()))
         assertEquals("", HotspotPickerText.bandLabel(emptySet()))
-        assertEquals(
-            listOf("Very weak signal", "Weak signal", "Fair signal", "Good signal", "Strong signal"),
-            (0..4).map(HotspotPickerText::signalWords),
-        )
-        val phone = entry(PHONE, setOf(Band.GHZ_2_4, Band.GHZ_5), dbm = -50, current = true)
+        assertEquals(listOf("Very weak signal", "Weak signal", "Fair signal", "Good signal", "Strong signal"), (0..4).map(HotspotPickerText::signalWords))
+        val phone = entry(PHONE, setOf(Band.GHZ_2_4, Band.GHZ_5)).copy(current = true, stored = true)
         assertEquals(PHONE, HotspotPickerText.entryTitle(phone))
-        assertEquals("2.4 and 5 GHz. Strong signal. This head unit is on it now.", HotspotPickerText.entryLine(phone))
+        assertEquals("2.4 and 5 GHz. Strong signal. This head unit is on it now. The adapter is set up for this one.", HotspotPickerText.entryLine(phone))
+        assertNull(HotspotPickerText.reason(phone))
         assertEquals("Fair signal.", HotspotPickerText.entryLine(entry(CAR, emptySet(), dbm = -70)))
+        assertEquals(
+            "5 GHz. Strong signal. This network's security isn't one the adapter can join.",
+            HotspotPickerText.entryLine(entry(CAR, setOf(Band.GHZ_5)).copy(security = Security.NOT_JOINABLE)),
+        )
+        assertEquals(
+            "2.4 GHz. Weak signal. This network has no password, and the Wi-Fi link needs one.",
+            HotspotPickerText.entryLine(entry(HOTSPOT, setOf(Band.GHZ_2_4), dbm = -80).copy(security = Security.OPEN)),
+        )
         val latin = Entry(Name.ofBytes("Test Caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte()))!!, setOf(Band.GHZ_2_4), -80, false)
         assertEquals("Test Caf�", HotspotPickerText.entryTitle(latin))
         assertEquals("2.4 GHz. Weak signal. Its name isn't UTF-8 text, so Carlink can't send it.", HotspotPickerText.entryLine(latin))
+        // One reason, the first that holds: the security before the name.
+        assertEquals(HotspotPickerText.OPEN, HotspotPickerText.reason(latin.copy(security = Security.OPEN)))
     }
 
     @Test

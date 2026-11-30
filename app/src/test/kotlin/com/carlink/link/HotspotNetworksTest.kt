@@ -3,9 +3,13 @@ package com.carlink.link
 import com.carlink.link.HotspotNetworks.Band
 import com.carlink.link.HotspotNetworks.Entry
 import com.carlink.link.HotspotNetworks.Name
+import com.carlink.link.HotspotNetworks.Refresh
 import com.carlink.link.HotspotNetworks.Reply
+import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.Seen
 import com.carlink.link.HotspotNetworks.State
+import com.carlink.link.HotspotNetworks.Status
+import com.carlink.ocbm.WifiScan
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,154 +18,190 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The hotspot picker's list from what the adapter's station hears ([HotspotNetworks]): a name as its bytes say, one entry
- * per name with its bands and its strongest signal, the head unit's network first, then the strongest; the signal on
- * Android's own scale; what the list says, cause by cause; and no name in any log line or [toString]. Made-up names only.
+ * The hotspot picker's list from what the adapter's station hears ([HotspotNetworks]): the contract's answer read into
+ * entries (its bands from the flags, its security, the hotspot the link holds), a name as its bytes say, the head unit's
+ * network first then the strongest, the signal on Android's scale, which entries the hotspot link can take, what the list
+ * says and what Refresh does, cause by cause, and no name in any log line or [toString]. Made-up names only, and the
+ * protocol doc's own example (enigy/ocbm fa3ac75).
  */
 class HotspotNetworksTest {
+    /** Bytes from hex pairs, as the protocol doc writes them: spaces and line breaks between. */
+    private fun hex(s: String): ByteArray {
+        val pairs = s.split(' ', '\n').filter { it.isNotEmpty() }
+        return ByteArray(pairs.size) { pairs[it].toInt(16).toByte() }
+    }
+
     private fun seen(
         name: String,
-        band: Band?,
+        bands: Set<Band>,
         dbm: Int,
-    ) = Seen(Name.Text(name), band, dbm)
+        security: Security = Security.PSK,
+        stored: Boolean = false,
+    ) = Seen(Name.Text(name), bands, dbm, security, stored)
+
+    @Test
+    fun `the contract's example read into entries - bands from the flags, the link's hotspot, a name that isn't text, an open one`() {
+        val reply = HotspotNetworks.replyOf(WifiScan.answer(hex(EXAMPLE))!!)
+        assertEquals(Status.OK, reply.status)
+        assertEquals(3, reply.ageSeconds)
+        val list = HotspotNetworks.entries(reply.seen)
+        assertEquals(2, list.size)
+        val (net, cafe) = list
+        assertEquals("Example Net", net.text)
+        assertEquals(setOf(Band.GHZ_2_4), net.bands)
+        assertEquals(-40, net.dbm)
+        assertTrue("flag 0x01: the hotspot the link holds", net.stored)
+        assertEquals(Security.PSK, net.security)
+        assertTrue(net.offered)
+        assertNull("43 61 66 e9 isn't UTF-8", cafe.text)
+        assertEquals("Caf�", (cafe.name as Name.NotText).shown)
+        assertEquals(setOf(Band.GHZ_5), cafe.bands)
+        assertEquals(Security.OPEN, cafe.security)
+        assertFalse(cafe.offered)
+    }
 
     @Test
     fun `a name is its bytes - UTF-8 is text sent as it is, other bytes are listed as not text, and a hidden network is left out`() {
-        // The curly apostrophe's three bytes and a space at the end, both kept: the adapter joins the name byte for byte.
         val curly = "$PHONE ".toByteArray(Charsets.UTF_8)
         val name = Name.ofBytes(curly)
-        assertEquals(Name.Text("$PHONE "), name)
+        assertEquals("the curly apostrophe's three bytes and the end space, kept", Name.Text("$PHONE "), name)
         assertArrayEquals(curly, (name as Name.Text).text.toByteArray(Charsets.UTF_8))
-        assertEquals(Name.Text(CAR), Name.ofBytes(CAR.toByteArray(Charsets.UTF_8)))
-        // "Test Caf" and an 0xE9 alone, as a Latin-1 device names itself: not UTF-8, so shown as near as it reads, never sent.
         val latin = "Test Caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte())
         val notText = Name.ofBytes(latin) as Name.NotText
         assertEquals("Test Caf�", notText.shown)
         assertEquals("its bytes tell it apart", "5465737420436166e9", notText.key)
-        assertEquals(Name.ofBytes(latin), notText)
-        // Hidden: no bytes, or all zero.
         assertNull(Name.ofBytes(ByteArray(0)))
         assertNull(Name.ofBytes(ByteArray(8)))
     }
 
     @Test
-    fun `a band by its frequency, on Android's own edges`() {
-        assertEquals(Band.GHZ_2_4, Band.of(2412))
-        assertEquals(Band.GHZ_2_4, Band.of(2484))
-        assertEquals(Band.GHZ_5, Band.of(5160))
-        assertEquals(Band.GHZ_5, Band.of(5885))
-        assertEquals(Band.GHZ_6, Band.of(5955))
-        assertEquals(Band.GHZ_6, Band.of(7115))
-        assertNull("not known", Band.of(0))
+    fun `bands from the flags, else from the frequency on the contract's edges, and security and status by their codes`() {
+        assertEquals(setOf(Band.GHZ_2_4, Band.GHZ_5), Band.heard(WifiScan.FLAG_2_4_GHZ or WifiScan.FLAG_5_GHZ, 5180))
+        assertEquals("the flags say, not the strongest sighting", setOf(Band.GHZ_2_4), Band.heard(WifiScan.FLAG_2_4_GHZ, 5180))
+        assertEquals("no band flag: the frequency", setOf(Band.GHZ_5), Band.heard(WifiScan.FLAG_STORED, 5885))
+        assertEquals(setOf(Band.GHZ_2_4), Band.heard(0, 2484))
+        assertEquals(emptySet<Band>(), Band.heard(0, 5900))
         assertNull(Band.of(2400))
-        assertNull(Band.of(5900))
+        assertNull(Band.of(5160))
+        assertEquals(Band.GHZ_5, Band.of(5170))
+        assertEquals(listOf(Security.OPEN, Security.PSK, Security.NOT_JOINABLE, Security.NOT_JOINABLE), (0..3).map(Security::of))
+        assertEquals(
+            "a status newer than this Carlink reads as failed",
+            listOf(Status.OK, Status.BUSY, Status.FAILED, Status.NO_RADIO, Status.SCANNING, Status.FAILED),
+            (0..5).map(Status::of),
+        )
     }
 
     @Test
-    fun `one entry per name, its bands together and its strongest signal, and the two apostrophes stay two networks`() {
+    fun `one entry per name, its bands together, its strongest sighting's signal and security, and the two apostrophes stay two networks`() {
         val list =
             HotspotNetworks.entries(
                 listOf(
-                    seen(HOTSPOT, Band.GHZ_2_4, -70),
-                    seen(HOTSPOT, Band.GHZ_5, -60),
-                    seen(HOTSPOT, Band.GHZ_5, -80),
-                    seen(PHONE, Band.GHZ_5, -50),
-                    seen(PHONE_STRAIGHT, Band.GHZ_2_4, -65),
-                    seen(CAR, null, -75),
+                    seen(HOTSPOT, setOf(Band.GHZ_2_4), -70, Security.NOT_JOINABLE),
+                    seen(HOTSPOT, setOf(Band.GHZ_5), -60, stored = true),
+                    seen(PHONE, setOf(Band.GHZ_5), -50),
+                    seen(PHONE_STRAIGHT, setOf(Band.GHZ_2_4), -65),
+                    seen(CAR, emptySet(), -75),
                 ),
             )
         assertEquals(
             listOf(
                 Entry(Name.Text(PHONE), setOf(Band.GHZ_5), -50, current = false),
-                Entry(Name.Text(HOTSPOT), setOf(Band.GHZ_2_4, Band.GHZ_5), -60, current = false),
+                Entry(Name.Text(HOTSPOT), setOf(Band.GHZ_2_4, Band.GHZ_5), -60, current = false, stored = true, security = Security.PSK),
                 Entry(Name.Text(PHONE_STRAIGHT), setOf(Band.GHZ_2_4), -65, current = false),
                 Entry(Name.Text(CAR), emptySet(), -75, current = false),
             ),
             list,
         )
-        assertEquals(PHONE, list.first().text)
     }
 
     @Test
     fun `the head unit's network comes first and marked, then the strongest, and equal signals go by name`() {
-        val heard = listOf(seen(HOTSPOT, Band.GHZ_2_4, -50), seen("test b", Band.GHZ_5, -70), seen(CAR, Band.GHZ_5, -70), seen(PHONE, Band.GHZ_2_4, -88))
+        val heard =
+            listOf(
+                seen(HOTSPOT, setOf(Band.GHZ_2_4), -50),
+                seen("test b", setOf(Band.GHZ_5), -70),
+                seen(CAR, setOf(Band.GHZ_5), -70),
+                seen(PHONE, setOf(Band.GHZ_2_4), -88),
+            )
         val list = HotspotNetworks.entries(heard, on = PHONE)
         assertEquals(listOf(PHONE, HOTSPOT, "test b", CAR), list.map { it.text })
         assertEquals(listOf(true, false, false, false), list.map { it.current })
-        // Its name in the other apostrophe's form is another network: not marked.
-        assertTrue(HotspotNetworks.entries(heard, on = PHONE_STRAIGHT).none { it.current })
-        // Android names no network to Carlink (no location), or the adapter doesn't hear it: nothing marked, nothing made up.
-        assertTrue(HotspotNetworks.entries(heard, on = null).none { it.current })
-        assertEquals(4, HotspotNetworks.entries(heard, on = "Other Network").size)
+        assertTrue("its other apostrophe is another network", HotspotNetworks.entries(heard, on = PHONE_STRAIGHT).none { it.current })
+        assertTrue("Android names none to Carlink", HotspotNetworks.entries(heard, on = null).none { it.current })
+        assertEquals("the adapter doesn't hear it: nothing made up", 4, HotspotNetworks.entries(heard, on = "Other Network").size)
     }
 
     @Test
-    fun `a name that isn't UTF-8 is an entry too, one Carlink can't send`() {
-        val latin = Name.ofBytes("Test Caf".toByteArray(Charsets.US_ASCII) + byteArrayOf(0xE9.toByte()))!!
-        val list = HotspotNetworks.entries(listOf(Seen(latin, Band.GHZ_2_4, -60), Seen(latin, Band.GHZ_5, -70), seen(HOTSPOT, Band.GHZ_2_4, -80)))
-        assertEquals(2, list.size)
-        assertNull(list.first().text)
-        assertEquals(setOf(Band.GHZ_2_4, Band.GHZ_5), list.first().bands)
-        assertEquals(HOTSPOT, list.last().text)
+    fun `the hotspot link takes a UTF-8 name with a password, nothing else`() {
+        assertTrue(Entry(Name.Text(CAR), emptySet(), -50, false, security = Security.PSK).offered)
+        assertFalse("open: the link's request carries a key made from a password", Entry(Name.Text(CAR), emptySet(), -50, false, security = Security.OPEN).offered)
+        assertFalse("WPA3-only, 802.1X, WEP, OWE", Entry(Name.Text(CAR), emptySet(), -50, false, security = Security.NOT_JOINABLE).offered)
+        assertFalse(Entry(Name.ofBytes(byteArrayOf(0x54, 0xE9.toByte()))!!, emptySet(), -50, false).offered)
     }
 
     @Test
     fun `the signal's level is Android's - its five levels from -100 to -55 dBm`() {
-        val levels = listOf(-120, -100, -89, -88, -78, -77, -67, -66, -56, -55, -30).map(HotspotNetworks::signalLevel)
-        assertEquals(listOf(0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4), levels)
-        assertEquals(3, Entry(Name.Text(HOTSPOT), emptySet(), -60, current = false).level)
+        val levels = listOf(-128, -100, -89, -88, -78, -77, -67, -66, -56, -55, -40, 127).map(HotspotNetworks::signalLevel)
+        assertEquals(listOf(0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4), levels)
     }
 
     @Test
-    fun `what the list says - scanning, asking, each answer, and none heard`() {
-        val some = Reply.Networks(listOf(seen(HOTSPOT, Band.GHZ_2_4, -60)), ageSeconds = 120)
+    fun `what the list says, cause by cause, and what Refresh does then`() {
+        val ok = { seen: List<Seen> -> Reply.Answer(Status.OK, seen, 3) }
         assertEquals(State.ASKING, State.of(null, scanning = false, listed = false))
-        assertEquals("a full scan under way, whatever came before", State.SCANNING, State.of(Reply.Failed, scanning = true, listed = true))
+        assertEquals("a scan under way, whatever came before", State.SCANNING, State.of(Reply.NoAnswer, scanning = true, listed = true))
+        assertEquals(State.SCANNING, State.of(Reply.Answer(Status.SCANNING, emptyList(), null), scanning = false, listed = false))
         assertEquals(State.NO_SESSION, State.of(Reply.NoSession, scanning = false, listed = false))
         assertEquals(State.NOT_SUPPORTED, State.of(Reply.NotSupported, scanning = false, listed = false))
-        assertEquals(State.BUSY, State.of(Reply.Busy, scanning = false, listed = true))
-        assertEquals(State.FAILED, State.of(Reply.Failed, scanning = false, listed = false))
-        assertEquals(State.LISTED, State.of(some, scanning = false, listed = true))
-        assertEquals(State.NONE_HEARD, State.of(Reply.Networks(emptyList()), scanning = false, listed = false))
-        // Only hidden networks heard: none to list.
-        val hidden = Reply.Networks(emptyList())
-        assertTrue(HotspotNetworks.entries(hidden.seen).isEmpty())
-        assertEquals(State.NONE_HEARD, State.of(hidden, scanning = false, listed = false))
+        assertEquals(State.NO_ANSWER, State.of(Reply.NoAnswer, scanning = false, listed = true))
+        assertEquals(State.LINK_LOST, State.of(Reply.LinkLost, scanning = false, listed = true))
+        assertEquals(State.BUSY, State.of(Reply.Answer(Status.BUSY, emptyList(), null), scanning = false, listed = true))
+        assertEquals(State.SCAN_FAILED, State.of(Reply.Answer(Status.FAILED, emptyList(), null), scanning = false, listed = false))
+        assertEquals(State.NO_RADIO, State.of(Reply.Answer(Status.NO_RADIO, emptyList(), null), scanning = false, listed = false))
+        assertEquals(State.LISTED, State.of(ok(listOf(seen(CAR, emptySet(), -60))), scanning = false, listed = true))
+        assertEquals(State.NONE_HEARD, State.of(Reply.Answer(Status.OK, emptyList(), null), scanning = false, listed = false))
+        // Refresh: none where it can't help; waiting while asked; LAST for a scan already asked for; else a scan.
+        val refresh = State.entries.associateWith { it.refresh }
+        assertEquals(listOf(State.NOT_SUPPORTED, State.NO_RADIO), refresh.filterValues { it == Refresh.NONE }.keys.toList())
+        assertEquals(listOf(State.ASKING, State.SCANNING), refresh.filterValues { it == Refresh.WAIT }.keys.toList())
+        assertEquals(listOf(State.NO_SESSION, State.LINK_LOST), refresh.filterValues { it == Refresh.LAST }.keys.toList())
+        assertTrue(listOf(Refresh.LAST, Refresh.FRESH).all { it.asks } && listOf(Refresh.NONE, Refresh.WAIT).none { it.asks })
+        // Which answers replace the list shown: one with a list, or OK (none heard); not SCANNING or BUSY with none.
+        assertTrue(Reply.Answer(Status.OK, emptyList(), null).showsList)
+        assertTrue(Reply.Answer(Status.FAILED, listOf(seen(CAR, emptySet(), -60)), 30).showsList)
+        assertFalse(Reply.Answer(Status.SCANNING, emptyList(), null).showsList)
+        assertFalse(Reply.Answer(Status.BUSY, emptyList(), null).showsList)
+        assertTrue(Reply.Answer(Status.SCANNING, emptyList(), null).scanning)
+        assertFalse(Reply.LinkLost.scanning)
     }
 
     @Test
     fun `log lines have counts and outcomes, never a name, and no toString shows one`() {
-        val list = HotspotNetworks.entries(listOf(seen(PHONE, Band.GHZ_5, -50), seen(HOTSPOT, Band.GHZ_2_4, -70)), on = PHONE)
+        val reply = HotspotNetworks.replyOf(WifiScan.answer(hex(EXAMPLE))!!)
+        val list = HotspotNetworks.entries(reply.seen, on = "Example Net")
+        assertEquals("[WIFI] Hotspot picker: 2 networks listed, the current one among them: yes (listed)", HotspotNetworks.logLine(list, State.LISTED))
+        assertEquals("[WIFI] Hotspot picker: 1 network listed, the current one among them: no (scanning)", HotspotNetworks.logLine(list.drop(1), State.SCANNING))
         assertEquals(
-            "[WIFI] Hotspot picker: 2 networks listed, the current one among them: yes (listed)",
-            HotspotNetworks.logLine(list, State.LISTED),
-        )
-        assertEquals(
-            "[WIFI] Hotspot picker: 1 network listed, the current one among them: no (scanning)",
-            HotspotNetworks.logLine(list.drop(1), State.SCANNING),
-        )
-        assertEquals(
-            "[UI_ACTION] Hotspot picked from the list: the current network: yes, 5 GHz, signal 4/4",
+            "[UI_ACTION] Hotspot picked from the list: the current network: yes, the adapter's: yes, 2.4 GHz, signal 4/4",
             HotspotNetworks.pickLine(list.first()),
         )
-        val heard = Reply.Networks(listOf(seen(PHONE, Band.GHZ_5, -50)), ageSeconds = 40)
-        assertEquals("[WIFI] the adapter's networks, its last look: 1 heard, 40 s old", HotspotNetworks.replyLine(false, heard))
-        assertEquals("[WIFI] the adapter's networks, a full scan: 0 heard", HotspotNetworks.replyLine(true, Reply.Networks(emptyList())))
-        assertEquals("[WIFI] the adapter's networks, a full scan: busy", HotspotNetworks.replyLine(true, Reply.Busy))
-        assertEquals("[WIFI] the adapter's networks, its last look: its firmware doesn't list networks", HotspotNetworks.replyLine(false, Reply.NotSupported))
-        assertEquals("[WIFI] the adapter's networks, a full scan: no answer Carlink could read", HotspotNetworks.replyLine(true, Reply.Failed))
-        val shown =
-            listOf(
-                list.toString(),
-                heard.toString(),
-                heard.seen.toString(),
-                Name.Text(PHONE).toString(),
-                Name.ofBytes(byteArrayOf(0x54, 0xE9.toByte())).toString(),
-            )
-        for (s in shown) assertFalse(s, s.contains("Test") || s.contains("T�"))
+        assertEquals("[WIFI] the adapter's networks, its last look: ok, 2 heard, 3 s old", HotspotNetworks.replyLine("its last look", reply))
+        assertEquals("[WIFI] the adapter's networks, a full scan: scanning", HotspotNetworks.replyLine("a full scan", Reply.Answer(Status.SCANNING, emptyList(), null)))
+        assertEquals("[WIFI] the adapter's networks, a full scan: busy", HotspotNetworks.replyLine("a full scan", Reply.Answer(Status.BUSY, emptyList(), null)))
+        assertEquals("[WIFI] the adapter's networks, the scan's outcome: the session ended during the scan", HotspotNetworks.replyLine("the scan's outcome", Reply.LinkLost))
+        assertEquals("[WIFI] the adapter's networks, its last look: its firmware doesn't list networks", HotspotNetworks.replyLine("its last look", Reply.NotSupported))
+        assertEquals("[WIFI] the adapter's networks, a full scan: no answer Carlink could read", HotspotNetworks.replyLine("a full scan", Reply.NoAnswer))
+        val shown = listOf(list.toString(), reply.toString(), reply.seen.toString(), Name.Text(PHONE).toString(), Name.ofBytes(byteArrayOf(0x54, 0xE9.toByte())).toString())
+        for (s in shown) assertFalse(s, s.contains("Example") || s.contains("Test") || s.contains("Caf"))
     }
 
     private companion object {
+        /** The protocol doc's example answer (enigy/ocbm fa3ac75, "MGMT_WIFI_SCAN (0x0F)"), verbatim. */
+        const val EXAMPLE = """82 0f 00 03 00 02
+0b 45 78 61 6d 70 6c 65 20 4e 65 74 85 09 d8 01 03
+04 43 61 66 e9 3c 14 b9 00 04"""
+
         /** Made-up networks: an iPhone's hotspot (curly apostrophe), the same name typed straight, a car's, another. */
         const val PHONE = "Test’s Phone"
         const val PHONE_STRAIGHT = "Test's Phone"

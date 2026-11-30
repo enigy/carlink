@@ -1,18 +1,19 @@
 package com.carlink.link
 
 import com.carlink.ocbm.WifiLinkProvisioning
+import com.carlink.ocbm.WifiScan
 import com.carlink.ocbm.toHex
 
 /**
  * The hotspot picker's list (Settings › Adapter Config › Adapter connection › Wi-Fi link: Hotspot; the owner, 30 Nov: "why
  * not just offer a wifi scan and pick the wifi name that the user wants?", then "why not scan using the Adapter itself? We
  * don't need to ask for any additional permissions and we have more control over it"): the Wi-Fi networks the adapter's own
- * station hears ([Source], [AdapterScan]), made into one entry per name, and what the list says when it shows none. The
- * adapter joins the name it is sent byte for byte and its WPA key is hashed over those bytes
- * ([WifiLinkProvisioning.wpaPsk]), so a picked name goes as the network has it, apostrophes and spaces included. Carlink
- * sends a name as UTF-8 text ([WifiLinkProvisioning.body]: the wire carries bytes, but the set-up, the key and the store all
- * hold the name as text), so a name that isn't UTF-8 is listed, said so, and not offered. Plain Kotlin, so every rule is
- * tested; no [toString] here shows a name, so none reaches a log by accident (no network name in any log line).
+ * station hears (MGMT_WIFI_SCAN, [WifiScan]; [Source], [AdapterScan]), one entry per name, and what the list says when it
+ * shows none. The adapter joins the name it is sent byte for byte and its WPA key is hashed over those bytes
+ * ([WifiLinkProvisioning.wpaPsk]), so a picked name goes as the network has it, apostrophes and spaces included. Offered only
+ * what the hotspot link can take: a UTF-8 name ([WifiLinkProvisioning.body] sends text; MGMT_WIFI_LINK takes only UTF-8),
+ * with a password ([Security]). Plain Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a
+ * log by accident (no network name in any log line).
  */
 object HotspotNetworks {
     /** A network's name as the adapter gives it. */
@@ -38,7 +39,7 @@ object HotspotNetworks {
         companion object {
             /**
              * A name from its bytes as the adapter's station heard them: null for a hidden network (no bytes, or all zero, as
-             * Android tells one); UTF-8 text when the bytes are that; else not text, keyed by its bytes.
+             * the adapter and Android tell one); UTF-8 text when the bytes are that; else not text, keyed by its bytes.
              */
             fun ofBytes(bytes: ByteArray): Name? {
                 if (bytes.all { it.toInt() == 0 }) return null
@@ -47,64 +48,151 @@ object HotspotNetworks {
         }
     }
 
-    /** A Wi-Fi band, by its frequencies: the edges are Android's own (ScanResult's BAND_*_START_FREQ_MHZ and _END_FREQ_MHZ). */
+    /** A Wi-Fi band, by its frequencies as the protocol gives them (2412-2484 MHz, 5170-5885 MHz). */
     enum class Band(
         val ghz: String,
         private val mhz: IntRange,
     ) {
         GHZ_2_4("2.4", 2412..2484),
-        GHZ_5("5", 5160..5885),
-        GHZ_6("6", 5955..7115),
+        GHZ_5("5", 5170..5885),
         ;
 
         companion object {
-            /** The band a channel's centre frequency [mhz] lies in; null outside the three (0: not known). */
+            /** The band a channel's centre frequency [mhz] lies in; null outside both. */
             fun of(mhz: Int): Band? = entries.find { mhz in it.mhz }
+
+            /** The bands the adapter heard a network on ([WifiScan.FLAG_2_4_GHZ], [WifiScan.FLAG_5_GHZ]); with neither, its strongest sighting's ([mhz]). */
+            fun heard(
+                flags: Int,
+                mhz: Int,
+            ): Set<Band> {
+                val said =
+                    buildSet {
+                        if (flags and WifiScan.FLAG_2_4_GHZ != 0) add(GHZ_2_4)
+                        if (flags and WifiScan.FLAG_5_GHZ != 0) add(GHZ_5)
+                    }
+                return said.ifEmpty { setOfNotNull(of(mhz)) }
+            }
         }
     }
 
-    /** One access point the adapter heard: its [name], its [band] (null: not known), and its signal ([dbm]) as the adapter hears it. */
-    class Seen(
-        val name: Name,
-        val band: Band?,
-        val dbm: Int,
-    ) {
-        override fun toString(): String = "Seen(name not shown, ${band?.ghz ?: "?"} GHz, $dbm dBm)"
+    /** A network's security, as the adapter's station takes it. */
+    enum class Security {
+        /** No password. The hotspot link's request always carries a WPA key made from one ([WifiLinkProvisioning.body]): not offered. */
+        OPEN,
+
+        /** A password network the adapter's station joins: WPA2-PSK, also in a mixed mode, and WPA-PSK. */
+        PSK,
+
+        /** One it can't join: WPA3-only, 802.1X, WEP, OWE, and any kind newer than this Carlink. */
+        NOT_JOINABLE,
+        ;
+
+        companion object {
+            fun of(code: Int): Security =
+                when (code) {
+                    WifiScan.SECURITY_OPEN -> OPEN
+                    WifiScan.SECURITY_PSK -> PSK
+                    else -> NOT_JOINABLE
+                }
+        }
     }
 
     /**
-     * The adapter's answer to [Source.last] or [Source.scan]: the networks it heard, or why there are none to show. A
-     * failure leaves the list the adapter gave before, if any, on the screen.
+     * One network the adapter heard: its [name], the [bands] it was heard on, its strongest signal ([dbm]), its [security],
+     * and whether it is the hotspot the adapter's link holds ([stored]).
      */
+    class Seen(
+        val name: Name,
+        val bands: Set<Band>,
+        val dbm: Int,
+        val security: Security = Security.PSK,
+        val stored: Boolean = false,
+    ) {
+        override fun toString(): String = "Seen(name not shown, ${bandsCode(bands)}, $dbm dBm, $security, stored=$stored)"
+    }
+
+    /** The adapter's status in its answer ([code]: the log's word); a status newer than this Carlink reads as failed. */
+    enum class Status(
+        val code: String,
+    ) {
+        OK("ok"),
+        BUSY("busy"),
+        FAILED("failed"),
+        NO_RADIO("no radio"),
+        SCANNING("scanning"),
+        ;
+
+        companion object {
+            fun of(code: Int): Status =
+                when (code) {
+                    WifiScan.STATUS_OK -> OK
+                    WifiScan.STATUS_BUSY -> BUSY
+                    WifiScan.STATUS_NO_RADIO -> NO_RADIO
+                    WifiScan.STATUS_SCANNING -> SCANNING
+                    else -> FAILED
+                }
+        }
+    }
+
+    /** What [Source.last] or [Source.scan] came to. */
     sealed interface Reply {
-        /** The networks the adapter heard ([seen]), on a look [ageSeconds] old (null: just now, or the adapter didn't say). */
-        class Networks(
+        /** The adapter says its scan runs: its outcome is asked for again. */
+        val scanning: Boolean get() = this is Answer && status == Status.SCANNING
+
+        /** The adapter's answer: its [status], and the list it gave, [seen], heard [ageSeconds] ago at the oldest (null: no list). */
+        class Answer(
+            val status: Status,
             val seen: List<Seen>,
-            val ageSeconds: Int? = null,
+            val ageSeconds: Int?,
         ) : Reply {
-            override fun toString(): String = "Networks(${seen.size} heard, ${ageSeconds ?: "-"} s old)"
+            /** It carries a list ([ageSeconds] said, or entries). */
+            val hasList: Boolean get() = ageSeconds != null || seen.isNotEmpty()
+
+            /**
+             * The list shown becomes this one: it carries a list, or it is the adapter's OK, whose list may be empty (none
+             * heard). SCANNING, BUSY and the rest with no list leave the one shown.
+             */
+            val showsList: Boolean get() = hasList || status == Status.OK
+
+            override fun toString(): String = "Answer($status, ${seen.size} heard, ${ageSeconds ?: "no list"})"
         }
 
         /** Carlink has no session with the adapter, over USB or Wi-Fi: nothing to ask. */
         data object NoSession : Reply
 
-        /** The adapter's firmware doesn't list networks: older than the message. */
+        /** The adapter's firmware doesn't list networks (no CAP_WIFI_SCAN): nothing was sent. */
         data object NotSupported : Reply
 
-        /** The adapter can't scan just now. */
-        data object Busy : Reply
-
         /** No answer, or one Carlink can't read. */
-        data object Failed : Reply
+        data object NoAnswer : Reply
+
+        /** The session ended while the adapter scanned: a scan takes its one radio off a Wi-Fi link's channel, which may drop. */
+        data object LinkLost : Reply
     }
 
-    /** Where the list comes from ([AdapterScan]: the adapter's own station); a fake in tests. Both calls block: off the main thread. */
-    interface Source {
-        /** What the adapter can give at once, from its last look: no scan, CarPlay's channel left alone. */
-        fun last(): Reply
+    /** The adapter's answer ([WifiScan.answer]) as the list takes it; a hidden name (none should come) left out. */
+    fun replyOf(a: WifiScan.Answer): Reply.Answer =
+        Reply.Answer(
+            Status.of(a.status),
+            a.networks.mapNotNull { n ->
+                Name.ofBytes(n.name)?.let {
+                    Seen(it, Band.heard(n.flags, n.mhz), n.dbm, Security.of(n.security), stored = n.flags and WifiScan.FLAG_STORED != 0)
+                }
+            },
+            a.ageSeconds,
+        )
 
-        /** A full scan now: the adapter's one radio leaves CarPlay's channel for a few seconds, so only the driver's Refresh asks it. */
-        fun scan(): Reply
+    /** Where the list comes from ([AdapterScan]: the adapter's own station); a fake in tests. */
+    interface Source {
+        /**
+         * What the adapter can give at once (LAST: no scan, CarPlay left alone); while a scan of its runs ([onScanning] then),
+         * that scan's outcome, asked about once a second.
+         */
+        suspend fun last(onScanning: () -> Unit = {}): Reply
+
+        /** A full scan (FRESH): CarPlay may pause while the adapter's one radio scans ([onScanning] once it runs); its outcome. */
+        suspend fun scan(onScanning: () -> Unit = {}): Reply
     }
 
     /** Signal levels 0 (very weak) to 4 (strong), on Android's own scale (WifiManager.calculateSignalLevel, 5 levels). */
@@ -116,27 +204,35 @@ object HotspotNetworks {
     /** ...and this or stronger the top level (WifiManager's MAX_RSSI), with even steps between. */
     private const val STRONGEST_DBM = -55
 
-    /** One entry: every access point of one name, the bands they were heard on, the strongest signal, and whether the head unit is on it. */
+    /**
+     * One entry: every sighting of one name, the bands it was heard on, the strongest signal and that sighting's security,
+     * whether the head unit is on it ([current]) and whether the adapter's link holds it ([stored]).
+     */
     data class Entry(
         val name: Name,
         val bands: Set<Band>,
         val dbm: Int,
         val current: Boolean,
+        val stored: Boolean = false,
+        val security: Security = Security.PSK,
     ) {
-        /** The name to send, exactly as the network has it; null for one Carlink can't send (not UTF-8). */
+        /** Its name exactly as the network has it; null for one that isn't UTF-8. */
         val text: String? get() = (name as? Name.Text)?.text
+
+        /** The hotspot link can take it: a UTF-8 name, and a password the adapter's station joins with. */
+        val offered: Boolean get() = text != null && security == Security.PSK
 
         /** The signal as a level, 0 to [SIGNAL_LEVELS] - 1, as Android draws its bars. */
         val level: Int get() = signalLevel(dbm)
 
-        override fun toString(): String = "Entry(name not shown, ${bandsCode(bands)}, $dbm dBm, current=$current)"
+        override fun toString(): String = "Entry(name not shown, ${bandsCode(bands)}, $dbm dBm, current=$current, stored=$stored, $security)"
     }
 
     /**
-     * The list: one entry per name, however many access points and bands carry it (an apostrophe's two forms are two names
-     * here, each its own network); the network the head unit is on ([on], its name as Android lets Carlink read it:
-     * [HeadUnitWifi.currentSsid], null when it doesn't) first and marked; then the strongest signal first; equal signals by
-     * name, so the order holds still between looks. A hidden network has no name and never comes here ([Name.ofBytes]).
+     * The list: one entry per name (the adapter collapses them already; an apostrophe's two forms are two names, each its own
+     * network); the network the head unit is on ([on], its name as Android lets Carlink read it: [HeadUnitWifi.currentSsid],
+     * null when it doesn't) first and marked; then the strongest signal first; equal signals by name, so the order holds
+     * still between looks.
      */
     fun entries(
         seen: List<Seen>,
@@ -144,8 +240,16 @@ object HotspotNetworks {
     ): List<Entry> =
         seen
             .groupBy { it.name }
-            .map { (name, aps) ->
-                Entry(name, aps.mapNotNull { it.band }.toSortedSet(), aps.maxOf { it.dbm }, current = on != null && name == Name.Text(on))
+            .map { (name, sightings) ->
+                val strongest = sightings.maxBy { it.dbm }
+                Entry(
+                    name,
+                    sightings.flatMap { it.bands }.toSortedSet(),
+                    strongest.dbm,
+                    current = on != null && name == Name.Text(on),
+                    stored = sightings.any { it.stored },
+                    security = strongest.security,
+                )
             }.sortedWith(compareByDescending<Entry> { it.current }.thenByDescending { it.dbm }.thenBy(String.CASE_INSENSITIVE_ORDER) { label(it.name) })
 
     private fun label(name: Name): String =
@@ -162,24 +266,40 @@ object HotspotNetworks {
             else -> (dbm - WEAKEST_DBM) * (SIGNAL_LEVELS - 1) / (STRONGEST_DBM - WEAKEST_DBM)
         }
 
-    /** What the list says, one cause each ([code]: the log's word). */
+    /** What Refresh does in a [State]: no button; shown, waiting; LAST (the outcome of a scan already asked for); FRESH, a scan. */
+    enum class Refresh {
+        NONE,
+        WAIT,
+        LAST,
+        FRESH,
+        ;
+
+        /** Tapping it asks the adapter something (with a session that can be asked). */
+        val asks: Boolean get() = this == LAST || this == FRESH
+    }
+
+    /** What the list says, one cause each ([code]: the log's word), and what Refresh does then ([refresh]). */
     enum class State(
         val code: String,
+        val refresh: Refresh,
     ) {
-        ASKING("asking"),
-        SCANNING("scanning"),
-        NO_SESSION("no session"),
-        NOT_SUPPORTED("not supported"),
-        BUSY("busy"),
-        FAILED("failed"),
-        NONE_HEARD("none heard"),
-        LISTED("listed"),
+        ASKING("asking", Refresh.WAIT),
+        SCANNING("scanning", Refresh.WAIT),
+        NO_SESSION("no session", Refresh.LAST),
+        NOT_SUPPORTED("not supported", Refresh.NONE),
+        NO_RADIO("no radio", Refresh.NONE),
+        BUSY("busy", Refresh.FRESH),
+        SCAN_FAILED("scan failed", Refresh.FRESH),
+        NO_ANSWER("no answer", Refresh.FRESH),
+        LINK_LOST("link lost", Refresh.LAST),
+        NONE_HEARD("none heard", Refresh.FRESH),
+        LISTED("listed", Refresh.FRESH),
         ;
 
         companion object {
             /**
-             * What the list says: a full scan under way ([scanning]); no answer yet ([reply] null); else the adapter's last
-             * answer, and for networks whether any came with a name ([listed]: the list has entries).
+             * What the list says: a scan under way ([scanning]); no answer yet ([reply] null); else the last reply, and for the
+             * adapter's OK whether its list has entries ([listed]).
              */
             fun of(
                 reply: Reply?,
@@ -193,10 +313,22 @@ object HotspotNetworks {
                         when (reply) {
                             Reply.NoSession -> NO_SESSION
                             Reply.NotSupported -> NOT_SUPPORTED
-                            Reply.Busy -> BUSY
-                            Reply.Failed -> FAILED
-                            is Reply.Networks -> if (listed) LISTED else NONE_HEARD
+                            Reply.NoAnswer -> NO_ANSWER
+                            Reply.LinkLost -> LINK_LOST
+                            is Reply.Answer -> of(reply.status, listed)
                         }
+                }
+
+            private fun of(
+                status: Status,
+                listed: Boolean,
+            ): State =
+                when (status) {
+                    Status.OK -> if (listed) LISTED else NONE_HEARD
+                    Status.BUSY -> BUSY
+                    Status.FAILED -> SCAN_FAILED
+                    Status.NO_RADIO -> NO_RADIO
+                    Status.SCANNING -> SCANNING
                 }
         }
     }
@@ -211,26 +343,27 @@ object HotspotNetworks {
             "${yesNo(entries.any { it.current })} (${state.code})"
     }
 
-    /** The adapter's answer, for the log ([full]: to a full scan, else for its last look): counts and outcomes, never a name. */
+    /** The adapter's answer for the log ([asked]: to what): its status, counts and age, never a name. */
     fun replyLine(
-        full: Boolean,
+        asked: String,
         reply: Reply,
     ): String {
-        val asked = if (full) "a full scan" else "its last look"
         val said =
             when (reply) {
-                is Reply.Networks -> "${reply.seen.size} heard${reply.ageSeconds?.let { ", $it s old" } ?: ""}"
+                is Reply.Answer ->
+                    reply.status.code + if (reply.hasList) ", ${reply.seen.size} heard${reply.ageSeconds?.let { ", $it s old" } ?: ""}" else ""
                 Reply.NoSession -> "no session to ask"
                 Reply.NotSupported -> "its firmware doesn't list networks"
-                Reply.Busy -> "busy"
-                Reply.Failed -> "no answer Carlink could read"
+                Reply.NoAnswer -> "no answer Carlink could read"
+                Reply.LinkLost -> "the session ended during the scan"
             }
         return "[WIFI] the adapter's networks, $asked: $said"
     }
 
-    /** A pick's log line: whether it was the network the head unit is on, its bands and signal level, never its name. */
+    /** A pick's log line: whether it was the network the head unit is on or the one the adapter holds, its bands and level, never its name. */
     fun pickLine(e: Entry): String =
-        "[UI_ACTION] Hotspot picked from the list: the current network: ${yesNo(e.current)}, ${bandsCode(e.bands)}, signal ${e.level}/${SIGNAL_LEVELS - 1}"
+        "[UI_ACTION] Hotspot picked from the list: the current network: ${yesNo(e.current)}, the adapter's: ${yesNo(e.stored)}, " +
+            "${bandsCode(e.bands)}, signal ${e.level}/${SIGNAL_LEVELS - 1}"
 
     private fun yesNo(b: Boolean): String = if (b) "yes" else "no"
 

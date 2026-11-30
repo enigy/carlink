@@ -99,6 +99,9 @@ class OcbmClient(
     /** The box takes MGMT_WIFI_LINK and reports `"wifi_link"` in MGMT_INFO: Carlink can reach it over Wi-Fi. */
     val supportsWifiLink: Boolean get() = (caps and Ocbm.CAP_WIFI_LINK) != 0
 
+    /** The box takes MGMT_WIFI_SCAN: it lists the networks its station hears (the hotspot picker). */
+    val supportsWifiScan: Boolean get() = (caps and Ocbm.CAP_WIFI_SCAN) != 0
+
     /** Config blob last sent with CT_SUBSCRIBE; re-sent verbatim if the box drops us. */
     @Volatile private var configBlob: ByteArray = ByteArray(0)
 
@@ -1472,13 +1475,15 @@ private val MGMT_VERB_NAMES =
         Ocbm.MGMT_UPDATE to "UPDATE",
         Ocbm.MGMT_SWITCH_DEVICE to "SWITCH_DEVICE",
         Ocbm.MGMT_WIFI_LINK to "WIFI_LINK",
+        Ocbm.MGMT_WIFI_SCAN to "WIFI_SCAN",
     )
 
 private fun mgmtVerbName(v: Byte): String = MGMT_VERB_NAMES[v] ?: "0x%02x".format(v.toInt() and 0xFF)
 
-/** A request for the log: its verb, and a pairing window's seconds (no MACs or other arguments). */
+/** A request for the log: its verb, a scan's kind, and a pairing window's seconds (no MACs or other arguments). */
 private fun mgmtRequestName(request: ByteArray): String {
     val verb = mgmtVerbName(request[0])
+    if (request[0] == Ocbm.MGMT_WIFI_SCAN && request.size == 2) return "$verb ${if (request[1] == WifiScan.KIND_FRESH) "FRESH" else "LAST"}"
     if (request[0] != Ocbm.MGMT_PAIR_WINDOW || request.size < MGMT_ACK_LEN) return verb
     val seconds = (request[1].toInt() and 0xFF) or ((request[2].toInt() and 0xFF) shl Byte.SIZE_BITS)
     return "$verb ${seconds}s"

@@ -70,7 +70,6 @@ import com.carlink.link.ConnectOrder
 import com.carlink.link.DirectUsb
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.HeadUnitWifiWatch
-import com.carlink.link.HotspotNetworks
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupNetworkPort
 import com.carlink.link.SetupOverNetwork
@@ -138,6 +137,7 @@ import com.carlink.ocbm.VehicleConfigSpec
 import com.carlink.ocbm.VehicleConfigYaml
 import com.carlink.ocbm.WifiBulkTransport
 import com.carlink.ocbm.WifiLinkInfo
+import com.carlink.ocbm.WifiScan
 import com.carlink.ocbm.finishBlocked
 import com.carlink.ocbm.mayConfirmInstall
 import com.carlink.ocbm.seam.SeamPipe
@@ -306,6 +306,9 @@ class CarlinkManager(
 
         /** MGMT_WIFI_LINK's answer can wait on the adapter writing its flash. */
         private const val WIFI_LINK_ANSWER_MS = 5_000L
+
+        /** MGMT_WIFI_SCAN is answered at once: LAST within 3 s when it reads the station's results (the protocol doc). */
+        private const val WIFI_SCAN_ANSWER_MS = 5_000L
 
         private const val WIFI_SEARCH_STATUS = "Looking for the adapter on Wi-Fi..."
 
@@ -927,22 +930,21 @@ class CarlinkManager(
     }
 
     /** The hotspot picker's networks as the adapter's own station hears them ([AdapterScan]), over whatever session is up. */
-    val hotspotScan = AdapterScan(::scanSession) { logInfo(it, tag = Logger.Tags.ADAPTR) }
+    val hotspotScan = AdapterScan(::scanSession, log = { logInfo(it, tag = Logger.Tags.ADAPTR) })
 
     /** The live session's adapter lists the networks it hears; null with no session to ask. */
     val hotspotScanSupported: Boolean? get() = scanSession()?.takesScan
 
     /**
-     * The scan's view of the live session, whichever way it reached the adapter; null with none. The adapter's message for
-     * it is being specified in the protocol doc (owner's design, 30 Nov) and no firmware answers it yet: until its bytes and
-     * capability are in [Ocbm], every adapter counts as one without it, and nothing is sent.
+     * The scan's view of the live session, whichever way it reached the adapter; null with none. MGMT_WIFI_SCAN goes only to
+     * an adapter with CAP_WIFI_SCAN: one without answers nothing to the verb.
      */
     private fun scanSession(): AdapterScan.Session? {
-        client?.takeIf { it.helloAcked && it.isRunning } ?: return null
+        val c = client?.takeIf { it.helloAcked && it.isRunning } ?: return null
         return object : AdapterScan.Session {
-            override val takesScan: Boolean = false
+            override val takesScan: Boolean get() = c.supportsWifiScan
 
-            override fun networks(full: Boolean): HotspotNetworks.Reply? = null
+            override fun wifiScan(kind: Byte): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_SCAN, WifiScan.request(kind), WIFI_SCAN_ANSWER_MS)
         }
     }
 
