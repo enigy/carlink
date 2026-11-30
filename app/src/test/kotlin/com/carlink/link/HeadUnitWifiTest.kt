@@ -1,5 +1,7 @@
 package com.carlink.link
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
@@ -48,6 +50,8 @@ class HeadUnitWifiTest {
     @Test
     @Config(sdk = [32]) // the head unit's Android
     fun `the networks it is on and saw are read as Android gives them, hidden ones left out, and no name in a line`() {
+        // Fine location, which Android names networks only with (Car GPS asks for it).
+        shadowOf(context as Application).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
         val info = ShadowWifiInfo.newInstance()
         // As Android holds an SSID: its bytes (the curly apostrophe is 3 of them).
         shadowOf(info).setSSID("0x" + CURLY.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
@@ -65,6 +69,8 @@ class HeadUnitWifiTest {
     @Test
     @Config(sdk = [32])
     fun `with no name readable, none is claimed and an iPhone's form is sent`() {
+        // Without fine location the last scan isn't asked for at all, whatever it holds.
+        shadowOf(wifi).setScanResults(listOf(scan(STRAIGHT)))
         val names = HeadUnitWifi.names(context)
         assertNull(names.on)
         assertTrue(names.scanned.isEmpty())

@@ -1,6 +1,8 @@
 package com.carlink.link
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 
 /**
@@ -35,7 +37,10 @@ object HeadUnitWifi {
      */
     @Suppress("DEPRECATION") // ScanResult.SSID: getWifiSsid() is API 33, the head unit API 32
     fun scannedSsids(context: Context): List<String> {
-        val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return emptyList()
+        val app = context.applicationContext
+        // getScanResults wants fine location (WifiManager's @RequiresPermission): without it there are no names, so none is asked.
+        if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return emptyList()
+        val wifi = app.getSystemService(WifiManager::class.java) ?: return emptyList()
         val results = runCatching { wifi.scanResults }.getOrNull().orEmpty()
         return results.mapNotNull { r -> r.SSID?.takeIf { it.isNotEmpty() } }.distinct()
     }
