@@ -88,7 +88,7 @@ internal fun HotspotSetUp(
             }
         })
     }
-    StateLines(WifiLinkText.stateLines(settings, info.takeIf { live.box.adapterConnected }, miss, linkedOver, live.bridgeInstalled))
+    StateLines(WifiLinkText.stateLines(settings, info.takeIf { live.box.adapterConnected }, miss, linkedOver?.route, live.bridgeInstalled))
     // M3: with no session to send over, the adapter's own set-up network.
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) HotspotSetupNetworkRow(carlinkManager, name, password, enabled = live.parked && problem == null && !busy)
 }

@@ -92,7 +92,7 @@ internal fun WifiLinkGroup(
                 carlinkManager.wifiLink.setLink(it)
                 logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
             },
-            subtitle = WifiLinkText.connectionLine(settings, linkedOver, live.bridgeInstalled),
+            subtitle = WifiLinkText.connectionLine(settings, linkedOver?.route, live.bridgeInstalled),
             icon = Icons.Default.Wifi,
         )
         if (settings.wifiChosen) {
@@ -204,7 +204,7 @@ private fun AdapterWifiSetUp(
     if (settings.apLink) {
         JoinCard(settings, live.parked, loadPassword = { carlinkManager.wifiLink.apPassword() }, openSettings = { WifiSettingsPage.open(context) })
     }
-    StateLines(ApLinkText.stateLines(settings, adapterInfo, miss, linkedOver, live.bridgeInstalled))
+    StateLines(ApLinkText.stateLines(settings, adapterInfo, miss, linkedOver?.route, live.bridgeInstalled))
     // M3: with no session to set up through, the adapter's own set-up network.
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(carlinkManager, band, enabled = live.parked && !busy)
     asking?.let { to ->

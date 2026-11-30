@@ -64,8 +64,10 @@ import com.carlink.link.ApBand
 import com.carlink.link.BridgePanel
 import com.carlink.link.ConnectOrder
 import com.carlink.link.DirectUsb
+import com.carlink.link.SessionRoute
 import com.carlink.link.SetupNetworkPort
 import com.carlink.link.SetupOverNetwork
+import com.carlink.link.StartRoute
 import com.carlink.link.WifiAttach
 import com.carlink.link.WifiBoxFinder
 import com.carlink.link.WifiBoxSearch
@@ -776,10 +778,16 @@ class CarlinkManager(
     private val adapterNetwork =
         AdapterNetworkRequest({ context.getSystemService(ConnectivityManager::class.java) }) { logInfo(it, tag = Logger.Tags.USB) }
 
-    private val linkedOverState = MutableStateFlow<ConnectOrder.Route?>(null)
+    private val linkedOverState = MutableStateFlow<SessionRoute?>(null)
 
-    /** How the live session reaches the adapter; null with none. */
-    val linkedOver: StateFlow<ConnectOrder.Route?> = linkedOverState.asStateFlow()
+    /** How the live session reaches the adapter, and why not over Wi-Fi when the driver chose it; null with none. */
+    val linkedOver: StateFlow<SessionRoute?> = linkedOverState.asStateFlow()
+
+    /**
+     * This start's settings and why its road isn't Wi-Fi as far as it got: its one route line ([logRoute]) and, at the
+     * adapter's CT_HELLO_ACK, [linkedOver]. A new one at each start ([acquireTransport]), under the lifecycle lock.
+     */
+    @Volatile private var startRoute = StartRoute(WifiLinkSettings())
 
     private val wifiMissState = MutableStateFlow<WifiBoxSearch.Why?>(null)
 
@@ -1657,9 +1665,18 @@ class CarlinkManager(
     private suspend fun acquireTransport(): RawBulkTransport? {
         val settings = wifiLink.current
         val bridge = CarlinkBridge.isInstalled(context)
-        // USB bridge, the default, with the bridge there: exactly the way Carlink has always connected.
+        startRoute = StartRoute(settings)
+        // USB bridge, the default, with the bridge there: exactly the way Carlink has always connected, and no route line.
         if (settings.link == AdapterLink.USB_BRIDGE && bridge) return acquireBridgeTransport()
         return acquireByRoutes(settings, bridge)
+    }
+
+    /**
+     * This start's one route line ([StartRoute.lineFor]): a USB road's as the start takes it, after which nothing else is
+     * tried; Wi-Fi's at its CT_HELLO_ACK, since a Wi-Fi link that gets none still hands on to the bridge ([helloed]).
+     */
+    private fun logRoute(route: ConnectOrder.Route) {
+        startRoute.lineFor(route)?.let { logInfo(it, tag = Logger.Tags.USB) }
     }
 
     /**
@@ -1679,11 +1696,15 @@ class CarlinkManager(
             val t =
                 when (route) {
                     ConnectOrder.Route.WIFI -> acquireWifiTransport()
+                    // The route line names why Wi-Fi isn't the road: not chosen, not set up here (29 Nov), its key, or a miss.
                     ConnectOrder.Route.USB_BRIDGE -> {
-                        if (settings.setUp) logInfo("[WIFI] the adapter wasn't reached on Wi-Fi: USB through the bridge", tag = Logger.Tags.USB)
+                        logRoute(route)
                         acquireBridgeTransport()
                     }
-                    ConnectOrder.Route.USB_DIRECT -> acquireDirectTransport()
+                    ConnectOrder.Route.USB_DIRECT -> {
+                        logRoute(route)
+                        acquireDirectTransport()
+                    }
                 }
             // Only Wi-Fi hands on to the next road: the USB ones report their own failures.
             if (t != null || route != ConnectOrder.Route.WIFI || released) return t
@@ -1767,6 +1788,7 @@ class CarlinkManager(
         }
         val key = withContext(Dispatchers.IO) { wifiLink.linkKey() }
         if (key == null) {
+            startRoute.keyUnreadable()
             logWarn("[WIFI] the link key can't be read on this head unit: Wi-Fi needs setting up again", tag = Logger.Tags.USB)
             return null
         }
@@ -1794,7 +1816,9 @@ class CarlinkManager(
             }
             is WifiBoxSearch.Outcome.NotFound -> {
                 wifiMissState.value = outcome.why
+                startRoute.notFound()
                 if (wifiSearchingSince == 0L) wifiSearchingSince = SystemClock.elapsedRealtime()
+                // The search's own line; a USB road taken after it says so in its route line, which doesn't repeat this.
                 logWarn("[WIFI] the adapter wasn't reached on Wi-Fi in ${WIFI_SEARCH_MS / 1000} s: ${outcome.why}", tag = Logger.Tags.USB)
                 null
             }
@@ -1891,6 +1915,7 @@ class CarlinkManager(
     /** A Wi-Fi link found, this start's: the search is over, its address kept for next time. */
     private fun takeWifi(found: WifiBoxSearch.Outcome.Found): RawBulkTransport {
         wifiMissState.value = null
+        startRoute.wifiTaken()
         wifiSearchingSince = 0L
         if (found.at.remember) wifiLink.rememberAddress(found.at.host, found.at.port)
         ColdStart.process.adapterSeen(SystemClock.elapsedRealtime())
@@ -2219,12 +2244,16 @@ class CarlinkManager(
             delay(hold)
         }
         val c = helloed(first, helloMs) ?: return
-        linkedOverState.value =
+        // The road from the transport this session holds, never from the setting (the owner's 29 Nov truck test).
+        val route =
             when (transport) {
                 is WifiBulkTransport -> ConnectOrder.Route.WIFI
                 is UsbDirectTransport -> ConnectOrder.Route.USB_DIRECT
                 else -> ConnectOrder.Route.USB_BRIDGE
             }
+        linkedOverState.value = startRoute.session(route)
+        // Wi-Fi's route line is due now; a USB road logged its own as the start took it, and this gives nothing then.
+        logRoute(route)
         // The adapter answered: once the link has stayed up RECONNECT_STABLE_MS, the next loss starts a fresh chain ([ReconnectBudget]).
         if (reconnects.used > 0) logInfo("[RECONNECT] reconnected after ${reconnects.used} attempt(s)", tag = Logger.Tags.USB)
         reconnects.linkUp(SystemClock.elapsedRealtime())
@@ -2278,7 +2307,8 @@ class CarlinkManager(
         if (overWifi && wifiSearchingSince == 0L) wifiSearchingSince = now
         val bridgeNext = overWifi && !released && CarlinkBridge.isInstalled(context)
         if (bridgeNext && WifiAttach.mayTryUsb(wifiLink.current.wifiActive, wifiSearchingSince, now)) {
-            logInfo("[WIFI] no CT_HELLO_ACK over Wi-Fi: USB through the bridge", tag = Logger.Tags.USB)
+            startRoute.noHelloAck()
+            logRoute(ConnectOrder.Route.USB_BRIDGE)
             closeClient(c)
             val usb = openClient(acquireBridgeTransport() ?: return null)
             if (usb.hello(helloMs)) return usb
