@@ -19,6 +19,7 @@ import com.carlink.audio.SilenceGuard
 import com.carlink.av.EpochKeeper
 import com.carlink.av.IdleAheadWatch
 import com.carlink.av.MediaAudioPlayer
+import com.carlink.av.OverlayRecovery
 import com.carlink.av.PictureGate
 import com.carlink.av.PictureWatch
 import com.carlink.av.PictureWatchdog
@@ -3895,19 +3896,25 @@ class CarlinkManager(
      * Gated on a live video epoch, NOT on `state == STREAMING`: OCBM stamps STREAMING on the first
      * media metadata, so a session can sit in DEVICE_CONNECTED with video on screen indefinitely
      * (live-verified 2026-09-25: Back from Settings skipped the recovery there and left a stale
-     * frame). A retired epoch (no session, or stopped) is the only "nothing to recover".
+     * frame). A retired epoch (no session, or stopped) is "nothing to recover", and so is an epoch that has drawn no frame
+     * yet: the watchdog rebuilds only video that was flowing before the overlay and doesn't resume after it ([OverlayRecovery];
+     * 29 Nov, 19:11:41: a rebuild at CONNECTING with no frame drawn).
      */
     fun recoverVideoFromOverlay() {
         val e = videoEpoch ?: return
         logInfo("[LIFECYCLE] Recovering video after overlay close (state=$state)", tag = Logger.Tags.VIDEO)
         val before = e.renderer.framesRendered.get()
         client?.requestKeyframe()
+        if (!OverlayRecovery.watches(before)) {
+            logInfo("[LIFECYCLE] No video yet in this epoch (state=$state): nothing stale for the overlay watchdog to rebuild", tag = Logger.Tags.VIDEO)
+            return
+        }
 
         scope.launch {
             delay(OVERLAY_RECOVERY_WATCHDOG_MS)
             val still = videoEpoch ?: return@launch
             if (still.seq != e.seq) return@launch // already replaced
-            if (still.renderer.framesRendered.get() == before) {
+            if (OverlayRecovery.rebuild(before, still.renderer.framesRendered.get())) {
                 logWarn(
                     "[LIFECYCLE] No frames ${OVERLAY_RECOVERY_WATCHDOG_MS}ms after overlay keyframe — rebuilding decoder",
                     tag = Logger.Tags.VIDEO,
