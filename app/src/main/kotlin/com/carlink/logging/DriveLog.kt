@@ -29,10 +29,19 @@ import java.util.concurrent.atomic.AtomicInteger
  * One file per app start (`carlink-drive-<start>.log`), a new part past [MAX_FILE_BYTES], and
  * files older than [RETENTION_DAYS] removed when recording starts. Lines are timestamped so a
  * moment called out on the road ("about 6:42, the cluster went blank") can be found afterwards.
+ *
+ * Where it writes is said in the app's own log (so Save Logs has it): Downloads, or, when the media provider refuses the
+ * file (as it does at boot, "Volume external_primary not found", and after a reinstall, a permission denial), the app's
+ * own folder, which the head unit's Files app can't show. That fallback used to last the whole process with the refusal
+ * in logcat only: on the owner's 30 Nov drive (and on most app starts of 23-29 Nov) no drive log reached Downloads while
+ * the switch was on. Now Downloads is tried again every [REOPEN_MS], and the log moves there as soon as it takes it.
  */
 object DriveLog {
     private const val SUBDIR = "Carlink"
     private const val PREFIX = "carlink-drive-"
+
+    /** Its own lines' tag in the app's log. */
+    private const val TAG = "MAIN"
 
     /** The name drive logs had before 1.12, in Downloads/Carlink3; [pruneOld] still ages them out. */
     private const val OLD_PREFIX = "carlink3-drive-"
@@ -55,6 +64,9 @@ object DriveLog {
     /** Where the current file is, for the settings row ("Downloads/Carlink/…"). */
     @Volatile var currentFile: String? = null
         private set
+
+    /** The current file is in the app's own folder ([openInAppFiles]), Downloads having refused it: tried again in time. */
+    @Volatile private var inAppFiles = false
 
     /** Why lines are not reaching a file (none could be opened, or a write failed); null while they are. */
     @Volatile private var problem: String? = null
@@ -86,7 +98,17 @@ object DriveLog {
         val pfd: ParcelFileDescriptor?,
         val label: String,
         var bytes: Long = 0,
-    )
+    ) {
+        fun writeHeader(
+            started: String,
+            part: Int,
+        ) {
+            val header =
+                "==== Carlink drive log $label (started $started, part $part) ====\n" +
+                    "==== lines: app (I/W/E) and box ([box/<source>], box clock) ====\n"
+            runCatching { out.write(header.toByteArray(Charsets.UTF_8)) }
+        }
+    }
 
     @Synchronized
     fun start(context: Context) {
@@ -158,6 +180,7 @@ object DriveLog {
 
     private fun flushQueue() {
         lastFlushMs = System.currentTimeMillis()
+        backToDownloads()
         val s =
             sink ?: run {
                 // Nothing could be opened: try again now and then rather than holding the switch on over nothing.
@@ -195,11 +218,12 @@ object DriveLog {
         val ctx = appContext ?: return
         lastOpenMs = System.currentTimeMillis()
         if (!again) part++
-        val name = "$PREFIX$started" + (if (part > 1) "-part$part" else "") + ".log"
+        val name = partName(PREFIX, started, part)
         val inDownloads = runCatching { openInDownloads(ctx, name) }
         val opened = inDownloads.getOrNull() ?: runCatching { openInAppFiles(ctx, name) }.getOrNull()
         sink = opened
         currentFile = opened?.label
+        inAppFiles = opened != null && inDownloads.isFailure
         problem =
             if (opened == null) {
                 "no file could be opened (${inDownloads.exceptionOrNull()?.message ?: "unknown"})"
@@ -208,12 +232,36 @@ object DriveLog {
             }
         if (opened == null) android.util.Log.w("CARLINK", "[DRIVE_LOG] $problem; trying again in ${REOPEN_MS / 1000} s")
         inDownloads.exceptionOrNull()?.let { android.util.Log.w("CARLINK", "[DRIVE_LOG] Downloads refused $name: ${it.message}") }
-        opened?.let {
-            val header =
-                "==== Carlink drive log ${it.label} (started $started, part $part) ====\n" +
-                    "==== lines: app (I/W/E) and box ([box/<source>], box clock) ====\n"
-            runCatching { it.out.write(header.toByteArray(Charsets.UTF_8)) }
+        opened?.writeHeader(started, part)
+        // Said in the app's own log too, so Save Logs shows where the drive log went (the 30 Nov drive's was nowhere to be seen).
+        when {
+            opened == null -> Unit
+            inAppFiles ->
+                logWarn(
+                    "[DRIVE_LOG] Downloads refused the drive log (${inDownloads.exceptionOrNull()?.message}): recording to ${opened.label} " +
+                        "for now, which the Files app can't show; Downloads is tried again every ${REOPEN_MS / 1000} s",
+                    tag = TAG,
+                )
+            else -> logInfo("[DRIVE_LOG] recording to ${opened.label}, part $part", tag = TAG)
         }
+    }
+
+    /**
+     * In the app's own folder the driver can't reach the drive log: every [REOPEN_MS], the next part in Downloads in its
+     * place, as soon as Downloads takes it; nothing changes while it still refuses.
+     */
+    private fun backToDownloads() {
+        if (sink == null || !inAppFiles || lastFlushMs - lastOpenMs < REOPEN_MS) return
+        val ctx = appContext ?: return
+        lastOpenMs = System.currentTimeMillis()
+        val opened = runCatching { openInDownloads(ctx, partName(PREFIX, started, part + 1)) }.getOrNull() ?: return
+        closeSink()
+        part++
+        sink = opened
+        currentFile = opened.label
+        inAppFiles = false
+        opened.writeHeader(started, part)
+        logInfo("[DRIVE_LOG] Downloads takes the drive log now: recording to ${opened.label}, part $part", tag = TAG)
     }
 
     /** Visible in the head unit's Files app at once (no IS_PENDING), appended to as the drive goes. */
@@ -272,6 +320,13 @@ object DriveLog {
         }
     }
 }
+
+/** A drive log part's file name: `carlink-drive-<start>.log`, then `-part2` and on. */
+private fun partName(
+    prefix: String,
+    started: String,
+    part: Int,
+): String = "$prefix$started" + (if (part > 1) "-part$part" else "") + ".log"
 
 /**
  * Keeps a reconnect from re-writing the box's history: live lines always pass; a replayed
