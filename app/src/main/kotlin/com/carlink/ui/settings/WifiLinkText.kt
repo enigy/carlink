@@ -31,15 +31,17 @@ internal object WifiLinkText {
 
     /**
      * Under the choice: with a session up, the road it uses and why that isn't the one chosen ([RouteText.rowLine], the
-     * session's own road, not the setting's); with none, how Carlink will reach the adapter, and with Wi-Fi chosen but not
-     * set up on this head unit, that it uses USB meanwhile and the step to take below.
+     * session's own road, not the setting's; [usbOnly]: the adapter's own word that its Wi-Fi link is off while USB is in
+     * use); with none, how Carlink will reach the adapter, and with Wi-Fi chosen but not set up on this head unit, that it
+     * uses USB meanwhile and the step to take below.
      */
     fun connectionLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean = true,
+        usbOnly: Boolean? = null,
     ): String {
-        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled)
+        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly)
         return when {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
@@ -67,9 +69,9 @@ internal object WifiLinkText {
         }
 
     /**
-     * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session) and of a USB-only start, a
-     * channel mismatch, a key this head unit can't read, why the hotspot link's last look found nothing ([miss], cause by
-     * cause), and the turn icons a missing bridge costs.
+     * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session), a channel mismatch, a key
+     * this head unit can't read, why the hotspot link's last look found nothing ([miss], cause by cause), and the turn icons
+     * a missing bridge costs. A USB-only start the adapter reports is said with the road, above ([RouteText.USB_IN_USE]).
      */
     fun stateLines(
         s: WifiLinkSettings,
@@ -80,18 +82,11 @@ internal object WifiLinkText {
     ): List<String> =
         buildList {
             info?.let { add(infoLine(it, s.hotspotLink)) }
-            if (s.hotspotLink && info?.usbOnly == true) add(USB_ONLY)
             info?.let(::channelLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
             if (s.hotspotLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let(::missLine)?.let(::add)
             if (!bridgeInstalled) add(BRIDGE_MISSING)
         }
-
-    /**
-     * The adapter says this start of it is USB-only (MGMT_INFO's `usb_only`, the firmware change of 30 Nov): its Wi-Fi link
-     * is off while USB has it. Said only when the adapter says so; older firmware says nothing.
-     */
-    const val USB_ONLY = "The adapter's Wi-Fi link is off for now: USB has it in this adapter start. ${RouteText.WIFI_BACK}"
 
     const val APOSTROPHE_NOTE = "An apostrophe is written the way an iPhone's name has it (\u2019)."
 

@@ -53,7 +53,7 @@ class WifiAttachTest {
     fun `a start in Wi-Fi mode takes only Wi-Fi until Wi-Fi's fair chance is over, and USB users are as always`() {
         val wifi = WifiLinkSettings(link = AdapterLink.WIFI, ssid = "MyCar", keyStored = true)
         val routes = ConnectOrder.routes(wifi, bridgeInstalled = true)
-        val chance = WifiChance(WifiChance.Trigger.APP_START, startedAtMs = 1_000L)
+        val chance = WifiChance(WifiChance.Trigger.APP_START, startedAtMs = 1_000L).also { it.searching(1_000L) }
         val shut = chance.verdict(30_000L, wifi.wifiActive, UsbGates()).usb
         assertEquals(listOf(ConnectOrder.Route.WIFI), routes.filter { it == ConnectOrder.Route.WIFI || shut })
         assertTrue(chance.verdict(61_000L, wifi.wifiActive, UsbGates()).usb)

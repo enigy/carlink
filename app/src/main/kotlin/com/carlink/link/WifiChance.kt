@@ -30,9 +30,10 @@ object WifiFair {
 
     /**
      * After Carlink ends a USB session on purpose with CT_STOP while Wi-Fi is chosen and set up (display off, Close app,
-     * Reset connection, Reboot adapter): no USB frame to the adapter for this long. The adapter goes back to Wi-Fi mode after
-     * CT_STOP and 10 s of USB silence (and, with the firmware change, from every USB-only start that has a link stored); 20 s
-     * leaves it room.
+     * Reset connection, Reboot adapter): no USB frame to the adapter for this long, and a Wi-Fi search begun within it gets
+     * this long of searching before USB ([UsbGateStamps.searching]). The firmware (30 Nov, d141d77): a USB-only start goes
+     * back to Wi-Fi hosts only after the USB host's own CT_STOP and 10 s with no USB frame, its listener on 7020 back 11-14 s
+     * after the CT_STOP; Reset connection's 6 s settle used to leave Wi-Fi ~14 s of looking.
      */
     const val USB_QUIET_AFTER_STOP_MS = 20_000L
 
@@ -74,6 +75,9 @@ class UsbGateStamps(
 
     @Volatile private var stoppedAtMs = 0L
 
+    /** When the first Wi-Fi search after [stoppedAtMs] began, if it began within the quiet; 0 for none. */
+    @Volatile private var searchedFromMs = 0L
+
     /** The adapter attached on USB (USB_DEVICE_ATTACHED). */
     fun attached() {
         attachedAtMs = clock()
@@ -82,12 +86,24 @@ class UsbGateStamps(
     /** Carlink sent CT_STOP over USB to end a session on purpose, with Wi-Fi chosen and set up. */
     fun stoppedOverUsb() {
         stoppedAtMs = clock()
+        searchedFromMs = 0L
+    }
+
+    /**
+     * A Wi-Fi search began. The first one within the quiet after Carlink's CT_STOP stretches the quiet to
+     * [WifiFair.USB_QUIET_AFTER_STOP_MS] of searching: Reset connection's first search begins 6 s after its CT_STOP, a
+     * reopen's a few seconds after Close app's. A search long after (a wake hours later) stretches nothing.
+     */
+    fun searching() {
+        val now = clock()
+        val stopped = stoppedAtMs
+        if (stopped != 0L && searchedFromMs == 0L && now < stopped + WifiFair.USB_QUIET_AFTER_STOP_MS) searchedFromMs = now
     }
 
     fun gates(): UsbGates =
         UsbGates(
             bootGraceUntilMs = if (attachedAtMs == 0L) 0L else attachedAtMs + WifiFair.ADAPTER_BOOT_GRACE_MS,
-            quietUntilMs = if (stoppedAtMs == 0L) 0L else stoppedAtMs + WifiFair.USB_QUIET_AFTER_STOP_MS,
+            quietUntilMs = if (stoppedAtMs == 0L) 0L else maxOf(stoppedAtMs, searchedFromMs) + WifiFair.USB_QUIET_AFTER_STOP_MS,
         )
 
     companion object {
@@ -98,10 +114,11 @@ class UsbGateStamps(
 
 /**
  * One attempt's fair chance for Wi-Fi ([WifiFair]): it begins at a [Trigger] and decides when USB through the bridge may be
- * taken instead ([verdict]): after [WifiFair.WIFI_FAIR_ON_NETWORK_MS] on the link's network, or [WifiFair.WIFI_FAIR_NO_NETWORK_MS]
- * from the trigger, whichever comes first, or at once when the adapter's own address refused twice ([refused]); never while
- * the adapter boots or in the quiet after Carlink's CT_STOP ([UsbGates]), and never beside a Wi-Fi link that is up ([linked]).
- * Not being on Wi-Fi is a wait here, never a miss: nothing but a trigger starts the clock.
+ * taken instead ([verdict]): after [WifiFair.WIFI_FAIR_ON_NETWORK_MS] of searching on the link's network (counted from the
+ * attempt's first search, [searching]), or [WifiFair.WIFI_FAIR_NO_NETWORK_MS] from the trigger, whichever comes first, or at
+ * once when the adapter's own address refused twice ([refused]); never while the adapter boots or in the quiet after
+ * Carlink's CT_STOP ([UsbGates]), and never beside a Wi-Fi link that is up ([linked]). Not being on Wi-Fi is a wait here,
+ * never a miss: nothing but a trigger starts the clock.
  *
  * Thread-safe: the network callback, the searches and the starts all report to it.
  */
@@ -163,8 +180,21 @@ class WifiChance(
 
     private var onSinceMs: Long? = if (onLinkNetwork) startedAtMs else null
     private var onDoneMs = 0L
+    private var searchedFromMs: Long? = null
     private var refusals = 0
     private var isLinked = false
+
+    /**
+     * The attempt's first Wi-Fi search began at [nowMs]: from here on, time on the link's network counts ("20 s of
+     * searching"). Before it, none does: Reset connection's 6 s settle after its CT_STOP is no searching at all.
+     */
+    @Synchronized
+    fun searching(nowMs: Long) {
+        if (searchedFromMs != null) return
+        searchedFromMs = nowMs
+        onDoneMs = 0L
+        onSinceMs = onSinceMs?.let { maxOf(it, nowMs) }
+    }
 
     /** The head unit's Wi-Fi joined or left the link's network at [nowMs]. */
     @Synchronized
@@ -180,9 +210,9 @@ class WifiChance(
         }
     }
 
-    /** How long, by [nowMs], the head unit has been on the link's network in this attempt. */
+    /** How long, by [nowMs], this attempt has searched while the head unit was on the link's network. */
     @Synchronized
-    fun onNetworkMs(nowMs: Long): Long = onDoneMs + (onSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
+    fun onNetworkMs(nowMs: Long): Long = if (searchedFromMs == null) 0L else onDoneMs + (onSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
 
     /**
      * The adapter's own address refused a connect on 7020 (ECONNREFUSED) at [nowMs]. Counted only with [gates] open: while
@@ -252,7 +282,7 @@ class WifiChance(
                 (gates.quietUntilMs - nowMs).takeIf { it > 0L }?.let { "the quiet after Carlink's CT_STOP holds USB ${seconds(it)} more" },
             )
         return "[WIFI] a fair chance for Wi-Fi from now (${trigger.words}): USB through the bridge after " +
-            "${WifiFair.WIFI_FAIR_ON_NETWORK_MS / MS_PER_S} s on the link's network or ${WifiFair.WIFI_FAIR_NO_NETWORK_MS / MS_PER_S} s in all, " +
+            "${WifiFair.WIFI_FAIR_ON_NETWORK_MS / MS_PER_S} s of searching on the link's network or ${WifiFair.WIFI_FAIR_NO_NETWORK_MS / MS_PER_S} s in all, " +
             "or at once when the adapter refuses twice; the head unit is $network" + shut.joinToString("") { "; $it" }
     }
 
@@ -265,7 +295,7 @@ class WifiChance(
             when (verdict.reason) {
                 Reason.DOOR_CLOSED ->
                     "the adapter's own address refused Carlink ${WifiFair.DOOR_CLOSED_REFUSALS} times: its Wi-Fi link is off (USB was used in this adapter start)"
-                Reason.ON_NETWORK -> "${seconds(onNetworkMs(nowMs))} on the link's network without finding the adapter"
+                Reason.ON_NETWORK -> "${seconds(onNetworkMs(nowMs))} of searching on the link's network without finding the adapter"
                 else -> "no adapter on Wi-Fi in ${seconds(nowMs - startedAtMs)}, ${seconds(onNetworkMs(nowMs))} of it on the link's network"
             }
         return "[WIFI] USB through the bridge now, ${seconds(nowMs - startedAtMs)} after ${trigger.words}: $why"

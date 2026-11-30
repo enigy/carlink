@@ -122,9 +122,9 @@ internal object ApLinkText {
     }
 
     /**
-     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session), of a USB-only start, and
-     * of a band change it has on trial, a key this head unit can't read, why the last look found nothing ([miss], cause by
-     * cause), and the turn icons a missing bridge costs.
+     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session) and a band change it has
+     * on trial, a key this head unit can't read, why the last look found nothing ([miss], cause by cause), and the turn icons
+     * a missing bridge costs. A USB-only start the adapter reports is said with the road, above ([RouteText.USB_IN_USE]).
      */
     fun stateLines(
         s: WifiLinkSettings,
@@ -135,7 +135,6 @@ internal object ApLinkText {
     ): List<String> =
         buildList {
             info?.let { add(infoLine(it, s.apLink)) }
-            if (s.apLink && info?.usbOnly == true) add(WifiLinkText.USB_ONLY)
             info?.let(ApBandText::pendingLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
             if (s.apLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let(::missLine)?.let(::add)

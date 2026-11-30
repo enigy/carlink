@@ -77,6 +77,7 @@ internal fun WifiLinkGroup(
     val settings by carlinkManager.wifiLink.flow.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     val busy by carlinkManager.wifiSetup.busy.collectAsState()
+    val info by carlinkManager.wifiSetup.info.collectAsState()
     var outcome by remember { mutableStateOf<String?>(null) }
     var askRemove by remember { mutableStateOf(false) }
     val polling = live.box.adapterConnected && settings.wifiChosen
@@ -87,7 +88,7 @@ internal fun WifiLinkGroup(
         }
     }
     SettingsGroup {
-        AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled) {
+        AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled, usbOnly = info.takeIf { live.box.adapterConnected }?.usbOnly) {
             carlinkManager.chooseLink(it)
             logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
         }
@@ -125,14 +126,16 @@ internal fun WifiLinkGroup(
 
 /**
  * The choice of road and its line ([WifiLinkText.connectionLine]): with a session up, the road it uses, its own and not the
- * setting's. With Wi-Fi chosen but not set up on this head unit (the owner's 29 Nov truck test) the line says so and that
- * Carlink uses USB meanwhile, and the icon shows Wi-Fi off in the caution colour; the set-up it needs is right below.
+ * setting's, and on USB with Wi-Fi chosen why, with the adapter's own word that its Wi-Fi link is off ([usbOnly]). With
+ * Wi-Fi chosen but not set up on this head unit (the owner's 29 Nov truck test) the line says so and that Carlink uses USB
+ * meanwhile, and the icon shows Wi-Fi off in the caution colour; the set-up it needs is right below.
  */
 @Composable
 internal fun AdapterConnectionRow(
     settings: WifiLinkSettings,
     session: SessionRoute?,
     bridgeInstalled: Boolean,
+    usbOnly: Boolean? = null,
     onSelect: (AdapterLink) -> Unit,
 ) {
     val notSetUp = settings.wifiChosen && !settings.setUp
@@ -141,7 +144,7 @@ internal fun AdapterConnectionRow(
         options = AdapterLink.entries,
         selected = settings.link,
         onSelect = onSelect,
-        subtitle = WifiLinkText.connectionLine(settings, session, bridgeInstalled),
+        subtitle = WifiLinkText.connectionLine(settings, session, bridgeInstalled, usbOnly),
         icon = if (notSetUp) Icons.Default.WifiOff else Icons.Default.Wifi,
         tint = if (notSetUp) MaterialTheme.colorScheme.tertiary else Color.Unspecified,
     )

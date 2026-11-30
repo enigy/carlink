@@ -180,6 +180,33 @@ class RouteTextTest {
     }
 
     @Test
+    fun `the adapter's own word that its Wi-Fi link is off while USB is in use is said with the cause, once`() {
+        // MGMT_INFO's usb_only (the firmware of 30 Nov): the fact behind the words, when the adapter says it.
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on Wi-Fi. The adapter's Wi-Fi link is off because USB is in use. " +
+                "Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            RouteText.cardLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NO_WIFI), bridgeInstalled = true, usbOnly = true),
+        )
+        assertEquals(
+            "a shut door says it already",
+            "Connected over USB (bridge) — the adapter's Wi-Fi link was off: USB was used in this adapter start. Reset connection gets Wi-Fi back.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.DOOR_CLOSED), true, usbOnly = true),
+        )
+        assertEquals(
+            "said false, or not said: nothing",
+            RouteText.cardLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true),
+            RouteText.cardLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true, usbOnly = false),
+        )
+        val onWifi = SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)
+        assertEquals("on Wi-Fi nothing of it", "Connected over Wi-Fi (hotspot)", RouteText.cardLine(hotspot, onWifi, true, usbOnly = true))
+        assertEquals(
+            "a choice for the next connection keeps its words",
+            "Connected over USB (bridge) — Wi-Fi from the next connection",
+            RouteText.cardLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP), true, usbOnly = true),
+        )
+    }
+
+    @Test
     fun `the connecting screen's line names the cause, and the time until USB while the head unit isn't on the link's network`() {
         assertEquals("Waiting for the hotspot", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT))
         assertEquals("Waiting for the hotspot — USB in 45 s", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT, usbInMs = 41_200L))

@@ -35,6 +35,12 @@ internal object RouteText {
      */
     const val WIFI_BACK = "Reset connection gets Wi-Fi back."
 
+    /**
+     * The adapter's own word, while a session is on USB with Wi-Fi chosen: MGMT_INFO's `usb_only` (the firmware of 30 Nov)
+     * says this adapter start is USB-only. Said only when the adapter says it; older firmware says nothing.
+     */
+    const val USB_IN_USE = "The adapter's Wi-Fi link is off because USB is in use."
+
     /** Before [WIFI_BACK], when the head unit isn't on the link's network: that step first. */
     const val JOIN_HOTSPOT_FIRST = "Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
     const val JOIN_ADAPTER_WIFI_FIRST = "Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
@@ -140,21 +146,37 @@ internal object RouteText {
         }
 
     /**
-     * About's adapter card: the road, why it isn't the one chosen, and what gets Wi-Fi back ([fix]); null with no session,
-     * so no road is claimed.
+     * About's adapter card: the road, why it isn't the one chosen, the adapter's own word that its Wi-Fi link is off while
+     * USB is in use ([usbOnly], MGMT_INFO's), and what gets Wi-Fi back ([fix]); null with no session, so no road is claimed.
      */
     fun cardLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean,
+        usbOnly: Boolean? = null,
     ): String? =
         session?.let { r ->
             val why = why(s, r, bridgeInstalled) ?: return@let connected(r)
-            connected(r) + " — ${why.words}" + fix(why, s.linkedMode)?.let { ". $it" }.orEmpty()
+            connected(r) + " — ${why.words}" + after(why, s.linkedMode, usbOnly)
         }
 
     /**
-     * The Adapter connection row while a session is up: the road, then why it isn't the one chosen, and what gets Wi-Fi back.
+     * After a cause, in its own sentences: the adapter's word that its Wi-Fi link is off because USB is in use ([usbOnly]
+     * true; a shut door already says so), then what gets Wi-Fi back; empty for a reason that isn't a miss.
+     */
+    private fun after(
+        why: Why,
+        mode: LinkMode?,
+        usbOnly: Boolean?,
+    ): String {
+        val fix = fix(why, mode) ?: return ""
+        val usb = if (usbOnly == true && why != Why.DOOR_CLOSED) " $USB_IN_USE" else ""
+        return ".$usb $fix"
+    }
+
+    /**
+     * The Adapter connection row while a session is up: the road, then why it isn't the one chosen, the adapter's word that
+     * its Wi-Fi link is off while USB is in use ([usbOnly]), and what gets Wi-Fi back.
      * With Wi-Fi not set up here, or its key unreadable, that comes first, with the step to take below
      * ([LinkModeText.notSetUpLine]).
      */
@@ -162,13 +184,14 @@ internal object RouteText {
         s: WifiLinkSettings,
         session: SessionRoute,
         bridgeInstalled: Boolean,
+        usbOnly: Boolean? = null,
     ): String {
         val road = connected(session)
         val why = why(s, session, bridgeInstalled) ?: return "$road."
         return when (why) {
             Why.NOT_SET_UP, Why.KEY_UNREADABLE -> notReadyLine(why, road.lowercaseFirst(), s.modeChoice)
             Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
-            else -> "$road — ${why.words}." + fix(why, s.linkedMode)?.let { " $it" }.orEmpty()
+            else -> "$road — ${why.words}" + after(why, s.linkedMode, usbOnly).ifEmpty { "." }
         }
     }
 

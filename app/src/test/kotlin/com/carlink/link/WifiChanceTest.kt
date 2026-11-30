@@ -15,7 +15,8 @@ class WifiChanceTest {
     private val t0 = 1_000L
     private val open = UsbGates()
 
-    private fun chance(onLinkNetwork: Boolean = false) = WifiChance(Trigger.DISPLAY_ON, t0, onLinkNetwork)
+    /** An attempt begun at [t0], its first search at once (as a start's own search begins). */
+    private fun chance(onLinkNetwork: Boolean = false) = WifiChance(Trigger.DISPLAY_ON, t0, onLinkNetwork).also { it.searching(t0) }
 
     @Test
     fun `the values, in one place`() {
@@ -63,6 +64,42 @@ class WifiChanceTest {
         assertEquals(verdict(true, Reason.ON_NETWORK), c.verdict(t0 + 35_000L, true, open))
         c.network(t0 + 35_000L, onLinkNetwork = true) // the same again changes nothing
         assertEquals(20_000L, c.onNetworkMs(t0 + 35_000L))
+    }
+
+    @Test
+    fun `only searching counts toward the 20 s, so Reset connection's settle after its CT_STOP isn't taken from Wi-Fi`() {
+        // The firmware (30 Nov): the adapter's listener is back 11-14 s after Carlink's CT_STOP; Reset searches from 6 s on.
+        val reset = WifiChance(Trigger.RESET, t0, onLinkNetwork = true)
+        assertEquals(0L, reset.onNetworkMs(t0 + 6_000L))
+        assertFalse(reset.verdict(t0 + 20_000L, true, open).usb)
+        reset.searching(t0 + 6_000L)
+        reset.searching(t0 + 9_000L) // the first search counts, not a later one
+        assertEquals(14_000L, reset.onNetworkMs(t0 + 20_000L))
+        assertEquals(verdict(false, Reason.FAIR, 6_000L), reset.verdict(t0 + 20_000L, true, open))
+        assertEquals(verdict(true, Reason.ON_NETWORK), reset.verdict(t0 + 26_000L, true, open))
+        // Off the network when the search began: its clock starts as the head unit joins.
+        val joining = WifiChance(Trigger.RESET, t0)
+        joining.searching(t0 + 6_000L)
+        joining.network(t0 + 10_000L, onLinkNetwork = true)
+        assertEquals(5_000L, joining.onNetworkMs(t0 + 15_000L))
+    }
+
+    @Test
+    fun `a search begun in the quiet after Carlink's CT_STOP stretches it to 20 s of searching, one long after doesn't`() {
+        var now = t0
+        val stamps = UsbGateStamps { now }
+        stamps.stoppedOverUsb()
+        now = t0 + 6_000L // Reset connection's first search, after its 6 s settle
+        stamps.searching()
+        now = t0 + 9_000L
+        stamps.searching()
+        assertEquals("20 s from the first search", t0 + 26_000L, stamps.gates().quietUntilMs)
+        now = t0 + 100_000L
+        stamps.stoppedOverUsb() // the display went off: CT_STOP
+        now = t0 + 10_000_000L // the next morning's wake
+        stamps.searching()
+        assertEquals("no stretch for a search long after", t0 + 120_000L, stamps.gates().quietUntilMs)
+        assertEquals("before any stop, nothing", 0L, UsbGateStamps { now }.also { it.searching() }.gates().quietUntilMs)
     }
 
     @Test
@@ -154,8 +191,8 @@ class WifiChanceTest {
         val c = WifiChance(Trigger.ADAPTER_ATTACHED, t0)
         val start = c.startLine("on no Wi-Fi network", t0, UsbGates(bootGraceUntilMs = t0 + 15_000L))
         assertEquals(
-            "[WIFI] a fair chance for Wi-Fi from now (the adapter attached on USB): USB through the bridge after 20 s on the link's " +
-                "network or 60 s in all, or at once when the adapter refuses twice; the head unit is on no Wi-Fi network; " +
+            "[WIFI] a fair chance for Wi-Fi from now (the adapter attached on USB): USB through the bridge after 20 s of searching on " +
+                "the link's network or 60 s in all, or at once when the adapter refuses twice; the head unit is on no Wi-Fi network; " +
                 "the adapter's boot holds USB 15.0 s more",
             start,
         )
@@ -163,9 +200,9 @@ class WifiChanceTest {
             "[WIFI] USB through the bridge now, 60.0 s after the adapter attached on USB: no adapter on Wi-Fi in 60.0 s, 0.0 s of it on the link's network",
             c.usbLine(c.verdict(t0 + 60_000L, true, open), t0 + 60_000L),
         )
-        val on = WifiChance(Trigger.RESET, t0, onLinkNetwork = true)
+        val on = WifiChance(Trigger.RESET, t0, onLinkNetwork = true).also { it.searching(t0) }
         assertEquals(
-            "[WIFI] USB through the bridge now, 20.3 s after Reset connection: 20.3 s on the link's network without finding the adapter",
+            "[WIFI] USB through the bridge now, 20.3 s after Reset connection: 20.3 s of searching on the link's network without finding the adapter",
             on.usbLine(on.verdict(t0 + 20_300L, true, open), t0 + 20_300L),
         )
         on.refused(t0 + 1_000L, open)

@@ -143,9 +143,9 @@ class ApLinkTextTest {
             ApLinkText.missLine(WifiSkip.DOOR_CLOSED),
         )
         assertNull("not a look's", ApLinkText.missLine(WifiSkip.NO_HELLO_ACK))
-        // The adapter says its start is USB-only (the firmware change of 30 Nov): said under the set-up, after what it says of its Wi-Fi.
+        // The adapter says its start is USB-only (the firmware of 30 Nov): said with the road (RouteText.USB_IN_USE), not again here.
         val usbOnly = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"up","ap_band":"2.4","ap_channel":6,"usb_only":true}}""")
-        assertEquals(listOf("The adapter's Wi-Fi is up: 2.4 GHz, channel 6.", WifiLinkText.USB_ONLY), ApLinkText.stateLines(ap, usbOnly, null, null, true))
+        assertEquals(listOf("The adapter's Wi-Fi is up: 2.4 GHz, channel 6."), ApLinkText.stateLines(ap, usbOnly, null, null, true))
     }
 
     @Test

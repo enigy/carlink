@@ -1945,6 +1945,9 @@ class CarlinkManager(
         began: Long,
         until: Long = began + WIFI_SEARCH_MS,
     ): WifiBoxSearch.Outcome {
+        // Searching time is what the fair time counts, and a search begun in the quiet after Carlink's CT_STOP stretches it.
+        wifiChance.searching(began)
+        UsbGateStamps.process.searching()
         var linked: RawBulkTransport? = null
         return try {
             withContext(Dispatchers.IO) {

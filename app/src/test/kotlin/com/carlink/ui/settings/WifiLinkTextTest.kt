@@ -213,7 +213,7 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `the hotspot link's last look names its cause, and a USB-only start the adapter reports is said with what gets Wi-Fi back`() {
+    fun `the hotspot link's last look names its cause, and a USB-only start the adapter reports is said with the road`() {
         assertEquals(
             "Last look: this head unit was on another Wi-Fi network, not the hotspot. Join the hotspot in the car's Wi-Fi settings.",
             WifiLinkText.missLine(WifiSkip.NOT_ON_LINK_NETWORK),
@@ -225,12 +225,18 @@ class WifiLinkTextTest {
         assertEquals("Last look: the adapter refused this head unit's key. Send the hotspot again.", WifiLinkText.missLine(WifiSkip.KEY_REFUSED))
         assertNull(WifiLinkText.missLine(WifiSkip.NOT_SET_UP))
         val usbOnly = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6,"usb_only":true}}""")!!
+        assertEquals("not twice: the road's line says it", listOf("The adapter is on the hotspot."), WifiLinkText.stateLines(wifi, usbOnly, null, Route.USB_BRIDGE, true))
+        val onUsb = SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND)
         assertEquals(
-            listOf("The adapter is on the hotspot.", "The adapter's Wi-Fi link is off for now: USB has it in this adapter start. Reset connection gets Wi-Fi back."),
-            WifiLinkText.stateLines(wifi, usbOnly, null, Route.USB_BRIDGE, true),
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. The adapter's Wi-Fi link is off because USB is in use. " +
+                "Reset connection gets Wi-Fi back.",
+            WifiLinkText.connectionLine(wifi, onUsb, usbOnly = usbOnly.usbOnly),
         )
-        val older = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}}""")!!
-        assertEquals("older firmware says nothing of it", listOf("The adapter is on the hotspot."), WifiLinkText.stateLines(wifi, older, null, null, true))
+        assertEquals(
+            "older firmware says nothing of it",
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. Reset connection gets Wi-Fi back.",
+            WifiLinkText.connectionLine(wifi, onUsb, usbOnly = null),
+        )
     }
 
     @Test

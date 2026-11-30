@@ -277,7 +277,10 @@ private fun CategoryPane(
             val manager = panes.carlinkManager
             val session by manager.linkedOver.collectAsState()
             val wifi by manager.wifiLink.flow.collectAsState()
-            AboutPane(manager.adapterName, panes.live.box, routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled))
+            // The adapter's own word that its Wi-Fi link is off while USB is in use (MGMT_INFO's usb_only), when it says it.
+            val info by manager.wifiSetup.info.collectAsState()
+            val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly)
+            AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
         }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
     }
