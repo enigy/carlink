@@ -77,6 +77,16 @@ class WifiLinkInfoTest {
     }
 
     @Test
+    fun `whether this adapter start is USB-only is read leniently, and absent on older firmware`() {
+        // The firmware change after the 30 Nov drive; its name is still to be agreed, so nothing depends on it.
+        assertEquals(true, WifiLinkInfo.parse(info("""{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6,"usb_only":true}"""))!!.usbOnly)
+        assertEquals(false, WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","ap_band":"2.4","ap_channel":6,"usb_only":false}"""))!!.usbOnly)
+        assertNull("older firmware", WifiLinkInfo.parse(info("""{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}"""))!!.usbOnly)
+        assertNull("not a boolean", WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","usb_only":"true"}"""))!!.usbOnly)
+        assertNull("not a boolean", WifiLinkInfo.parse(info("""{"mode":"ap","state":"up","usb_only":1}"""))!!.usbOnly)
+    }
+
+    @Test
     fun `a state this Carlink doesn't know, and bad channels, read as unknown and 0`() {
         val i = WifiLinkInfo.parse(info("""{"state":"roaming","channel":"x","ap_channel":-4}"""))!!
         assertEquals(WifiLinkInfo.State.UNKNOWN, i.state)

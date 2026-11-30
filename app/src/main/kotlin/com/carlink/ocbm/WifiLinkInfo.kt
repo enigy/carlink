@@ -14,7 +14,9 @@ import org.json.JSONObject
  * "wifi_link": {"mode": "ap", "state": "off" | "up" | "linked", "ap_band": "2.4" | "5", "ap_channel": 6, "band_pending": false}
  * ```
  *
- * An adapter from before ADDENDUM 24 sends the hotspot form without `mode` ([mode] null).
+ * An adapter from before ADDENDUM 24 sends the hotspot form without `mode` ([mode] null). A firmware change after the owner's
+ * 30 Nov drive adds `"usb_only": true | false` to any of them ([usbOnly]; the name still to be agreed): whether this adapter
+ * start is USB-only, its Wi-Fi listener off because a USB host took it. Absent on older firmware, and nothing depends on it.
  */
 data class WifiLinkInfo(
     val state: State,
@@ -32,6 +34,11 @@ data class WifiLinkInfo(
      * and no-link objects carry no such key, and only a JSON `true` in the AP link's object counts.
      */
     val bandPending: Boolean = false,
+    /**
+     * This adapter start is USB-only (`usb_only`): a USB host took it, its Wi-Fi listener is off until the adapter goes back to
+     * Wi-Fi mode (after CT_STOP and USB silence) or starts again. Null when not said: older firmware, or not a JSON boolean.
+     */
+    val usbOnly: Boolean? = null,
 ) {
     enum class Mode(
         val code: String,
@@ -86,6 +93,9 @@ data class WifiLinkInfo(
     companion object {
         private val BANDS = setOf("2.4", "5")
 
+        /** The key the firmware change names it by (assumed: the name is still to be agreed with the adapter side). */
+        const val USB_ONLY = "usb_only"
+
         /** From an MGMT_INFO document; null when it has no `wifi_link` object. */
         fun from(info: JSONObject): WifiLinkInfo? {
             val o = info.optJSONObject("wifi_link") ?: return null
@@ -98,6 +108,7 @@ data class WifiLinkInfo(
                 mode = mode,
                 apBand = o.optString("ap_band").takeIf { it in BANDS },
                 bandPending = mode == Mode.AP && o.opt("band_pending") == true,
+                usbOnly = o.opt(USB_ONLY) as? Boolean,
             )
         }
 
