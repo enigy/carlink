@@ -2,6 +2,7 @@ package com.carlink.ui.settings
 
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
+import com.carlink.link.LinkNetwork
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
@@ -70,25 +71,39 @@ internal object WifiLinkText {
 
     /**
      * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session), a channel mismatch, a key
-     * this head unit can't read, why the hotspot link's last look found nothing ([miss], cause by cause), and the turn icons
-     * a missing bridge costs. A USB-only start the adapter reports is said with the road, above ([RouteText.USB_IN_USE]).
+     * this head unit can't read, a hotspot the head unit is on ([onNetwork], its name when Android lets Carlink read it) that
+     * the adapter was sent with the other apostrophe ([LinkNetwork.apostropheOnly]), why the hotspot link's last look found
+     * nothing ([miss], cause by cause), and the turn icons a missing bridge costs. A USB-only start the adapter reports is
+     * said with the road, above ([RouteText.USB_IN_USE]).
      */
+    @Suppress("LongParameterList") // one source per line
     fun stateLines(
         s: WifiLinkSettings,
         info: WifiLinkInfo?,
         miss: SessionRoute.WifiSkip?,
         linkedOver: ConnectOrder.Route?,
         bridgeInstalled: Boolean,
+        onNetwork: String? = null,
     ): List<String> =
         buildList {
             info?.let { add(infoLine(it, s.hotspotLink)) }
             info?.let(::channelLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
+            if (linkedOver != ConnectOrder.Route.WIFI && LinkNetwork.apostropheOnly(s, onNetwork)) {
+                add("This head unit is on \"$onNetwork\", but the adapter was sent \"${s.ssid}\": the apostrophes differ, so it can't join. Send the hotspot again.")
+            }
             if (s.hotspotLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let(::missLine)?.let(::add)
             if (!bridgeInstalled) add(BRIDGE_MISSING)
         }
 
-    const val APOSTROPHE_NOTE = "An apostrophe is written the way an iPhone's name has it (\u2019)."
+    /**
+     * Under the name when it has an apostrophe: the field writes it in the form sent
+     * ([com.carlink.ocbm.WifiLinkProvisioning.hotspotName]), the hotspot's own when this head unit is on it or sees it, else
+     * the iPhone's.
+     */
+    const val APOSTROPHE_NOTE =
+        "An apostrophe is written the way the hotspot's name has it (\u2019 or ') when this head unit is on the hotspot or " +
+            "sees it, otherwise the way an iPhone's name has it (\u2019)."
 
     /** The Send row's line before a send: what stands in the way, or that it is ready. */
     fun readyLine(

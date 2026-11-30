@@ -240,10 +240,35 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `a typed apostrophe becomes the iPhone's curly one and nothing else changes`() {
+    fun `with no network to go by, a typed apostrophe becomes the iPhone's curly one and nothing else changes`() {
         assertEquals("Sam\u2019s iPhone", WifiLinkProvisioning.hotspotName("Sam's iPhone"))
         assertEquals("Sam\u2019s iPhone", WifiLinkProvisioning.hotspotName("Sam\u2019s iPhone"))
         assertEquals("plain-name_5G", WifiLinkProvisioning.hotspotName("plain-name_5G"))
         assertEquals(14, WifiLinkProvisioning.hotspotName("Sam's iPhone").toByteArray(Charsets.UTF_8).size)
+    }
+
+    @Test
+    fun `on the hotspot the adapter was sent with the other apostrophe, Settings says so and asks for the hotspot again`() {
+        val sent = wifi.copy(ssid = "Test\u2019s Hotspot")
+        val joining = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joining","channel":0,"ap_channel":6}}""")!!
+        val looking = "The adapter is looking for the hotspot."
+        assertEquals(
+            listOf(
+                looking,
+                "This head unit is on \"Test's Hotspot\", but the adapter was sent \"Test\u2019s Hotspot\": the apostrophes differ, so it can't join. " +
+                    "Send the hotspot again.",
+                "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the hotspot, not on the adapter's own Wi-Fi.",
+            ),
+            WifiLinkText.stateLines(sent, joining, WifiSkip.NOT_FOUND, Route.USB_BRIDGE, true, onNetwork = "Test's Hotspot"),
+        )
+        assertEquals("the same bytes", listOf(looking), WifiLinkText.stateLines(sent, joining, null, null, true, onNetwork = "Test\u2019s Hotspot"))
+        assertEquals("another network", listOf(looking), WifiLinkText.stateLines(sent, joining, null, null, true, onNetwork = "Other Network"))
+        assertEquals("no name read", listOf(looking), WifiLinkText.stateLines(sent, joining, null, null, true, onNetwork = null))
+        assertTrue("linked over Wi-Fi", WifiLinkText.stateLines(sent, null, null, Route.WIFI, true, onNetwork = "Test's Hotspot").isEmpty())
+        assertEquals(
+            "An apostrophe is written the way the hotspot's name has it (\u2019 or ') when this head unit is on the hotspot or sees it, " +
+                "otherwise the way an iPhone's name has it (\u2019).",
+            WifiLinkText.APOSTROPHE_NOTE,
+        )
     }
 }

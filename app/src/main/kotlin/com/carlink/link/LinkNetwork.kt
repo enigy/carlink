@@ -1,5 +1,7 @@
 package com.carlink.link
 
+import com.carlink.ocbm.WifiLinkProvisioning
+
 /**
  * Whether the head unit's Wi-Fi is the Wi-Fi link's network: the hotspot on the hotspot link, the adapter's own Wi-Fi on the
  * AP link. The fair chance's on-network clock runs on it ([WifiChance]), the logs say it (the owner's 30 Nov drive: nothing
@@ -8,7 +10,7 @@ package com.carlink.link
  */
 object LinkNetwork {
     enum class Is {
-        /** Its name is the link's. */
+        /** Its name is the link's, an apostrophe in either form ([WifiLinkProvisioning.sameName]). */
         THE_LINKS,
 
         /** Its name is another's, or (the AP link) it has internet, which the adapter's own Wi-Fi never has. */
@@ -34,11 +36,21 @@ object LinkNetwork {
     ): Is {
         val name = name(s)
         return when {
-            ssid != null && name.isNotEmpty() -> if (ssid == name) Is.THE_LINKS else Is.ANOTHER
+            ssid != null && name.isNotEmpty() -> if (WifiLinkProvisioning.sameName(ssid, name)) Is.THE_LINKS else Is.ANOTHER
             s.apLink && validated -> Is.ANOTHER
             else -> Is.UNKNOWN
         }
     }
+
+    /**
+     * On the hotspot link, the network the head unit is on ([ssid]) is the hotspot ([judge]: the link's) but for the form of
+     * an apostrophe: the adapter, which joins a name byte for byte, was sent the other form and can't join it. The hotspot
+     * sent again from here goes in the form of the network the head unit is on ([WifiLinkProvisioning.hotspotName]).
+     */
+    fun apostropheOnly(
+        s: WifiLinkSettings,
+        ssid: String?,
+    ): Boolean = s.hotspotLink && ssid != null && ssid != s.ssid && WifiLinkProvisioning.sameName(ssid, s.ssid)
 
     /**
      * On the AP link, whether a Wi-Fi network's gateway is tried as the adapter ([WifiBoxFinder.gateways]): not on a network

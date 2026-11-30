@@ -31,6 +31,26 @@ class LinkNetworkTest {
     }
 
     @Test
+    fun `the hotspot's name with its apostrophe in either form is the link's, and only that one is told apart`() {
+        val curly = hotspot.copy(ssid = CURLY)
+        val straight = hotspot.copy(ssid = STRAIGHT)
+        assertEquals(Is.THE_LINKS, LinkNetwork.judge(curly, STRAIGHT, validated = true))
+        assertEquals(Is.THE_LINKS, LinkNetwork.judge(curly, CURLY, validated = true))
+        assertEquals(Is.THE_LINKS, LinkNetwork.judge(straight, CURLY, validated = false))
+        assertEquals(Is.ANOTHER, LinkNetwork.judge(curly, "Tests Hotspot", validated = true))
+        assertEquals(Is.ANOTHER, LinkNetwork.judge(curly, "test's hotspot", validated = true))
+        // On the hotspot, but the adapter was sent the other form: it can't join, and Settings says so.
+        assertTrue(LinkNetwork.apostropheOnly(curly, STRAIGHT))
+        assertTrue(LinkNetwork.apostropheOnly(straight, CURLY))
+        assertFalse("the same bytes", LinkNetwork.apostropheOnly(curly, CURLY))
+        assertFalse("another network", LinkNetwork.apostropheOnly(curly, HOTSPOT))
+        assertFalse("no name read", LinkNetwork.apostropheOnly(curly, null))
+        assertFalse("not set up", LinkNetwork.apostropheOnly(curly.copy(keyStored = false), STRAIGHT))
+        assertFalse("the AP link", LinkNetwork.apostropheOnly(ap, STRAIGHT))
+        assertEquals("no name in the line", "[WIFI] the head unit is on a Wi-Fi network, the link's (the hotspot)", LinkNetwork.line(true, Is.THE_LINKS, curly))
+    }
+
+    @Test
     fun `with no readable name, internet rules out the adapter's own, and nothing else is claimed`() {
         assertEquals(Is.ANOTHER, LinkNetwork.judge(ap, null, validated = true))
         assertEquals(Is.UNKNOWN, LinkNetwork.judge(ap, null, validated = false))
@@ -80,5 +100,9 @@ class LinkNetworkTest {
         const val HOTSPOT = "Test Hotspot 0000"
         const val AP_NAME = "CarLink-0000"
         const val GATEWAY = "192.0.2.1"
+
+        /** A made-up hotspot whose name has an apostrophe: straight (another device's) and curly (an iPhone's). */
+        const val STRAIGHT = "Test's Hotspot"
+        const val CURLY = "Test’s Hotspot"
     }
 }

@@ -3,8 +3,10 @@ package com.carlink.ocbm
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -95,6 +97,62 @@ class WifiLinkProvisioningTest {
         WifiLinkProvisioning.body(key, "MyCar", "short")
     }
 
+    // ---- the hotspot's name: an apostrophe in either form (the owner, 30 Nov: try both) ----
+
+    @Test
+    fun `the two apostrophes are one name, and nothing else is folded`() {
+        assertTrue(WifiLinkProvisioning.sameName(STRAIGHT, CURLY))
+        assertTrue(WifiLinkProvisioning.sameName(CURLY, STRAIGHT))
+        assertTrue(WifiLinkProvisioning.sameName(CURLY, CURLY))
+        assertFalse("case counts", WifiLinkProvisioning.sameName(STRAIGHT, "test's hotspot"))
+        assertFalse(WifiLinkProvisioning.sameName(STRAIGHT, "Tests Hotspot"))
+        assertFalse("a left quote is not an apostrophe", WifiLinkProvisioning.sameName(STRAIGHT, "Test‘s Hotspot"))
+        // Why one form must be picked: the adapter is sent the name's bytes, one form or the other, and the WPA key is hashed
+        // over them, so each form has its own key too.
+        assertEquals(14, WifiLinkProvisioning.body(key, STRAIGHT, "example-pass")[33].toInt())
+        assertEquals(16, WifiLinkProvisioning.body(key, CURLY, "example-pass")[33].toInt())
+        assertNotEquals(WifiLinkProvisioning.wpaPsk("example-pass", STRAIGHT), WifiLinkProvisioning.wpaPsk("example-pass", CURLY))
+    }
+
+    @Test
+    fun `the form sent is the network the head unit is on, else the one form its scan saw, else the one set up, else an iPhone's`() {
+        // 1. On the hotspot: its own form, whichever was typed; another network says nothing.
+        assertEquals(STRAIGHT, WifiLinkProvisioning.hotspotName(STRAIGHT, on = STRAIGHT))
+        assertEquals(STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, on = STRAIGHT))
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, on = CURLY))
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, on = "Other Network"))
+        assertEquals("before the scan and the one set up", STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, on = STRAIGHT, scanned = listOf(CURLY), kept = CURLY))
+        // 2. Not on it: the one form the last scan saw, however many access points carry it; both seen decide nothing.
+        assertEquals(STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, scanned = listOf("Other Network", STRAIGHT, STRAIGHT)))
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, scanned = listOf(CURLY)))
+        assertEquals("both seen: an iPhone's", CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, scanned = listOf(STRAIGHT, CURLY)))
+        assertEquals("both seen: the one set up", STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, scanned = listOf(STRAIGHT, CURLY), kept = STRAIGHT))
+        assertEquals("before the one set up", CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, scanned = listOf(CURLY), kept = STRAIGHT))
+        // 3. Seen nowhere: the form the adapter took last, so sending it again keeps it.
+        assertEquals(STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, kept = STRAIGHT))
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, kept = "Another Hotspot"))
+        // 4. Nothing to go by: an iPhone's, as before 30 Nov.
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT))
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(CURLY))
+        // Each apostrophe as the network has it; a name without one is never changed.
+        assertEquals("Al's & Bo’s", WifiLinkProvisioning.hotspotName("Al’s & Bo's", on = "Al's & Bo’s"))
+        assertEquals("MyCar", WifiLinkProvisioning.hotspotName("MyCar", on = "Other Network", scanned = listOf("MyCar 5G"), kept = "Another Hotspot"))
+    }
+
+    @Test
+    fun `an iPhone's hotspot keeps the curly form whenever it is the one in sight, and with nothing read`() {
+        val iphone = "Test’s iPhone"
+        val typed = "Test's iPhone"
+        for (kept in listOf("", iphone, typed)) {
+            assertEquals("on it, kept \"$kept\"", iphone, WifiLinkProvisioning.hotspotName(typed, on = iphone, scanned = listOf(typed), kept = kept))
+            assertEquals("seen alone, kept \"$kept\"", iphone, WifiLinkProvisioning.hotspotName(typed, on = "Other Network", scanned = listOf(iphone), kept = kept))
+        }
+        for (kept in listOf("", iphone)) {
+            assertEquals("nothing read, kept \"$kept\"", iphone, WifiLinkProvisioning.hotspotName(typed, kept = kept))
+            assertEquals("both forms seen, kept \"$kept\"", iphone, WifiLinkProvisioning.hotspotName(typed, scanned = listOf(typed, iphone), kept = kept))
+        }
+    }
+
     // ---- v2, the AP link (notes/carlink.md, "ADDENDUM 24 wire proposal"): the vectors both sides pin ----
 
     private fun hex(s: String): ByteArray = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -180,5 +238,11 @@ class WifiLinkProvisioningTest {
         val n = name.toByteArray(Charsets.UTF_8)
         val p = password.toByteArray(Charsets.ISO_8859_1)
         return byteArrayOf(Ocbm.MGMT_ACK, Ocbm.MGMT_WIFI_LINK, status.toByte(), n.size.toByte()) + n + byteArrayOf(p.size.toByte()) + p
+    }
+
+    private companion object {
+        /** A made-up hotspot's name, its apostrophe straight (another device's, or typed) and curly (an iPhone's). */
+        const val STRAIGHT = "Test's Hotspot"
+        const val CURLY = "Test’s Hotspot"
     }
 }

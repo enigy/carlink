@@ -1,22 +1,28 @@
 package com.carlink.link
 
 import android.content.Context
+import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import androidx.test.core.app.ApplicationProvider
+import com.carlink.ocbm.WifiLinkProvisioning
 import com.carlink.ui.settings.ApBandText
 import com.carlink.ui.settings.LinkModeText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowWifiInfo
 
 /**
  * Whether this head unit's Wi-Fi has 5 GHz, as Android says it: since 28 Nov a hint only (the owner: "let's not presume it
  * has to be 2.4ghz for all makes and models"). A 5 GHz pick stays 5 GHz either way; Android's answer changes only the
- * hint under the band choice and the hotspot band's words.
+ * hint under the band choice and the hotspot band's words. And the names of the networks it is on and sees, which give a
+ * hotspot name's apostrophe its form (the owner, 30 Nov: try both forms). Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 class HeadUnitWifiTest {
@@ -37,5 +43,39 @@ class HeadUnitWifiTest {
         assertEquals(ApBand.GHZ_5, ApBandText.selected(picked5, null))
         assertFalse(ApBandText.bandLine(picked5, null, HeadUnitWifi.fiveGhz(context)).contains(ApBandText.NO_5GHZ))
         assertFalse(LinkModeText.hotspotBandLine(HeadUnitWifi.fiveGhz(context)).contains("likely"))
+    }
+
+    @Test
+    @Config(sdk = [32]) // the head unit's Android
+    fun `the networks it is on and saw are read as Android gives them, hidden ones left out, and no name in a line`() {
+        val info = ShadowWifiInfo.newInstance()
+        // As Android holds an SSID: its bytes (the curly apostrophe is 3 of them).
+        shadowOf(info).setSSID("0x" + CURLY.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) })
+        shadowOf(wifi).setConnectionInfo(info)
+        shadowOf(wifi).setScanResults(listOf(scan(STRAIGHT), scan(STRAIGHT), scan(""), scan("Other Network")))
+        val names = HeadUnitWifi.names(context)
+        assertEquals(CURLY, names.on)
+        assertEquals(listOf(STRAIGHT, "Other Network"), names.scanned)
+        assertFalse(names.toString(), names.toString().contains("Hotspot") || names.toString().contains("Other"))
+        // A typed straight apostrophe goes in the form of the network the head unit is on, before its scan's.
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, names.on, names.scanned))
+        assertEquals(STRAIGHT, WifiLinkProvisioning.hotspotName(CURLY, null, names.scanned))
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun `with no name readable, none is claimed and an iPhone's form is sent`() {
+        val names = HeadUnitWifi.names(context)
+        assertNull(names.on)
+        assertTrue(names.scanned.isEmpty())
+        assertEquals(CURLY, WifiLinkProvisioning.hotspotName(STRAIGHT, names.on, names.scanned))
+    }
+
+    @Suppress("DEPRECATION") // ScanResult.SSID, as the head unit's API 32 reads it
+    private fun scan(name: String): ScanResult = ScanResult().apply { SSID = name }
+
+    private companion object {
+        const val STRAIGHT = "Test's Hotspot"
+        const val CURLY = "Test’s Hotspot"
     }
 }

@@ -64,12 +64,47 @@ object WifiLinkProvisioning {
     const val PASSPHRASE_MAX = 63
     const val SSID_MAX_BYTES = 32
 
+    /** The apostrophe an iPhone's name carries (U+2019), and the one a head unit's keyboard types. */
+    private const val CURLY = '\u2019'
+    private const val STRAIGHT = '\''
+
     /**
-     * The hotspot's name as an iPhone writes it: an iPhone's name carries the curly apostrophe (U+2019), which a head
-     * unit's keyboard can't type, and the adapter matches the name byte for byte (bench of 24 Nov 2026: a plain one
-     * never joined). So a typed plain apostrophe becomes the curly one, in the field, where the driver sees it.
+     * Two hotspot names are one once the two apostrophes count as one: an iPhone names its hotspot with the curly one, a head
+     * unit's keyboard types the straight one, and another device's hotspot (the vehicle's own, another make of phone) may
+     * carry either (the owner, 30 Nov: try both forms). Nothing else is folded: case, spaces and other quotes count.
      */
-    fun hotspotName(typed: String): String = typed.replace('\'', '\u2019')
+    fun sameName(
+        a: String,
+        b: String,
+    ): Boolean = a.replace(CURLY, STRAIGHT) == b.replace(CURLY, STRAIGHT)
+
+    /**
+     * The hotspot's name as the adapter is sent it, from the name the driver typed ([typed]). The adapter's station joins
+     * that name byte for byte, and the WPA key is hashed over its bytes ([wpaPsk]): an apostrophe in the other form is a
+     * network never joined (bench of 24 Nov 2026: a plain one never joined an iPhone's). The adapter holds one name, so
+     * one form is sent, the first of:
+     *
+     * 1. the network the head unit is on ([on]) when its name is the typed one ([sameName]): the head unit has to be on the
+     *    hotspot for this link anyway;
+     * 2. the one form of it the head unit's last Wi-Fi scan saw ([scanned]); none when it saw both;
+     * 3. the hotspot the adapter took last ([kept]), so a send again keeps the form set up;
+     * 4. the iPhone's: each straight apostrophe curly, as Carlink sent it before 30 Nov.
+     *
+     * A name with no apostrophe comes back as typed. Android names networks only with fine location granted and location
+     * on; without, 4 decides, so an iPhone's hotspot is never sent the straight form.
+     */
+    fun hotspotName(
+        typed: String,
+        on: String? = null,
+        scanned: Collection<String> = emptyList(),
+        kept: String = "",
+    ): String {
+        if (on != null && sameName(on, typed)) return on
+        val seen = scanned.filter { sameName(it, typed) }.distinct()
+        if (seen.size == 1) return seen.single()
+        if (kept.isNotEmpty() && sameName(kept, typed)) return kept
+        return typed.replace(STRAIGHT, CURLY)
+    }
 
     /** PBKDF2's iterations and output for the WPA key (IEEE 802.11i, H.4). */
     private const val PBKDF2_ITERATIONS = 4096
