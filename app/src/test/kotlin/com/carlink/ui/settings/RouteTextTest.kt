@@ -29,6 +29,8 @@ class RouteTextTest {
         assertEquals("Connected over Wi-Fi (iPhone's hotspot)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
         assertEquals("Connected over Wi-Fi (adapter's Wi-Fi)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.AP)))
         assertEquals("Connected over Wi-Fi", RouteText.connected(SessionRoute(Route.WIFI)))
+        assertEquals("connected over USB (bridge)", RouteText.summaryWords(bridge))
+        assertEquals("the list's line leaves the mode out", "connected over Wi-Fi", RouteText.summaryWords(SessionRoute(Route.WIFI, mode = LinkMode.AP)))
     }
 
     @Test

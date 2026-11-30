@@ -1,6 +1,9 @@
 package com.carlink.ui.settings
 
 import com.carlink.CarlinkManager
+import com.carlink.link.ConnectOrder
+import com.carlink.link.LinkMode
+import com.carlink.link.SessionRoute
 import com.carlink.ocbm.Ocbm
 import com.carlink.protocol.PhoneType
 import org.junit.Assert.assertEquals
@@ -91,16 +94,21 @@ class SettingsModelTest {
 
     @Test
     fun adapterSummaryCoversEveryState() {
-        val healthy = Ocbm.BH_HCI_PRESENT or Ocbm.BH_WLAN_AP or Ocbm.BH_ROOTFS_OK
+        val healthy = BoxSnapshot(adapterConnected = true, health = Ocbm.BH_HCI_PRESENT or Ocbm.BH_WLAN_AP or Ocbm.BH_ROOTFS_OK, healthKnown = true)
+        val bridge = SessionRoute(ConnectOrder.Route.USB_BRIDGE, SessionRoute.WifiSkip.NOT_CHOSEN)
         assertEquals("carlink · not connected", SettingsModel.adapterSummary("carlink", BoxSnapshot()))
-        assertEquals("carlink · connected", SettingsModel.adapterSummary("carlink", BoxSnapshot(adapterConnected = true)))
+        assertEquals("no road claimed without a connected adapter", "carlink · not connected", SettingsModel.adapterSummary("carlink", BoxSnapshot(), bridge))
+        assertEquals("before the adapter's HELLO_ACK", "carlink · connected", SettingsModel.adapterSummary("carlink", BoxSnapshot(adapterConnected = true)))
+        // The pane holds the adapter connection now; its status card is About's (28 Nov), so the line says the road (29 Nov).
+        assertEquals("carlink · connected over USB (bridge)", SettingsModel.adapterSummary("carlink", healthy, bridge))
         assertEquals(
-            "carlink · all systems OK",
-            SettingsModel.adapterSummary("carlink", BoxSnapshot(adapterConnected = true, health = healthy, healthKnown = true)),
+            "carlink · connected over Wi-Fi",
+            SettingsModel.adapterSummary("carlink", healthy, SessionRoute(ConnectOrder.Route.WIFI, mode = LinkMode.HOTSPOT)),
         )
+        assertEquals("carlink · connected over USB (direct)", SettingsModel.adapterSummary("carlink", healthy, SessionRoute(ConnectOrder.Route.USB_DIRECT)))
         assertEquals(
-            "carlink · check status",
-            SettingsModel.adapterSummary("carlink", BoxSnapshot(adapterConnected = true, health = Ocbm.BH_HCI_PRESENT, healthKnown = true)),
+            "carlink · check status in About",
+            SettingsModel.adapterSummary("carlink", BoxSnapshot(adapterConnected = true, health = Ocbm.BH_HCI_PRESENT, healthKnown = true), bridge),
         )
     }
 
@@ -108,12 +116,17 @@ class SettingsModelTest {
     fun aTrialsFullFlashIsNotAFault() {
         // Bench 11-03: with stock kept the flash is full by design, so the rootfs bit is off on a healthy trial.
         val trial = BoxSnapshot(adapterConnected = true, health = Ocbm.BH_HCI_PRESENT or Ocbm.BH_WLAN_AP, healthKnown = true, stockKept = true)
-        assertEquals("carlink · all systems OK", SettingsModel.adapterSummary("carlink", trial))
+        val bridge = SessionRoute(ConnectOrder.Route.USB_BRIDGE, SessionRoute.WifiSkip.NOT_CHOSEN)
+        assertEquals("carlink · connected over USB (bridge)", SettingsModel.adapterSummary("carlink", trial, bridge))
         assertEquals(true, SettingsModel.healthItems(trial).single { it.label == "Firmware" }.ok)
         val final = trial.copy(stockKept = false)
-        assertEquals("once stock is gone the bit counts again", "carlink · check status", SettingsModel.adapterSummary("carlink", final))
+        assertEquals("once stock is gone the bit counts again", "carlink · check status in About", SettingsModel.adapterSummary("carlink", final, bridge))
         assertEquals(false, SettingsModel.healthItems(final).single { it.label == "Firmware" }.ok)
-        assertEquals("a trial still needs its radios", "carlink · check status", SettingsModel.adapterSummary("carlink", trial.copy(health = Ocbm.BH_HCI_PRESENT)))
+        assertEquals(
+            "a trial still needs its radios",
+            "carlink · check status in About",
+            SettingsModel.adapterSummary("carlink", trial.copy(health = Ocbm.BH_HCI_PRESENT), bridge),
+        )
     }
 
     @Test

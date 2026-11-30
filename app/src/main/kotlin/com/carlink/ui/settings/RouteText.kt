@@ -8,11 +8,12 @@ import com.carlink.link.WifiLinkSettings
 /**
  * Which road the live session uses, in the driver's words. The owner's truck test of 29 Nov: Wi-Fi was chosen but never set
  * up on that head unit, the session went over the USB bridge, and nothing on screen said so. Shown on About's adapter card
- * ([cardLine]) and under Adapter Config's Adapter connection ([rowLine], through [WifiLinkText.connectionLine]). The road is
- * the session's own ([SessionRoute], from the transport it holds), never the setting's, and with no session none is claimed.
+ * ([cardLine]), under Adapter Config's Adapter connection ([rowLine], through [WifiLinkText.connectionLine]) and in Adapter
+ * Config's line in the list ([summaryWords]). The road is the session's own ([SessionRoute], from the transport it holds),
+ * never the setting's, and with no session none is claimed.
  *
  * Every string here is new on 29 Nov and the owner's to approve, so they are kept together: the roads, why a session on USB
- * isn't on the Wi-Fi chosen, and the not-set-up lines.
+ * isn't on the Wi-Fi chosen, the not-set-up lines and the list's pointer to About.
  */
 internal object RouteText {
     const val OVER_WIFI = "Connected over Wi-Fi"
@@ -24,6 +25,9 @@ internal object RouteText {
 
     /** After a note that a choice applies from the next connection; the words the Adapter connection row always had. */
     const val RESET_APPLIES = "Reset connection applies it now."
+
+    /** Adapter Config's line in the list when the adapter's health isn't all there: its status card is About's since 28 Nov. */
+    const val CHECK_STATUS_IN_ABOUT = "check status in About"
 
     /** What follows the road when it isn't the one the driver's choice gives ([why]). */
     enum class Why(
@@ -125,6 +129,9 @@ internal object RouteText {
         road: String,
         picked: LinkMode?,
     ): String = "${why.words.replaceFirstChar { it.uppercaseChar() }} — $road. ${LinkModeText.notSetUpLine(picked)}"
+
+    /** Adapter Config's line in the list: the road, short ("connected over USB (bridge)"), without the Wi-Fi link's mode. */
+    fun summaryWords(session: SessionRoute): String = connected(session.copy(mode = null)).lowercaseFirst()
 
     private fun String.lowercaseFirst(): String = replaceFirstChar { it.lowercaseChar() }
 }

@@ -302,6 +302,7 @@ private fun categorySummaries(
     val vehicleGps by vehicle.carGps.collectAsState()
     val vehicleShares by vehicle.shares.collectAsState()
     val version = rememberAppVersion()
+    val session by panes.carlinkManager.linkedOver.collectAsState()
     return mapOf(
         SettingsCategory.PHONES to SettingsModel.phonesSummary(live.connectedPhone, live.devices.size),
         SettingsCategory.DISPLAY to SettingsModel.displaySummary(savedMode, logo, layout.layout),
@@ -309,7 +310,7 @@ private fun categorySummaries(
         SettingsCategory.CLUSTER to SettingsModel.clusterSummary(live.clusterOn, laneGuidance.anyOn),
         SettingsCategory.VEHICLE to VehicleText.summary(vehicleGps, vehicleShares),
         SettingsCategory.TROUBLESHOOT to SettingsModel.troubleshootSummary(live.driveLog, live.driveLogTrouble != null),
-        SettingsCategory.ADAPTER to SettingsModel.adapterSummary(panes.carlinkManager.adapterName, live.box),
+        SettingsCategory.ADAPTER to SettingsModel.adapterSummary(panes.carlinkManager.adapterName, live.box, session),
         SettingsCategory.ABOUT to AboutText.summary(version),
         SettingsCategory.BRIDGE to BridgeAccessText.summary(access),
     )
