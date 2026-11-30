@@ -27,7 +27,9 @@ data class LastExit(
 
         // Lower-case letters, digits, spaces and a little punctuation: no capitals, no '@', no quotes.
         private val PLAIN = Regex("[a-z0-9 .,:;()/_'=+#-]{1,$MAX_DESCRIPTION}")
-        private val ADDRESS = Regex("([0-9a-f]{2}[:-]){5}[0-9a-f]{2}")
+
+        // `[-:]`, never `[:-]`: Android's ICU engine reads a class opening with `[:` as a POSIX property and throws (LogRedactor).
+        private val ADDRESS = Regex("([0-9a-f]{2}[-:]){5}[0-9a-f]{2}")
         private val HEX_RUN = Regex("[0-9a-f]{12}")
 
         // Nine digits or more: a phone number, not a pid or a count.
