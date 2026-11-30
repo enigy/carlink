@@ -34,9 +34,10 @@ internal object LoadingSteps {
             "usb permission denied",
             "allow usb access",
             "adapter runs carlinkit firmware",
-            // The Wi-Fi link (CarlinkManager.wifiMissStatus): "Adapter not found on Wi-Fi" is matched above.
+            // The Wi-Fi link (RouteText.statusLine): "Adapter not found on Wi-Fi" is matched above.
             "waiting for the hotspot",
             "waiting for the adapter's wi-fi",
+            "the adapter's wi-fi link is off",
             "the adapter refused",
             "android didn't let carlink",
         )

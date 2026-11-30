@@ -4,8 +4,8 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ApBand
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
+import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.SetupOverNetwork
-import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.WifiLinkInfo
@@ -89,7 +89,7 @@ class ApLinkTextTest {
         val fromHotspot = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null, ApLinkText.Change(fromHotspot = true))
         assertTrue(fromHotspot, fromHotspot.contains("join the adapter's Wi-Fi") && fromHotspot.contains("forget the hotspot"))
         assertFalse(fromHotspot.contains("3 minutes"))
-        assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not a hotspot"))
+        assertTrue(ApLinkText.missLine(WifiSkip.NOT_FOUND)!!.contains("not a hotspot"))
     }
 
     @Test
@@ -116,7 +116,7 @@ class ApLinkTextTest {
 
     @Test
     fun `the lines under the AP link's set-up`() {
-        val lines = ApLinkText.stateLines(ap, apInfo("up", "2.4", 6), WifiBoxSearch.Why.NO_WIFI, null, bridgeInstalled = false)
+        val lines = ApLinkText.stateLines(ap, apInfo("up", "2.4", 6), WifiSkip.NO_WIFI, null, bridgeInstalled = false)
         assertEquals(
             listOf(
                 "The adapter's Wi-Fi is up: 2.4 GHz, channel 6.",
@@ -125,11 +125,27 @@ class ApLinkTextTest {
             ),
             lines,
         )
-        assertTrue("linked over Wi-Fi: no last look", ApLinkText.stateLines(ap, null, WifiBoxSearch.Why.NO_ANSWER, ConnectOrder.Route.WIFI, true).isEmpty())
+        assertTrue("linked over Wi-Fi: no last look", ApLinkText.stateLines(ap, null, WifiSkip.NOT_FOUND, ConnectOrder.Route.WIFI, true).isEmpty())
         // The hotspot link set up, the adapter's Wi-Fi picked: its last look is the hotspot link's, not this one's.
-        assertTrue(ApLinkText.stateLines(wifi.copy(pickedMode = LinkMode.AP), null, WifiBoxSearch.Why.NO_ANSWER, null, true).isEmpty())
+        assertTrue(ApLinkText.stateLines(wifi.copy(pickedMode = LinkMode.AP), null, WifiSkip.NOT_FOUND, null, true).isEmpty())
         assertEquals(listOf(ApLinkText.KEY_UNREADABLE), ApLinkText.stateLines(ap.copy(keyUnreadable = true), null, null, null, true))
-        assertTrue(ApLinkText.missLine(WifiBoxSearch.Why.KEY_REFUSED).contains("Set up again"))
+        assertTrue(ApLinkText.missLine(WifiSkip.KEY_REFUSED)!!.contains("Set up again"))
+    }
+
+    @Test
+    fun `the AP link's last look names its cause`() {
+        assertEquals(
+            "Last look: this head unit was on another Wi-Fi network, not the adapter's. Join the adapter's Wi-Fi in the car's Wi-Fi settings.",
+            ApLinkText.missLine(WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "Last look: the adapter is there, but its Wi-Fi link is off: USB was used in this adapter start. Reset connection gets Wi-Fi back.",
+            ApLinkText.missLine(WifiSkip.DOOR_CLOSED),
+        )
+        assertNull("not a look's", ApLinkText.missLine(WifiSkip.NO_HELLO_ACK))
+        // The adapter says its start is USB-only (the firmware change of 30 Nov): said under the set-up, after what it says of its Wi-Fi.
+        val usbOnly = WifiLinkInfo.parse("""{"wifi_link":{"mode":"ap","state":"up","ap_band":"2.4","ap_channel":6,"usb_only":true}}""")
+        assertEquals(listOf("The adapter's Wi-Fi is up: 2.4 GHz, channel 6.", WifiLinkText.USB_ONLY), ApLinkText.stateLines(ap, usbOnly, null, null, true))
     }
 
     @Test

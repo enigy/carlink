@@ -59,9 +59,12 @@ class RouteTextTest {
             "Connected over USB (bridge) — this head unit can no longer read its Wi-Fi key",
             card(hotspot.copy(keyUnreadable = true), WifiSkip.KEY_UNREADABLE),
         )
-        assertEquals("Connected over USB (bridge) — the adapter wasn't found on Wi-Fi", card(hotspot, WifiSkip.NOT_FOUND))
-        assertEquals("Connected over USB (bridge) — the adapter didn't answer on Wi-Fi", card(ap, WifiSkip.NO_HELLO_ACK))
-        assertEquals("Connected over USB (bridge) — this head unit couldn't read its Wi-Fi key just now", card(hotspot, WifiSkip.KEY_UNREADABLE))
+        assertEquals("Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. Reset connection gets Wi-Fi back.", card(hotspot, WifiSkip.NOT_FOUND))
+        assertEquals("Connected over USB (bridge) — the adapter didn't answer on Wi-Fi. Reset connection gets Wi-Fi back.", card(ap, WifiSkip.NO_HELLO_ACK))
+        assertEquals(
+            "Connected over USB (bridge) — this head unit couldn't read its Wi-Fi key just now. Reset connection gets Wi-Fi back.",
+            card(hotspot, WifiSkip.KEY_UNREADABLE),
+        )
         // Wi-Fi chosen, or set up over this very session, after it started on USB.
         assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(hotspot, WifiSkip.NOT_CHOSEN))
         assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(ap, WifiSkip.NOT_SET_UP))
@@ -89,7 +92,7 @@ class RouteTextTest {
             RouteText.rowLine(ap.copy(keyUnreadable = true), SessionRoute(Route.USB_DIRECT, WifiSkip.KEY_UNREADABLE), false),
         )
         assertEquals(
-            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi.",
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. Reset connection gets Wi-Fi back.",
             RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true),
         )
         assertEquals(
@@ -134,5 +137,66 @@ class RouteTextTest {
         assertFalse("the adapter's own Wi-Fi isn't joined first", LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.AP)).contains("Joining it there"))
         val switching = LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.HOTSPOT))
         assertTrue(switching, switching.contains(RouteText.HOTSPOT_JOIN_NOT_ENOUGH) && switching.endsWith("Carlink keeps using the adapter's Wi-Fi."))
+    }
+
+    @Test
+    fun `About says the cause that held, not always not found, and what gets Wi-Fi back (the 30 Nov drive)`() {
+        fun card(
+            s: WifiLinkSettings,
+            skip: WifiSkip,
+        ) = RouteText.cardLine(s, SessionRoute(Route.USB_BRIDGE, skip), bridgeInstalled = true)
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on Wi-Fi. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            card(hotspot, WifiSkip.NO_WIFI),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on Wi-Fi. Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            card(ap, WifiSkip.NO_WIFI),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on the hotspot. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            card(hotspot, WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on the adapter's Wi-Fi. " +
+                "Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            card(ap, WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — the adapter's Wi-Fi link was off: USB was used in this adapter start. Reset connection gets Wi-Fi back.",
+            card(hotspot, WifiSkip.DOOR_CLOSED),
+        )
+        assertEquals("Connected over USB (bridge) — the adapter refused this head unit's Wi-Fi key. Send the hotspot again.", card(hotspot, WifiSkip.KEY_REFUSED))
+        assertEquals("Connected over USB (bridge) — the adapter refused this head unit's Wi-Fi key. Tap Set up again.", card(ap, WifiSkip.KEY_REFUSED))
+        // The row says the same, in a sentence of its own.
+        assertEquals(
+            "Connected over USB (bridge) — the adapter's Wi-Fi link was off: USB was used in this adapter start. Reset connection gets Wi-Fi back.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.DOOR_CLOSED), true),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — this head unit wasn't on Wi-Fi. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NO_WIFI), true),
+        )
+    }
+
+    @Test
+    fun `the connecting screen's line names the cause, and the time until USB while the head unit isn't on the link's network`() {
+        assertEquals("Waiting for the hotspot", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT))
+        assertEquals("Waiting for the hotspot — USB in 45 s", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT, usbInMs = 41_200L))
+        assertEquals("to the next 5 s", "Waiting for the hotspot — USB in 60 s", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT, 60_000L))
+        assertEquals("Waiting for the hotspot — USB in 5 s", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT, 1L))
+        assertEquals("Waiting for the hotspot", RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.HOTSPOT, 0L))
+        assertEquals(
+            "Waiting for the adapter's Wi-Fi: join it in the car's Wi-Fi settings — USB in 20 s",
+            RouteText.statusLine(WifiSkip.NO_WIFI, LinkMode.AP, 20_000L),
+        )
+        assertEquals(
+            "Waiting for the hotspot: this head unit is on another Wi-Fi network — USB in 10 s",
+            RouteText.statusLine(WifiSkip.NOT_ON_LINK_NETWORK, LinkMode.HOTSPOT, 9_000L),
+        )
+        assertEquals("Adapter not found on Wi-Fi", RouteText.statusLine(WifiSkip.NOT_FOUND, LinkMode.HOTSPOT, 9_000L))
+        assertEquals("The adapter's Wi-Fi link is off: USB was used in this adapter start", RouteText.statusLine(WifiSkip.DOOR_CLOSED, LinkMode.HOTSPOT))
+        assertEquals("The adapter refused this head unit's Wi-Fi key", RouteText.statusLine(WifiSkip.KEY_REFUSED, LinkMode.AP))
+        assertEquals("Adapter not found on Wi-Fi", RouteText.statusLine(null, LinkMode.HOTSPOT))
     }
 }

@@ -4,7 +4,6 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
-import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.OcbsSetup
@@ -68,23 +67,31 @@ internal object WifiLinkText {
         }
 
     /**
-     * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session), a channel mismatch, a key
-     * this head unit can't read, why the hotspot link's last look found nothing, and the turn icons a missing bridge costs.
+     * The lines under Send: what the adapter says of its Wi-Fi ([info], null with no session) and of a USB-only start, a
+     * channel mismatch, a key this head unit can't read, why the hotspot link's last look found nothing ([miss], cause by
+     * cause), and the turn icons a missing bridge costs.
      */
     fun stateLines(
         s: WifiLinkSettings,
         info: WifiLinkInfo?,
-        miss: WifiBoxSearch.Why?,
+        miss: SessionRoute.WifiSkip?,
         linkedOver: ConnectOrder.Route?,
         bridgeInstalled: Boolean,
     ): List<String> =
         buildList {
             info?.let { add(infoLine(it, s.hotspotLink)) }
+            if (s.hotspotLink && info?.usbOnly == true) add(USB_ONLY)
             info?.let(::channelLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
-            if (s.hotspotLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let { add(missLine(it)) }
+            if (s.hotspotLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let(::missLine)?.let(::add)
             if (!bridgeInstalled) add(BRIDGE_MISSING)
         }
+
+    /**
+     * The adapter says this start of it is USB-only (MGMT_INFO's `usb_only`, the firmware change of 30 Nov): its Wi-Fi link
+     * is off while USB has it. Said only when the adapter says so; older firmware says nothing.
+     */
+    const val USB_ONLY = "The adapter's Wi-Fi link is off for now: USB has it in this adapter start. ${RouteText.WIFI_BACK}"
 
     const val APOSTROPHE_NOTE = "An apostrophe is written the way an iPhone's name has it (\u2019)."
 
@@ -229,16 +236,24 @@ internal object WifiLinkText {
         }
 
     /**
-     * Why the hotspot link's last look found nothing. The head unit has to be on the hotspot itself: on the adapter's own
-     * Wi-Fi (a network it joined for the AP link) it finds nothing, since the adapter listens on the hotspot only.
+     * Why the hotspot link's last look found nothing, cause by cause ([SessionRoute.missOf]); null for a cause that isn't a
+     * look's. The head unit has to be on the hotspot itself: on the adapter's own Wi-Fi (a network it joined for the AP link)
+     * it finds nothing, since the adapter listens on the hotspot only.
      */
-    fun missLine(why: WifiBoxSearch.Why): String =
-        when (why) {
-            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER, WifiBoxSearch.Why.DOOR_CLOSED ->
+    fun missLine(cause: SessionRoute.WifiSkip): String? =
+        when (cause) {
+            SessionRoute.WifiSkip.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings."
+            SessionRoute.WifiSkip.NOT_ON_LINK_NETWORK ->
+                "Last look: this head unit was on another Wi-Fi network, not the hotspot. Join the hotspot in the car's Wi-Fi settings."
+            SessionRoute.WifiSkip.NOT_FOUND ->
                 "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the hotspot, not on the adapter's own Wi-Fi."
-            WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Send the hotspot again."
+            SessionRoute.WifiSkip.DOOR_CLOSED -> "Last look: $DOOR_CLOSED_LOOK"
+            SessionRoute.WifiSkip.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Send the hotspot again."
+            else -> null
         }
+
+    /** The adapter answered with its Wi-Fi door shut (ECONNREFUSED): both modes' last look says it so. */
+    const val DOOR_CLOSED_LOOK = "the adapter is there, but its Wi-Fi link is off: USB was used in this adapter start. ${RouteText.WIFI_BACK}"
 
     fun removedLine(r: WifiLinkSetup.Removed): String =
         when (r) {

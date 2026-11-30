@@ -12,8 +12,10 @@ import com.carlink.link.WifiLinkSettings
  * Config's line in the list ([summaryWords]). The road is the session's own ([SessionRoute], from the transport it holds),
  * never the setting's, and with no session none is claimed.
  *
- * Every string here is new on 29 Nov and the owner's to approve, so they are kept together: the roads, why a session on USB
- * isn't on the Wi-Fi chosen, the not-set-up lines, the hotspot's set-up sentence and the list's pointer to About.
+ * Every string here is the owner's to approve, so they are kept together: the roads, why a session on USB isn't on the Wi-Fi
+ * chosen, cause by cause (the 30 Nov drive: "the adapter wasn't found on Wi-Fi" stood for all of them), what gets Wi-Fi back
+ * ([fix]), the connecting screen's line while Wi-Fi is waited for ([statusLine]), the not-set-up lines, the hotspot's set-up
+ * sentence and the list's pointer to About.
  */
 internal object RouteText {
     const val OVER_WIFI = "Connected over Wi-Fi"
@@ -25,6 +27,17 @@ internal object RouteText {
 
     /** After a note that a choice applies from the next connection; the words the Adapter connection row always had. */
     const val RESET_APPLIES = "Reset connection applies it now."
+
+    /**
+     * What gets Wi-Fi back for a session on USB: Reset connection ends it with CT_STOP and keeps USB quiet for 20 s, so the
+     * adapter turns its Wi-Fi link back on (with the firmware change of 30 Nov, after any USB-only start), and the next start
+     * looks for it on Wi-Fi first, with its fair time.
+     */
+    const val WIFI_BACK = "Reset connection gets Wi-Fi back."
+
+    /** Before [WIFI_BACK], when the head unit isn't on the link's network: that step first. */
+    const val JOIN_HOTSPOT_FIRST = "Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
+    const val JOIN_ADAPTER_WIFI_FIRST = "Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
 
     /**
      * Near the hotspot's set-up, while this head unit has none (the 29 Nov truck test): joining the hotspot in the car's
@@ -41,7 +54,12 @@ internal object RouteText {
     ) {
         NOT_SET_UP("Wi-Fi isn't set up on this head unit yet"),
         KEY_UNREADABLE("this head unit can no longer read its Wi-Fi key"),
+        NO_WIFI("this head unit wasn't on Wi-Fi"),
+        NOT_ON_HOTSPOT("this head unit wasn't on the hotspot"),
+        NOT_ON_ADAPTER_WIFI("this head unit wasn't on the adapter's Wi-Fi"),
         NOT_FOUND("the adapter wasn't found on Wi-Fi"),
+        DOOR_CLOSED("the adapter's Wi-Fi link was off: USB was used in this adapter start"),
+        KEY_REFUSED("the adapter refused this head unit's Wi-Fi key"),
         NO_ANSWER("the adapter didn't answer on Wi-Fi"),
         KEY_NOT_NOW("this head unit couldn't read its Wi-Fi key just now"),
         NEXT_WIFI("Wi-Fi from the next connection"),
@@ -64,9 +82,8 @@ internal object RouteText {
 
     /**
      * Why the session's road isn't the one the choice gives: for a session on USB with Wi-Fi chosen, by what this head unit
-     * holds now (no set-up, a key it can't read) and else by what the start found (no adapter on Wi-Fi, no answer over it,
-     * the key not read just then); for a choice made during the session, that it applies from the next connection. Null when
-     * the road is the one chosen.
+     * holds now (no set-up, a key it can't read) and else by what the start found, cause by cause ([SessionRoute.WifiSkip]);
+     * for a choice made during the session, that it applies from the next connection. Null when the road is the one chosen.
      */
     fun why(
         s: WifiLinkSettings,
@@ -85,27 +102,61 @@ internal object RouteText {
             session.route == ConnectOrder.Route.WIFI -> null
             s.keyUnreadable -> Why.KEY_UNREADABLE
             !s.setUp -> Why.NOT_SET_UP
-            else ->
-                when (session.wifiSkipped) {
-                    SessionRoute.WifiSkip.NOT_FOUND -> Why.NOT_FOUND
-                    SessionRoute.WifiSkip.NO_HELLO_ACK -> Why.NO_ANSWER
-                    SessionRoute.WifiSkip.KEY_UNREADABLE -> Why.KEY_NOT_NOW
-                    // Wi-Fi chosen or set up during this session, which started on USB.
-                    SessionRoute.WifiSkip.NOT_CHOSEN, SessionRoute.WifiSkip.NOT_SET_UP, null -> Why.NEXT_WIFI
-                }
+            else -> skipWhy(session.wifiSkipped, s.linkedMode)
         }
     }
 
-    /** About's adapter card: the road and why it isn't the one chosen; null with no session, so no road is claimed. */
+    /** A start's cause ([SessionRoute.WifiSkip]) in the driver's words, by the link's mode. */
+    private fun skipWhy(
+        skipped: SessionRoute.WifiSkip?,
+        mode: LinkMode?,
+    ): Why =
+        when (skipped) {
+            SessionRoute.WifiSkip.NO_WIFI -> Why.NO_WIFI
+            SessionRoute.WifiSkip.NOT_ON_LINK_NETWORK -> if (mode == LinkMode.AP) Why.NOT_ON_ADAPTER_WIFI else Why.NOT_ON_HOTSPOT
+            SessionRoute.WifiSkip.NOT_FOUND -> Why.NOT_FOUND
+            SessionRoute.WifiSkip.DOOR_CLOSED -> Why.DOOR_CLOSED
+            SessionRoute.WifiSkip.KEY_REFUSED -> Why.KEY_REFUSED
+            SessionRoute.WifiSkip.NO_HELLO_ACK -> Why.NO_ANSWER
+            SessionRoute.WifiSkip.KEY_UNREADABLE -> Why.KEY_NOT_NOW
+            // Wi-Fi chosen or set up during this session, which started on USB.
+            SessionRoute.WifiSkip.NOT_CHOSEN, SessionRoute.WifiSkip.NOT_SET_UP, null -> Why.NEXT_WIFI
+        }
+
+    /**
+     * What gets Wi-Fi back for a session on USB for [why] (the owner, 30 Nov: say what does, don't switch by itself): the
+     * link's network joined first when the head unit wasn't on it, the key sent again when the adapter refused it, else
+     * Reset connection. Null for the reasons that aren't a miss.
+     */
+    fun fix(
+        why: Why,
+        mode: LinkMode?,
+    ): String? =
+        when (why) {
+            Why.NO_WIFI, Why.NOT_ON_HOTSPOT, Why.NOT_ON_ADAPTER_WIFI -> if (mode == LinkMode.AP) JOIN_ADAPTER_WIFI_FIRST else JOIN_HOTSPOT_FIRST
+            Why.KEY_REFUSED -> if (mode == LinkMode.AP) "Tap Set up again." else "Send the hotspot again."
+            Why.NOT_FOUND, Why.DOOR_CLOSED, Why.NO_ANSWER, Why.KEY_NOT_NOW -> WIFI_BACK
+            Why.NOT_SET_UP, Why.KEY_UNREADABLE, Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> null
+        }
+
+    /**
+     * About's adapter card: the road, why it isn't the one chosen, and what gets Wi-Fi back ([fix]); null with no session,
+     * so no road is claimed.
+     */
     fun cardLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean,
-    ): String? = session?.let { r -> connected(r) + why(s, r, bridgeInstalled)?.let { " — ${it.words}" }.orEmpty() }
+    ): String? =
+        session?.let { r ->
+            val why = why(s, r, bridgeInstalled) ?: return@let connected(r)
+            connected(r) + " — ${why.words}" + fix(why, s.linkedMode)?.let { ". $it" }.orEmpty()
+        }
 
     /**
-     * The Adapter connection row while a session is up: the road, then why it isn't the one chosen. With Wi-Fi not set up
-     * here, or its key unreadable, that comes first, with the step to take below ([LinkModeText.notSetUpLine]).
+     * The Adapter connection row while a session is up: the road, then why it isn't the one chosen, and what gets Wi-Fi back.
+     * With Wi-Fi not set up here, or its key unreadable, that comes first, with the step to take below
+     * ([LinkModeText.notSetUpLine]).
      */
     fun rowLine(
         s: WifiLinkSettings,
@@ -113,11 +164,11 @@ internal object RouteText {
         bridgeInstalled: Boolean,
     ): String {
         val road = connected(session)
-        return when (val why = why(s, session, bridgeInstalled)) {
-            null -> "$road."
+        val why = why(s, session, bridgeInstalled) ?: return "$road."
+        return when (why) {
             Why.NOT_SET_UP, Why.KEY_UNREADABLE -> notReadyLine(why, road.lowercaseFirst(), s.modeChoice)
             Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
-            Why.NOT_FOUND, Why.NO_ANSWER, Why.KEY_NOT_NOW -> "$road — ${why.words}."
+            else -> "$road — ${why.words}." + fix(why, s.linkedMode)?.let { " $it" }.orEmpty()
         }
     }
 
@@ -138,6 +189,39 @@ internal object RouteText {
 
     /** Adapter Config's line in the list: the road, short ("connected over USB (bridge)"), without the Wi-Fi link's mode. */
     fun summaryWords(session: SessionRoute): String = connected(session.copy(mode = null)).lowercaseFirst()
+
+    /** The connecting screen while the head unit waits for the hotspot (LoadingSteps shows it as is). */
+    const val WAITING_FOR_HOTSPOT = "Waiting for the hotspot"
+
+    /** The AP link, the head unit not on the adapter's Wi-Fi: it hasn't joined it yet. */
+    const val WAITING_FOR_ADAPTER_WIFI = "Waiting for the adapter's Wi-Fi: join it in the car's Wi-Fi settings"
+    const val NOT_FOUND_ON_WIFI = "Adapter not found on Wi-Fi"
+    const val DOOR_CLOSED_STATUS = "The adapter's Wi-Fi link is off: USB was used in this adapter start"
+    const val KEY_REFUSED_STATUS = "The adapter refused this head unit's Wi-Fi key"
+
+    /**
+     * The connecting screen's line after a search that found nothing, for its [cause], by the link's [mode]; while the head
+     * unit isn't on the link's network, the time until USB is tried ([usbInMs], to the next 5 s; null when it won't be).
+     */
+    fun statusLine(
+        cause: SessionRoute.WifiSkip?,
+        mode: LinkMode?,
+        usbInMs: Long? = null,
+    ): String {
+        val usbIn = usbInMs?.takeIf { it > 0L }?.let { " — USB in ${(it + ROUND_UP_MS) / FIVE_S_MS * FIVE_S} s" }.orEmpty()
+        return when (cause) {
+            SessionRoute.WifiSkip.NO_WIFI -> (if (mode == LinkMode.AP) WAITING_FOR_ADAPTER_WIFI else WAITING_FOR_HOTSPOT) + usbIn
+            SessionRoute.WifiSkip.NOT_ON_LINK_NETWORK ->
+                (if (mode == LinkMode.AP) WAITING_FOR_ADAPTER_WIFI else "$WAITING_FOR_HOTSPOT: this head unit is on another Wi-Fi network") + usbIn
+            SessionRoute.WifiSkip.DOOR_CLOSED -> DOOR_CLOSED_STATUS
+            SessionRoute.WifiSkip.KEY_REFUSED -> KEY_REFUSED_STATUS
+            else -> NOT_FOUND_ON_WIFI
+        }
+    }
+
+    private const val FIVE_S = 5L
+    private const val FIVE_S_MS = 5_000L
+    private const val ROUND_UP_MS = FIVE_S_MS - 1L
 
     private fun String.lowercaseFirst(): String = replaceFirstChar { it.lowercaseChar() }
 }

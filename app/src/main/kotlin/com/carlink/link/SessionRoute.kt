@@ -16,7 +16,10 @@ data class SessionRoute(
     /** On Wi-Fi, the link the start found the adapter on; null otherwise, and for a set-up that names no mode. */
     val mode: LinkMode? = null,
 ) {
-    /** Why a start's road isn't Wi-Fi, as far as that start got. */
+    /**
+     * Why a start's road isn't Wi-Fi, as far as that start got: each cause its own, so the words name the one that held (the
+     * owner's 30 Nov drive, where "the adapter wasn't found on Wi-Fi" stood for every one of them).
+     */
     enum class WifiSkip {
         /** The driver chose a USB road. */
         NOT_CHOSEN,
@@ -27,8 +30,20 @@ data class SessionRoute(
         /** Wi-Fi chosen and set up, but this head unit can't open its link key (for good, or for now). */
         KEY_UNREADABLE,
 
-        /** Wi-Fi chosen and set up, and the search found no adapter in its time. */
+        /** Wi-Fi chosen and set up, and the head unit was on no Wi-Fi network at all (the 30 Nov wake). */
+        NO_WIFI,
+
+        /** Wi-Fi chosen and set up, the head unit on a Wi-Fi network that isn't the link's: not the hotspot, or not the adapter's own. */
+        NOT_ON_LINK_NETWORK,
+
+        /** Wi-Fi chosen and set up, the head unit on Wi-Fi, and the search found no adapter in its time. */
         NOT_FOUND,
+
+        /** The adapter is there but its Wi-Fi link is off: USB was used in this adapter start (ECONNREFUSED, 30 Nov 09:33). */
+        DOOR_CLOSED,
+
+        /** An adapter answered on Wi-Fi and refused this head unit's key, or proved another. */
+        KEY_REFUSED,
 
         /** Wi-Fi chosen and set up, the adapter found, but no CT_HELLO_ACK came over the Wi-Fi link. */
         NO_HELLO_ACK,
@@ -65,7 +80,7 @@ data class SessionRoute(
                     settings.link == AdapterLink.USB_DIRECT -> "USB direct chosen"
                     settings.link == AdapterLink.USB_BRIDGE && route == ConnectOrder.Route.USB_BRIDGE -> return null
                     settings.link == AdapterLink.USB_BRIDGE -> "USB bridge chosen, no bridge installed"
-                    else -> "Wi-Fi chosen, ${skipWords(skipped)}"
+                    else -> "Wi-Fi chosen, ${skipWords(skipped, settings.linkedMode)}"
                 }
             return "[WIFI] this session: $road ($why)"
         }
@@ -77,11 +92,31 @@ data class SessionRoute(
                 null -> "link mode unknown"
             }
 
-        private fun skipWords(skipped: WifiSkip?): String =
+        /** A search that found nothing, as a cause: [why] the search's, [links] whether the head unit's Wi-Fi is the link's network. */
+        fun missOf(
+            why: WifiBoxSearch.Why,
+            links: LinkNetwork.Is,
+        ): WifiSkip =
+            when (why) {
+                WifiBoxSearch.Why.NO_WIFI -> WifiSkip.NO_WIFI
+                WifiBoxSearch.Why.DOOR_CLOSED -> WifiSkip.DOOR_CLOSED
+                WifiBoxSearch.Why.KEY_REFUSED -> WifiSkip.KEY_REFUSED
+                WifiBoxSearch.Why.NO_ANSWER -> if (links == LinkNetwork.Is.ANOTHER) WifiSkip.NOT_ON_LINK_NETWORK else WifiSkip.NOT_FOUND
+            }
+
+        /** The cause as the log lines say it, by the link's mode; nothing in it names a network or an address. */
+        fun skipWords(
+            skipped: WifiSkip?,
+            mode: LinkMode?,
+        ): String =
             when (skipped) {
                 WifiSkip.NOT_SET_UP -> "not set up on this head unit"
                 WifiSkip.KEY_UNREADABLE -> "its link key can't be read on this head unit"
+                WifiSkip.NO_WIFI -> "the head unit was on no Wi-Fi network"
+                WifiSkip.NOT_ON_LINK_NETWORK -> "the head unit was on another Wi-Fi network, not ${if (mode == LinkMode.AP) "the adapter's own" else "the hotspot"}"
                 WifiSkip.NOT_FOUND -> "the adapter wasn't found on Wi-Fi"
+                WifiSkip.DOOR_CLOSED -> "the adapter refused Carlink on Wi-Fi: its Wi-Fi link is off (USB was used in this adapter start)"
+                WifiSkip.KEY_REFUSED -> "an adapter on Wi-Fi refused this head unit's key"
                 WifiSkip.NO_HELLO_ACK -> "no CT_HELLO_ACK over Wi-Fi"
                 // Not met: with Wi-Fi chosen a USB road comes only after one of the above. Said rather than hidden.
                 WifiSkip.NOT_CHOSEN, null -> "Wi-Fi not tried"
@@ -109,14 +144,18 @@ class StartRoute(
         skipped = SessionRoute.WifiSkip.KEY_UNREADABLE
     }
 
-    /** The Wi-Fi search found no adapter in its time. */
-    fun notFound() {
-        skipped = SessionRoute.WifiSkip.NOT_FOUND
+    /** The Wi-Fi search found no adapter in its time, for [cause] ([SessionRoute.missOf]). */
+    fun missed(cause: SessionRoute.WifiSkip = SessionRoute.WifiSkip.NOT_FOUND) {
+        skipped = cause
     }
 
-    /** A Wi-Fi link was taken: the road is Wi-Fi, unless its CT_HELLO goes unanswered. */
+    /**
+     * A Wi-Fi link was taken: the road is Wi-Fi, unless its CT_HELLO goes unanswered. Taken after a USB road's line (Wi-Fi,
+     * searched beside a USB start's waits, found the adapter first), its own line follows at the CT_HELLO_ACK too.
+     */
     fun wifiTaken() {
         skipped = null
+        logged = false
     }
 
     /** The Wi-Fi link got no CT_HELLO_ACK, and the start goes on to the bridge. */

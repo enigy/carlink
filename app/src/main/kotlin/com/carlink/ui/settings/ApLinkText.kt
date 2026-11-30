@@ -2,8 +2,8 @@ package com.carlink.ui.settings
 
 import com.carlink.link.ApBand
 import com.carlink.link.ConnectOrder
+import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
-import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.WifiLinkInfo
@@ -122,22 +122,23 @@ internal object ApLinkText {
     }
 
     /**
-     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session) and a band change it
-     * has on trial, a key this head unit can't read, why the last look found nothing, and the turn icons a missing bridge
-     * costs.
+     * The lines under the set-up: what the adapter says of its Wi-Fi ([info], null with no session), of a USB-only start, and
+     * of a band change it has on trial, a key this head unit can't read, why the last look found nothing ([miss], cause by
+     * cause), and the turn icons a missing bridge costs.
      */
     fun stateLines(
         s: WifiLinkSettings,
         info: WifiLinkInfo?,
-        miss: WifiBoxSearch.Why?,
+        miss: SessionRoute.WifiSkip?,
         linkedOver: ConnectOrder.Route?,
         bridgeInstalled: Boolean,
     ): List<String> =
         buildList {
             info?.let { add(infoLine(it, s.apLink)) }
+            if (s.apLink && info?.usbOnly == true) add(WifiLinkText.USB_ONLY)
             info?.let(ApBandText::pendingLine)?.let(::add)
             if (s.keyUnreadable) add(KEY_UNREADABLE)
-            if (s.apLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let { add(missLine(it)) }
+            if (s.apLink && linkedOver != ConnectOrder.Route.WIFI) miss?.let(::missLine)?.let(::add)
             if (!bridgeInstalled) add(WifiLinkText.BRIDGE_MISSING)
         }
 
@@ -168,14 +169,19 @@ internal object ApLinkText {
     }
 
     /**
-     * Why the last look on Wi-Fi found nothing. The head unit has to be on the adapter's own Wi-Fi: on a hotspot, which
-     * Android may prefer for its internet, it finds nothing.
+     * Why the last look on Wi-Fi found nothing, cause by cause ([SessionRoute.missOf]); null for a cause that isn't a look's.
+     * The head unit has to be on the adapter's own Wi-Fi: on a hotspot, which Android may prefer for its internet, it finds
+     * nothing.
      */
-    fun missLine(why: WifiBoxSearch.Why): String =
-        when (why) {
-            WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER, WifiBoxSearch.Why.DOOR_CLOSED -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not a hotspot."
-            WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
+    fun missLine(cause: SessionRoute.WifiSkip): String? =
+        when (cause) {
+            SessionRoute.WifiSkip.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
+            SessionRoute.WifiSkip.NOT_ON_LINK_NETWORK ->
+                "Last look: this head unit was on another Wi-Fi network, not the adapter's. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
+            SessionRoute.WifiSkip.NOT_FOUND -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not a hotspot."
+            SessionRoute.WifiSkip.DOOR_CLOSED -> "Last look: ${WifiLinkText.DOOR_CLOSED_LOOK}"
+            SessionRoute.WifiSkip.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
+            else -> null
         }
 
     /**

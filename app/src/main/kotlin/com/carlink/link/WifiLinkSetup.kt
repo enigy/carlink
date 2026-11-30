@@ -33,6 +33,9 @@ class WifiLinkSetup(
     private val session: () -> Session?,
     private val log: (String) -> Unit,
 ) {
+    /** A link the adapter took (either mode, so a mode change too) or a removal: Wi-Fi's fair chance starts again ([WifiChance]). */
+    @Volatile var onChanged: () -> Unit = {}
+
     /** One live session with the adapter, as the set-up needs it. */
     interface Session {
         /** The adapter takes MGMT_WIFI_LINK (CAP_WIFI_LINK in its HELLO_ACK). */
@@ -151,6 +154,7 @@ class WifiLinkSetup(
             // Settings shows the band the adapter took ([WifiLinkSettings.band]) until it says so itself, not the one before.
             infoState.value = null
             modeChangeLine(before, LinkMode.AP)?.let(log)
+            onChanged()
             return if (overWifi) Sent.SENT_RECONNECTING else Sent.SENT
         }
         log("[WIFI] the adapter took the link but its key couldn't be kept here: ${store.lastSealFailure}")
@@ -197,6 +201,7 @@ class WifiLinkSetup(
         val before = store.current.linkedMode
         if (withContext(Dispatchers.IO) { store.setUp(key, ssid) }) {
             modeChangeLine(before, LinkMode.HOTSPOT)?.let(log)
+            onChanged()
             return if (overWifi) Sent.SENT_RECONNECTING else Sent.SENT
         }
         log("[WIFI] the adapter took the link but the key couldn't be kept here: ${store.lastSealFailure}")
@@ -219,6 +224,7 @@ class WifiLinkSetup(
             val status = s?.let { withContext(Dispatchers.IO) { it.wifiLink(ByteArray(0)) } }?.let(::statusOf)
             withContext(Dispatchers.IO) { store.forget() }
             log("[WIFI] the Wi-Fi link removed here; the adapter's answer: ${status ?: if (s == null) "no session" else "none"}")
+            onChanged()
             return when {
                 s == null -> Removed.HERE_ONLY
                 status == WifiLinkProvisioning.STATUS_OK -> Removed.REMOVED

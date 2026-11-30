@@ -98,7 +98,7 @@ class SessionRouteTest {
     @Test
     fun `no adapter found on Wi-Fi in the search time, and the bridge's line says so, once`() {
         val run = Run(hotspot)
-        run.route.notFound()
+        run.route.missed()
         run.take(Route.USB_BRIDGE)
         val session = run.helloAck(Route.USB_BRIDGE)
         assertEquals(listOf("[WIFI] this session: USB through the bridge (Wi-Fi chosen, the adapter wasn't found on Wi-Fi)"), run.lines)
@@ -123,7 +123,7 @@ class SessionRouteTest {
         assertEquals(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT), run.helloAck(Route.WIFI))
         assertEquals(listOf("[WIFI] this session: Wi-Fi (hotspot link)"), run.lines)
         val own = Run(ap)
-        own.route.notFound() // a quiet search's miss, then the start's own search found it
+        own.route.missed() // a quiet search's miss, then the start's own search found it
         own.route.wifiTaken()
         assertEquals(SessionRoute(Route.WIFI, mode = LinkMode.AP), own.helloAck(Route.WIFI))
         assertEquals(listOf("[WIFI] this session: Wi-Fi (AP link)"), own.lines)
@@ -142,9 +142,59 @@ class SessionRouteTest {
     @Test
     fun `a search's miss alone logs no route line, the start's road does`() {
         val run = Run(hotspot)
-        run.route.notFound()
+        run.route.missed()
         assertEquals(WifiSkip.NOT_FOUND, run.route.skipped)
         assertEquals(emptyList<String>(), run.lines)
+    }
+
+    @Test
+    fun `each miss is its own cause, not always not found (the 30 Nov drive)`() {
+        assertEquals(WifiSkip.NO_WIFI, SessionRoute.missOf(WifiBoxSearch.Why.NO_WIFI, LinkNetwork.Is.UNKNOWN))
+        assertEquals(WifiSkip.DOOR_CLOSED, SessionRoute.missOf(WifiBoxSearch.Why.DOOR_CLOSED, LinkNetwork.Is.THE_LINKS))
+        assertEquals(WifiSkip.KEY_REFUSED, SessionRoute.missOf(WifiBoxSearch.Why.KEY_REFUSED, LinkNetwork.Is.UNKNOWN))
+        assertEquals(WifiSkip.NOT_FOUND, SessionRoute.missOf(WifiBoxSearch.Why.NO_ANSWER, LinkNetwork.Is.THE_LINKS))
+        assertEquals("can't tell the network: the adapter not found there", WifiSkip.NOT_FOUND, SessionRoute.missOf(WifiBoxSearch.Why.NO_ANSWER, LinkNetwork.Is.UNKNOWN))
+        assertEquals(WifiSkip.NOT_ON_LINK_NETWORK, SessionRoute.missOf(WifiBoxSearch.Why.NO_ANSWER, LinkNetwork.Is.ANOTHER))
+    }
+
+    @Test
+    fun `the bridge's line names the cause that held`() {
+        fun line(
+            s: WifiLinkSettings,
+            cause: WifiSkip,
+        ): String {
+            val run = Run(s)
+            run.route.missed(cause)
+            run.take(Route.USB_BRIDGE)
+            return run.lines.single()
+        }
+        assertEquals("[WIFI] this session: USB through the bridge (Wi-Fi chosen, the head unit was on no Wi-Fi network)", line(hotspot, WifiSkip.NO_WIFI))
+        assertEquals(
+            "[WIFI] this session: USB through the bridge (Wi-Fi chosen, the head unit was on another Wi-Fi network, not the hotspot)",
+            line(hotspot, WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "[WIFI] this session: USB through the bridge (Wi-Fi chosen, the head unit was on another Wi-Fi network, not the adapter's own)",
+            line(ap, WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "[WIFI] this session: USB through the bridge (Wi-Fi chosen, the adapter refused Carlink on Wi-Fi: its Wi-Fi link is off (USB was used in this adapter start))",
+            line(hotspot, WifiSkip.DOOR_CLOSED),
+        )
+        assertEquals("[WIFI] this session: USB through the bridge (Wi-Fi chosen, an adapter on Wi-Fi refused this head unit's key)", line(ap, WifiSkip.KEY_REFUSED))
+    }
+
+    @Test
+    fun `a USB road's line, then Wi-Fi found beside its waits, and Wi-Fi's line follows at its HELLO_ACK`() {
+        val run = Run(hotspot)
+        run.route.missed(WifiSkip.NOT_FOUND)
+        run.take(Route.USB_BRIDGE)
+        run.route.wifiTaken()
+        assertEquals(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT), run.helloAck(Route.WIFI))
+        assertEquals(
+            listOf("[WIFI] this session: USB through the bridge (Wi-Fi chosen, the adapter wasn't found on Wi-Fi)", "[WIFI] this session: Wi-Fi (hotspot link)"),
+            run.lines,
+        )
     }
 
     private companion object {

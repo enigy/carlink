@@ -34,34 +34,14 @@ object WifiAttach {
             else -> Action.WAIT_FOR_PHONE
         }
 
-    /** Between two Wi-Fi searches that found nothing, while Wi-Fi mode lasts. */
+    /**
+     * Between two Wi-Fi searches that found nothing, while Wi-Fi mode lasts. When a start may give Wi-Fi up for USB through
+     * the bridge is [WifiChance]'s to say (since the owner's 30 Nov drive, in place of one 45 s clock from the first miss):
+     * every way to USB asks it, the start's routes, the fall-back after a refused Wi-Fi HELLO, and the quiet search's
+     * hand-over. A USB host takes the box from a Wi-Fi host at once (the adapter side, 24 Nov night), so never beside a
+     * Wi-Fi link that is up.
+     */
     const val SEARCH_GAP_MS = 2_000L
-
-    /**
-     * With the bridge installed, how long the Wi-Fi searches may find nothing before a start takes USB through it: long
-     * enough for a hotspot turned on as CarPlay or Bluetooth starts, short enough that a hotspot that never comes
-     * leaves the drive on USB, not on nothing.
-     */
-    const val USB_FALLBACK_MS = 45_000L
-
-    /**
-     * Whether Carlink may speak on USB to the adapter at all: always outside Wi-Fi mode; in Wi-Fi mode only once the Wi-Fi
-     * searches have found nothing for [USB_FALLBACK_MS]. A USB host takes the box from a Wi-Fi host at once (the adapter
-     * side, 24 Nov night), so a USB frame while the Wi-Fi link is healthy would cut Carlink's own link; a link taken over
-     * Wi-Fi resets [searchingSinceMs] to 0, so this is false for as long as that link lasts. Every way to USB goes through
-     * here: the start's routes, the fall-back after a refused Wi-Fi HELLO, and the quiet search's hand-over.
-     */
-    fun mayTryUsb(
-        wifiActive: Boolean,
-        searchingSinceMs: Long,
-        nowMs: Long,
-    ): Boolean = !wifiActive || usbFallbackDue(searchingSinceMs, nowMs)
-
-    /** Whether a start may give Wi-Fi up for the bridge: the searches have found nothing since [searchingSinceMs]. */
-    fun usbFallbackDue(
-        searchingSinceMs: Long,
-        nowMs: Long,
-    ): Boolean = searchingSinceMs > 0 && nowMs - searchingSinceMs >= USB_FALLBACK_MS
 
     /**
      * Whether a USB detach ends the session: always outside Wi-Fi mode, as before; in Wi-Fi mode only when USB is the road

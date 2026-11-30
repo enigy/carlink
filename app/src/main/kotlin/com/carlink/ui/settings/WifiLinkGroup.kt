@@ -88,7 +88,7 @@ internal fun WifiLinkGroup(
     }
     SettingsGroup {
         AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled) {
-            carlinkManager.wifiLink.setLink(it)
+            carlinkManager.chooseLink(it)
             logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
         }
         if (settings.wifiChosen) {

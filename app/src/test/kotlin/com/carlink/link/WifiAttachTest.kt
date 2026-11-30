@@ -34,13 +34,6 @@ class WifiAttachTest {
     }
 
     @Test
-    fun `the bridge takes over only after the Wi-Fi searches have found nothing for a while`() {
-        assertFalse(WifiAttach.usbFallbackDue(searchingSinceMs = 0, nowMs = 100_000))
-        assertFalse(WifiAttach.usbFallbackDue(searchingSinceMs = 10_000, nowMs = 10_000 + WifiAttach.USB_FALLBACK_MS - 1))
-        assertTrue(WifiAttach.usbFallbackDue(searchingSinceMs = 10_000, nowMs = 10_000 + WifiAttach.USB_FALLBACK_MS))
-    }
-
-    @Test
     fun `Carlink keeps looking only while Wi-Fi mode is on, nothing is linked and nothing stopped it`() {
         assertTrue(WifiAttach.keepLooking(wifiActive = true, disconnected = true, stopped = false))
         assertFalse(WifiAttach.keepLooking(wifiActive = false, disconnected = true, stopped = false))
@@ -57,19 +50,13 @@ class WifiAttachTest {
     }
 
     @Test
-    fun `in Wi-Fi mode Carlink never speaks on USB while its Wi-Fi link is healthy, and only after 45 s of finding nothing`() {
-        // A link taken over Wi-Fi resets the clock to 0: USB stays shut for as long as it lasts.
-        assertFalse(WifiAttach.mayTryUsb(wifiActive = true, searchingSinceMs = 0, nowMs = 1_000_000))
-        assertFalse(WifiAttach.mayTryUsb(wifiActive = true, searchingSinceMs = 5_000, nowMs = 5_000 + WifiAttach.USB_FALLBACK_MS - 1))
-        assertTrue(WifiAttach.mayTryUsb(wifiActive = true, searchingSinceMs = 5_000, nowMs = 5_000 + WifiAttach.USB_FALLBACK_MS))
-        assertTrue("USB and USB direct users: as always", WifiAttach.mayTryUsb(wifiActive = false, searchingSinceMs = 0, nowMs = 0))
-    }
-
-    @Test
-    fun `a start in Wi-Fi mode takes only Wi-Fi until USB may be spoken`() {
+    fun `a start in Wi-Fi mode takes only Wi-Fi until Wi-Fi's fair chance is over, and USB users are as always`() {
         val wifi = WifiLinkSettings(link = AdapterLink.WIFI, ssid = "MyCar", keyStored = true)
         val routes = ConnectOrder.routes(wifi, bridgeInstalled = true)
-        val usbShut = WifiAttach.mayTryUsb(wifi.wifiActive, searchingSinceMs = 0, nowMs = 60_000)
-        assertEquals(listOf(ConnectOrder.Route.WIFI), routes.filter { it == ConnectOrder.Route.WIFI || usbShut })
+        val chance = WifiChance(WifiChance.Trigger.APP_START, startedAtMs = 1_000L)
+        val shut = chance.verdict(30_000L, wifi.wifiActive, UsbGates()).usb
+        assertEquals(listOf(ConnectOrder.Route.WIFI), routes.filter { it == ConnectOrder.Route.WIFI || shut })
+        assertTrue(chance.verdict(61_000L, wifi.wifiActive, UsbGates()).usb)
+        assertTrue("USB and USB direct users: as always", chance.verdict(1_000L, wifiActive = false, gates = UsbGates()).usb)
     }
 }

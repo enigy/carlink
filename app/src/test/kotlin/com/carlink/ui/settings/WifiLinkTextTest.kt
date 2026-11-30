@@ -6,7 +6,6 @@ import com.carlink.link.LinkMode
 import com.carlink.link.SessionRoute
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.SetupOverNetwork
-import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
 import com.carlink.ocbm.WifiLinkInfo
@@ -186,8 +185,11 @@ class WifiLinkTextTest {
         )
         assertTrue(WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar", leftAp = "").contains("forget the adapter's own Wi-Fi"))
         assertEquals("a first send names nothing to forget", "Sent. The adapter joins \"MyCar\".", WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar"))
-        assertTrue(WifiLinkText.missLine(WifiBoxSearch.Why.NO_ANSWER).contains("not on the adapter's own Wi-Fi"))
-        assertTrue(WifiLinkText.missLine(WifiBoxSearch.Why.NO_WIFI).contains("Join the hotspot"))
+        assertTrue(WifiLinkText.missLine(WifiSkip.NOT_FOUND)!!.contains("not on the adapter's own Wi-Fi"))
+        assertEquals(
+            "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings.",
+            WifiLinkText.missLine(WifiSkip.NO_WIFI),
+        )
     }
 
     @Test
@@ -207,7 +209,28 @@ class WifiLinkTextTest {
         val joined = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}}""")!!
         assertEquals(listOf("The adapter is on the hotspot."), WifiLinkText.stateLines(wifi, joined, null, null, true))
         // The AP link set up, the hotspot picked: the AP link's last look is not the hotspot's.
-        assertTrue(WifiLinkText.stateLines(ap.copy(pickedMode = LinkMode.HOTSPOT), null, WifiBoxSearch.Why.NO_ANSWER, null, true).isEmpty())
+        assertTrue(WifiLinkText.stateLines(ap.copy(pickedMode = LinkMode.HOTSPOT), null, WifiSkip.NOT_FOUND, null, true).isEmpty())
+    }
+
+    @Test
+    fun `the hotspot link's last look names its cause, and a USB-only start the adapter reports is said with what gets Wi-Fi back`() {
+        assertEquals(
+            "Last look: this head unit was on another Wi-Fi network, not the hotspot. Join the hotspot in the car's Wi-Fi settings.",
+            WifiLinkText.missLine(WifiSkip.NOT_ON_LINK_NETWORK),
+        )
+        assertEquals(
+            "Last look: the adapter is there, but its Wi-Fi link is off: USB was used in this adapter start. Reset connection gets Wi-Fi back.",
+            WifiLinkText.missLine(WifiSkip.DOOR_CLOSED),
+        )
+        assertEquals("Last look: the adapter refused this head unit's key. Send the hotspot again.", WifiLinkText.missLine(WifiSkip.KEY_REFUSED))
+        assertNull(WifiLinkText.missLine(WifiSkip.NOT_SET_UP))
+        val usbOnly = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6,"usb_only":true}}""")!!
+        assertEquals(
+            listOf("The adapter is on the hotspot.", "The adapter's Wi-Fi link is off for now: USB has it in this adapter start. Reset connection gets Wi-Fi back."),
+            WifiLinkText.stateLines(wifi, usbOnly, null, Route.USB_BRIDGE, true),
+        )
+        val older = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}}""")!!
+        assertEquals("older firmware says nothing of it", listOf("The adapter is on the hotspot."), WifiLinkText.stateLines(wifi, older, null, null, true))
     }
 
     @Test
