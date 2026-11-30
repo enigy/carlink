@@ -114,6 +114,9 @@ internal class SettingsLiveState(
     /** The live session's adapter takes the Wi-Fi link (CAP_WIFI_LINK); null with no session to ask. */
     var wifiLinkSupported by mutableStateOf<Boolean?>(null)
 
+    /** The live session's adapter lists the Wi-Fi networks it hears, for the hotspot picker; null with no session to ask. */
+    var hotspotScanSupported by mutableStateOf<Boolean?>(null)
+
     /** The USB bridge is installed: with Wi-Fi it is optional, and without it the cluster gets no turn icons. */
     var bridgeInstalled by mutableStateOf(true)
 
@@ -163,6 +166,7 @@ internal fun rememberSettingsLiveState(
             live.driving = carlinkManager.isDriving
             live.parked = carlinkManager.isParked
             live.wifiLinkSupported = carlinkManager.wifiLinkSupported
+            live.hotspotScanSupported = carlinkManager.hotspotScanSupported
             live.bridgeInstalled = CarlinkBridge.isInstalled(context)
             val install = carlinkManager.oneFileInstall.install.value
             live.box =

@@ -63,12 +63,14 @@ import com.carlink.ledger.ConnectTimer
 import com.carlink.ledger.LastExit
 import com.carlink.link.AdapterLink
 import com.carlink.link.AdapterNetworkRequest
+import com.carlink.link.AdapterScan
 import com.carlink.link.ApBand
 import com.carlink.link.BridgePanel
 import com.carlink.link.ConnectOrder
 import com.carlink.link.DirectUsb
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.HeadUnitWifiWatch
+import com.carlink.link.HotspotNetworks
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupNetworkPort
 import com.carlink.link.SetupOverNetwork
@@ -921,6 +923,26 @@ class CarlinkManager(
             override val overWifi: Boolean = overWifi
 
             override fun wifiLink(body: ByteArray): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_LINK, body, WIFI_LINK_ANSWER_MS)
+        }
+    }
+
+    /** The hotspot picker's networks as the adapter's own station hears them ([AdapterScan]), over whatever session is up. */
+    val hotspotScan = AdapterScan(::scanSession) { logInfo(it, tag = Logger.Tags.ADAPTR) }
+
+    /** The live session's adapter lists the networks it hears; null with no session to ask. */
+    val hotspotScanSupported: Boolean? get() = scanSession()?.takesScan
+
+    /**
+     * The scan's view of the live session, whichever way it reached the adapter; null with none. The adapter's message for
+     * it is being specified in the protocol doc (owner's design, 30 Nov) and no firmware answers it yet: until its bytes and
+     * capability are in [Ocbm], every adapter counts as one without it, and nothing is sent.
+     */
+    private fun scanSession(): AdapterScan.Session? {
+        client?.takeIf { it.helloAcked && it.isRunning } ?: return null
+        return object : AdapterScan.Session {
+            override val takesScan: Boolean = false
+
+            override fun networks(full: Boolean): HotspotNetworks.Reply? = null
         }
     }
 

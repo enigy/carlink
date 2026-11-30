@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.carlink.CarlinkManager
 import com.carlink.link.HeadUnitWifi
+import com.carlink.link.HotspotNetworks
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
@@ -51,13 +52,16 @@ import kotlinx.coroutines.withContext
  * above it instead of here, and a send that replaces the AP link names the network to forget; and since 28 Nov the band row
  * ([HotspotBandRow]), which says the device serving the hotspot sets the band rather than asking every driver for one. Since
  * 30 Nov (the owner: try both forms) an apostrophe in the name takes the form of the network the head unit is on or sees, as
- * the field shows it and as it is sent, and an iPhone's when there is none ([WifiLinkProvisioning.hotspotName]).
+ * the field shows it and as it is sent, and an iPhone's when there is none ([WifiLinkProvisioning.hotspotName]). Also since
+ * 30 Nov (the owner: "why not just offer a wifi scan and pick the wifi name that the user wants?", from the adapter's own
+ * scan) the name can be picked from the networks the adapter hears ([HotspotPickerRow]): a picked name goes exactly as that
+ * network has it, and the field stays for a hotspot the list doesn't show.
  */
 
 /** How often the hotspot's set-up reads again the names of the networks this head unit is on and sees. */
 private const val NAMES_POLL_MS = 5_000L
 
-/** The hotspot's band, its fields, Send, and what the adapter and the last search say. */
+/** The hotspot's band, a network to pick, its fields, Send, and what the adapter and the last search say. */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
 internal fun HotspotSetUp(
@@ -73,29 +77,38 @@ internal fun HotspotSetUp(
     val info by carlinkManager.wifiSetup.info.collectAsState()
     val miss by carlinkManager.wifiMiss.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
-    // The networks this head unit is on and sees, read again while the set-up shows (the driver may join the hotspot
-    // meanwhile): the name's apostrophes take their form ([WifiLinkProvisioning.hotspotName]). Never logged.
-    val names by produceState(HeadUnitWifi.Names()) {
-        while (true) {
-            value = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) }
-            delay(NAMES_POLL_MS)
-        }
-    }
+    val names = headUnitNames()
+    // The network picked from the list: while the field holds its name (apostrophes aside), that name is the one sent, exactly
+    // as the network has it ([WifiLinkProvisioning.hotspotName], rule 0).
+    var picked by remember { mutableStateOf<HotspotNetworks.Entry?>(null) }
+    val pickedName = picked?.text
     // The hotspot set up is shown as the adapter took it: its form came from what this head unit saw then, or an iPhone's.
     var ssid by remember(settings.ssid) { mutableStateOf(settings.ssid) }
-    LaunchedEffect(names) { ssid = WifiLinkProvisioning.hotspotName(ssid, names.on, names.scanned, settings.ssid) }
+    LaunchedEffect(names, pickedName) { ssid = WifiLinkProvisioning.hotspotName(ssid, names.on, names.scanned, settings.ssid, pickedName) }
     var password by remember { mutableStateOf("") }
     // The band is the hotspot's device's to set (the owner, 28 Nov); Android's word on 5 GHz only shapes the hint.
-    HotspotBandRow(fiveGhz = remember { HeadUnitWifi.fiveGhz(context) })
+    val fiveGhz = remember { HeadUnitWifi.fiveGhz(context) }
+    val editable = live.parked && !busy
+    HotspotBandRow(fiveGhz = fiveGhz)
+    GroupDivider()
+    HotspotPickerRow(
+        source = carlinkManager.hotspotScan,
+        subtitle = HotspotPickerText.rowLine(live.hotspotScanSupported, picked?.takeIf { pickedName == ssid }, fiveGhz),
+        enabled = editable && live.hotspotScanSupported == true,
+        on = names.on,
+    ) { entry ->
+        picked = entry
+        ssid = entry.text ?: ssid
+    }
     GroupDivider()
     HotspotFields(
         ssid,
         password,
-        enabled = live.parked && !busy,
-        onSsid = { ssid = WifiLinkProvisioning.hotspotName(it, names.on, names.scanned, settings.ssid) },
+        enabled = editable,
+        onSsid = { ssid = WifiLinkProvisioning.hotspotName(it, names.on, names.scanned, settings.ssid, pickedName) },
         onPassword = { password = it },
     )
-    val name = ssid.trim()
+    val name = WifiLinkProvisioning.fieldName(ssid, pickedName)
     val problem = WifiLinkProvisioning.problem(name, password)
     val blocked = WifiLinkText.blocked(live.wifiLinkSupported, info.takeIf { live.box.adapterConnected })
     SettingRow(
@@ -108,7 +121,7 @@ internal fun HotspotSetUp(
             // The AP link this send replaces, if any: the head unit may still join its network (worked out before the send).
             val leftAp = settings.apName.takeIf { settings.apLink }
             scope.launch {
-                val sending = nameToSend(context, name, settings.ssid, password)
+                val sending = nameToSend(context, name, settings.ssid, password, pickedName)
                 val sent = carlinkManager.wifiSetup.send(sending, password)
                 password = ""
                 onOutcome(WifiLinkText.sentLine(sent, sending, leftAp))
@@ -118,30 +131,51 @@ internal fun HotspotSetUp(
     }
     StateLines(WifiLinkText.stateLines(settings, info.takeIf { live.box.adapterConnected }, miss, linkedOver?.route, live.bridgeInstalled, names.on))
     // M3: with no session to send over, the adapter's own set-up network.
-    if (blocked == WifiLinkSetup.Sent.NO_SESSION) HotspotSetupNetworkRow(carlinkManager, name, password, enabled = live.parked && problem == null && !busy)
+    if (blocked == WifiLinkSetup.Sent.NO_SESSION) {
+        HotspotSetupNetworkRow(carlinkManager, name, password, pickedName, enabled = live.parked && problem == null && !busy)
+    }
 }
 
 /**
- * [typed] (checked already) as the adapter is sent it ([WifiLinkProvisioning.hotspotName]): its apostrophes in the form of
- * the network this head unit is on or sees now, read off the main thread, else of the hotspot the adapter took last
- * ([kept]), else an iPhone's. [typed] itself should that form be a name Carlink can't send.
+ * The networks this head unit is on and sees, read again while the set-up shows (the driver may join the hotspot
+ * meanwhile): the name's apostrophes take their form ([WifiLinkProvisioning.hotspotName]). Never logged.
+ */
+@Composable
+private fun headUnitNames(): HeadUnitWifi.Names {
+    val context = LocalContext.current
+    val names by produceState(HeadUnitWifi.Names()) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) }
+            delay(NAMES_POLL_MS)
+        }
+    }
+    return names
+}
+
+/**
+ * [typed] (checked already) as the adapter is sent it ([WifiLinkProvisioning.hotspotName]): the network picked from the list
+ * ([picked]) while the field holds it; else its apostrophes in the form of the network this head unit is on or sees now,
+ * read off the main thread, else of the hotspot the adapter took last ([kept]), else an iPhone's. [typed] itself should
+ * that form be a name Carlink can't send.
  */
 private suspend fun nameToSend(
     context: Context,
     typed: String,
     kept: String,
     password: String,
+    picked: String?,
 ): String {
     val names = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) }
-    return WifiLinkProvisioning.hotspotName(typed, names.on, names.scanned, kept).takeIf { WifiLinkProvisioning.problem(it, password) == null } ?: typed
+    return WifiLinkProvisioning.hotspotName(typed, names.on, names.scanned, kept, picked).takeIf { WifiLinkProvisioning.problem(it, password) == null } ?: typed
 }
 
-/** The set-up over the adapter's set-up network: join it, send the hotspot, let it go (parked only). */
+/** The set-up over the adapter's set-up network: join it, send the hotspot, let it go (parked only). [picked]: as [nameToSend]'s. */
 @Composable
 internal fun HotspotSetupNetworkRow(
     carlinkManager: CarlinkManager,
     ssid: String,
     password: String,
+    picked: String?,
     enabled: Boolean,
 ) {
     val scope = rememberCoroutineScope()
@@ -155,7 +189,7 @@ internal fun HotspotSetupNetworkRow(
         RowAction("Set up", enabled = enabled && !running, onClick = {
             scope.launch {
                 // The name's form is decided before Carlink joins the set-up network, while the head unit may be on the hotspot.
-                val sending = nameToSend(context, ssid, carlinkManager.wifiLink.current.ssid, password)
+                val sending = nameToSend(context, ssid, carlinkManager.wifiLink.current.ssid, password, picked)
                 val r = carlinkManager.setUpOverSetupNetwork(sending, password)
                 logInfo("[UI_ACTION] Set up over the adapter's Wi-Fi: $r", tag = "UI")
             }
@@ -165,7 +199,8 @@ internal fun HotspotSetupNetworkRow(
 }
 
 /**
- * The hotspot's name and password, typed on the head unit's keyboard, parked, under where the device serving it shows them.
+ * The hotspot's name and password, typed on the head unit's keyboard, parked, under where the device serving it shows them;
+ * the name is the way for a hotspot the list above doesn't show ([HotspotPickerText.TYPE_IT]), and shows a picked one.
  * [onSsid] gets the name as typed; the caller writes its apostrophes in the form sent ([WifiLinkProvisioning.hotspotName]).
  */
 @Composable
@@ -183,6 +218,7 @@ internal fun HotspotFields(
         var shown by remember { mutableStateOf(false) }
         Text(WifiLinkText.HOTSPOT_BODY, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(WifiLinkText.HOTSPOT_EXAMPLE, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(HotspotPickerText.TYPE_IT, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = ssid,
             onValueChange = { onSsid(it.take(WifiLinkProvisioning.SSID_MAX_BYTES)) },

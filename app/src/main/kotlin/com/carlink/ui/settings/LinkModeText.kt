@@ -24,7 +24,13 @@ internal object LinkModeText {
         "Set on the device serving the hotspot. 2.4 GHz is needed when the head unit has 2.4 GHz Wi-Fi only; 5 GHz works if this " +
             "head unit can join it. The adapter joins either. On an iPhone: Personal Hotspot › Maximize Compatibility, on for " +
             "2.4 GHz, off for 5 GHz." +
-            if (fiveGhz) "" else " This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
+            if (fiveGhz) "" else " $HOTSPOT_NO_5GHZ"
+
+    /**
+     * Where Android reports no 5 GHz on this head unit: the end of [hotspotBandLine], and the line of a network picked from
+     * the list that the adapter heard on 5 GHz only ([HotspotPickerText.pickedLine]).
+     */
+    const val HOTSPOT_NO_5GHZ = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
 
     /**
      * Under the mode choice: what the shown mode means for the head unit, or, with none picked yet, both side by side (the

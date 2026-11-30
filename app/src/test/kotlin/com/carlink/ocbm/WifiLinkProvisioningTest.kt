@@ -153,6 +153,28 @@ class WifiLinkProvisioningTest {
         }
     }
 
+    @Test
+    fun `a network picked from the list wins while the field holds its name, apostrophes aside, and keeps its spaces`() {
+        val phone = "Test’s Phone"
+        val typed = "Test's Phone"
+        // Picked, and the field holds it: sent as the network has it, whatever the head unit is on or saw, or the adapter took.
+        assertEquals(phone, WifiLinkProvisioning.hotspotName(phone, on = typed, scanned = listOf(typed), kept = typed, picked = phone))
+        // The driver typed its apostrophe again, straight: still the picked network's.
+        assertEquals(phone, WifiLinkProvisioning.hotspotName(typed, on = typed, kept = typed, picked = phone))
+        // A straight one picked (a car's hotspot) is never made an iPhone's.
+        assertEquals("Test's Car", WifiLinkProvisioning.hotspotName("Test's Car", picked = "Test's Car"))
+        // Another name in the field: the pick is over, and the typed name's rules decide, an iPhone's form the last of them.
+        assertEquals("Test Hotspot", WifiLinkProvisioning.hotspotName("Test Hotspot", picked = phone))
+        assertEquals("Test’s Car", WifiLinkProvisioning.hotspotName("Test's Car", picked = phone))
+        assertEquals(typed, WifiLinkProvisioning.hotspotName(phone, on = typed, picked = "Test's Car"))
+        // The field read: a picked name whole, spaces at its ends too (the adapter joins it byte for byte); a typed one trimmed.
+        assertEquals("Test Hotspot ", WifiLinkProvisioning.fieldName("Test Hotspot ", picked = "Test Hotspot "))
+        assertEquals("Test Hotspot", WifiLinkProvisioning.fieldName("Test Hotspot ", picked = null))
+        assertEquals("edited after the pick", "Test Hotspot", WifiLinkProvisioning.fieldName(" Test Hotspot ", picked = "Test Hotspot "))
+        val sent = WifiLinkProvisioning.hotspotName(WifiLinkProvisioning.fieldName("Test Hotspot ", "Test Hotspot "), picked = "Test Hotspot ")
+        assertEquals("the space sent too", 13, WifiLinkProvisioning.body(key, sent, "example-pass")[33].toInt())
+    }
+
     // ---- v2, the AP link (notes/carlink.md, "ADDENDUM 24 wire proposal"): the vectors both sides pin ----
 
     private fun hex(s: String): ByteArray = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

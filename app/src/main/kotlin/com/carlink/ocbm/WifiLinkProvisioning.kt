@@ -79,32 +79,46 @@ object WifiLinkProvisioning {
     ): Boolean = a.replace(CURLY, STRAIGHT) == b.replace(CURLY, STRAIGHT)
 
     /**
-     * The hotspot's name as the adapter is sent it, from the name the driver typed ([typed]). The adapter's station joins
+     * The hotspot's name as the adapter is sent it, from the name in the field ([typed]). The adapter's station joins
      * that name byte for byte, and the WPA key is hashed over its bytes ([wpaPsk]): an apostrophe in the other form is a
      * network never joined (bench of 24 Nov 2026: a plain one never joined an iPhone's). The adapter holds one name, so
      * one form is sent, the first of:
      *
+     * 0. the network the driver picked from the list ([picked], since 30 Nov) while the field holds its name, apostrophes
+     *    aside: the picked one wins, exactly as that network has it;
      * 1. the network the head unit is on ([on]) when its name is the typed one ([sameName]): the head unit has to be on the
      *    hotspot for this link anyway;
      * 2. the one form of it the head unit's last Wi-Fi scan saw ([scanned]); none when it saw both;
      * 3. the hotspot the adapter took last ([kept]), so a send again keeps the form set up;
      * 4. the iPhone's: each straight apostrophe curly, as Carlink sent it before 30 Nov.
      *
-     * A name with no apostrophe comes back as typed. Android names networks only with fine location granted and location
-     * on; without, 4 decides, so an iPhone's hotspot is never sent the straight form.
+     * A typed name with no apostrophe comes back as typed. Android names networks only with fine location granted and
+     * location on; without, 4 decides, so an iPhone's hotspot is never sent the straight form.
      */
     fun hotspotName(
         typed: String,
         on: String? = null,
         scanned: Collection<String> = emptyList(),
         kept: String = "",
+        picked: String? = null,
     ): String {
+        if (picked != null && sameName(picked, typed)) return picked
         if (on != null && sameName(on, typed)) return on
         val seen = scanned.filter { sameName(it, typed) }.distinct()
         if (seen.size == 1) return seen.single()
         if (kept.isNotEmpty() && sameName(kept, typed)) return kept
         return typed.replace(STRAIGHT, CURLY)
     }
+
+    /**
+     * The hotspot's name as the set-up reads its field ([field]): while the field holds the network picked from the list
+     * ([picked]), that name whole, spaces at either end included, since the adapter joins it byte for byte; otherwise what
+     * was typed, without the spaces a keyboard leaves at its ends.
+     */
+    fun fieldName(
+        field: String,
+        picked: String?,
+    ): String = if (picked != null && field == picked) field else field.trim()
 
     /** PBKDF2's iterations and output for the WPA key (IEEE 802.11i, H.4). */
     private const val PBKDF2_ITERATIONS = 4096
@@ -235,7 +249,8 @@ object WifiLinkProvisioning {
             else -> false
         }
 
-    private fun strictUtf8(b: ByteArray): String? =
+    /** [b] as UTF-8 text, or null when it isn't: no byte replaced. Also how the hotspot picker tells a name Carlink can send. */
+    internal fun strictUtf8(b: ByteArray): String? =
         try {
             Charsets.UTF_8
                 .newDecoder()
