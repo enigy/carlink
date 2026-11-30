@@ -25,7 +25,8 @@ import javax.net.SocketFactory
  * a socket bound to the Wi-Fi network that holds the box's address: the head unit's default network may be its own
  * cellular modem, which can't reach the adapter, and the adapter's own Wi-Fi, which has no internet, is never the default
  * (the plan's ADDENDUM 24 item 8; [AdapterNetworkRequest] keeps it up). From API 33 NSD says which network an advert came
- * on, and that one is used.
+ * on, and that one is used. [waitForWifi]: the wait for a network, on the head unit's network callback
+ * ([HeadUnitWifiWatch.await]).
  */
 class WifiBoxFinder(
     context: Context,
@@ -33,6 +34,10 @@ class WifiBoxFinder(
     private val log: ProbeLog.Logger,
     private val transportTiming: WifiBulkTransport.Timing = WifiBulkTransport.Timing(),
     private val logLine: (String) -> Unit = { log.i(it) },
+    private val waitForWifi: (Long) -> Boolean = { ms ->
+        Thread.sleep(ms)
+        false
+    },
 ) : WifiBoxSearch.Port {
     private val app = context.applicationContext
     private val cm: ConnectivityManager? by lazy { app.getSystemService(ConnectivityManager::class.java) }
@@ -41,29 +46,48 @@ class WifiBoxFinder(
     override fun override(): WifiBoxSearch.Candidate? {
         if (!BuildConfig.DEBUG) return null
         val at = WifiLinkBench.address ?: return null
-        return WifiBoxSearch.Candidate(at.hostString, at.port, "bench address", networkFor(at.hostString), remember = false)
+        return WifiBoxSearch.Candidate(at.hostString, at.port, "bench address", networkFor(at.hostString), remember = false, own = true)
     }
 
     override fun onWifi(): Boolean = wifiNetworks().isNotEmpty()
 
+    override fun awaitWifi(waitMs: Long): Boolean = onWifi() || waitForWifi(waitMs) || onWifi()
+
     /**
      * On the AP link, each Wi-Fi network's DHCP server, then its default route's gateway when that differs
-     * ([WifiGateway]), bound to that network. On the hotspot link none: the hotspot's gateway is the phone.
+     * ([WifiGateway]), bound to that network. On the hotspot link none: the hotspot's gateway is the phone. A network that
+     * can't be the adapter's ([LinkNetwork.Is.ANOTHER]: another name, or internet, which the adapter's own Wi-Fi never has)
+     * is passed over: on 30 Nov Android had handed Carlink's request the hotspot. A gateway is the adapter's own address
+     * ([WifiBoxSearch.Candidate.own], its refusal meaning the adapter's door is shut) when the network's name is the
+     * adapter's, or it is where the adapter answered last.
      */
     override fun gateways(): List<WifiBoxSearch.Candidate> {
-        if (store.current.mode != LinkMode.AP) return emptyList()
+        val s = store.current
+        if (s.mode != LinkMode.AP) return emptyList()
         val c = cm ?: return emptyList()
+        val name = HeadUnitWifi.currentSsid(app)
         return wifiNetworks().flatMap { n ->
-            val lp = runCatching { c.getLinkProperties(n) }.getOrNull() ?: return@flatMap emptyList()
+            val validated = runCatching { c.getNetworkCapabilities(n)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }.getOrNull() == true
+            val links = LinkNetwork.judge(s, name, validated)
+            val lp = runCatching { c.getLinkProperties(n) }.getOrNull()
+            if (!LinkNetwork.searched(links) || lp == null) return@flatMap emptyList()
             val routes = lp.routes.filter { it.isDefaultRoute && it.hasGateway() }.mapNotNull { it.gateway }
-            WifiGateway.addresses(lp.dhcpServerAddress, routes).map { WifiBoxSearch.Candidate(it, OcbwLink.PORT, "the Wi-Fi network's gateway", n) }
+            WifiGateway.addresses(lp.dhcpServerAddress, routes).map {
+                WifiBoxSearch.Candidate(it, OcbwLink.PORT, "the Wi-Fi network's gateway", n, own = LinkNetwork.ownGateway(links, it, s.lastHost))
+            }
         }
     }
 
+    /**
+     * Where the adapter answered last, on the Wi-Fi network whose own subnet holds it; null when no network the head unit is
+     * on holds it. Never on the default network: on 30 Nov the adapter's old address on its own Wi-Fi was tried from another
+     * network, where it can't be (and some other device may be).
+     */
     override fun lastAddress(): WifiBoxSearch.Candidate? {
         val s = store.current
         val host = s.lastHost ?: return null
-        return WifiBoxSearch.Candidate(host, s.lastPort, "last address", networkFor(host))
+        val network = networkFor(host) ?: return null
+        return WifiBoxSearch.Candidate(host, s.lastPort, "last address", network, own = true)
     }
 
     override fun browse(boxId: String): WifiBoxSearch.Browse? = NsdBrowse(boxId).takeIf { it.start() }
@@ -84,7 +108,7 @@ class WifiBoxFinder(
             WifiBoxSearch.Attempt.Failed(e.message.orEmpty(), keyRefused = e.keyRefused)
         } catch (e: IOException) {
             logLine("[WIFI] $where: ${e.javaClass.simpleName}: ${e.message}")
-            WifiBoxSearch.Attempt.Failed("${e.javaClass.simpleName}: ${e.message}")
+            WifiBoxSearch.Attempt.Failed("${e.javaClass.simpleName}: ${e.message}", refused = WifiBoxSearch.isRefusal(e))
         }
     }
 
@@ -123,7 +147,13 @@ class WifiBoxFinder(
 
         private val listener =
             object : NsdManager.DiscoveryListener {
-                override fun onDiscoveryStarted(serviceType: String) = logLine("[WIFI] looking for $serviceType adverts")
+                override fun onDiscoveryStarted(serviceType: String) {
+                    // The browse starts afresh every few seconds (WifiFair.BROWSE_FRESH_MS): said once a while, not each time.
+                    val now = System.nanoTime() / NANOS_PER_MS
+                    if (now - lookingSaidAtMs < LOOKING_LINE_GAP_MS) return
+                    lookingSaidAtMs = now
+                    logLine("[WIFI] looking for $serviceType adverts (afresh every ${WifiFair.BROWSE_FRESH_MS / MS_PER_S} s)")
+                }
 
                 override fun onServiceFound(info: NsdServiceInfo) {
                     found.add(info)
@@ -183,7 +213,8 @@ class WifiBoxFinder(
                 return null
             }
             val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) r.network else null
-            return WifiBoxSearch.Candidate(host, r.port, "mDNS ${r.serviceName}", network ?: networkFor(host))
+            // Its TXT id is this key's: the adapter's own address, whose refusal means its Wi-Fi door is shut.
+            return WifiBoxSearch.Candidate(host, r.port, "mDNS ${r.serviceName}", network ?: networkFor(host), own = true)
         }
 
         @Suppress("DEPRECATION") // resolveService: the API 32 way; the API 34 callbacks don't exist there
@@ -211,19 +242,26 @@ class WifiBoxFinder(
             if (!done.await(RESOLVE_MS, TimeUnit.MILLISECONDS)) stopResolving(n, listener)
             return out
         }
+
+        /** A resolve that timed out lets its listener go: API 34 can stop it; before that NSD ends it on its own timeout. */
+        private fun stopResolving(
+            n: NsdManager,
+            listener: NsdManager.ResolveListener,
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) runCatching { n.stopServiceResolution(listener) }
+        }
     }
 
-    /** A resolve that timed out lets its listener go: API 34 can stop it; before that NSD ends it on its own timeout. */
-    private fun stopResolving(
-        n: NsdManager,
-        listener: NsdManager.ResolveListener,
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) runCatching { n.stopServiceResolution(listener) }
-    }
+    /** When the browse's start was last said ([NsdBrowse]), on System.nanoTime in ms; Long.MIN_VALUE / 2 before it ever was. */
+    @Volatile private var lookingSaidAtMs = Long.MIN_VALUE / 2
 
     private companion object {
         const val RESOLVE_MS = 3_000L
         const val NANOS_PER_MS = 1_000_000L
+        const val MS_PER_S = 1_000L
+
+        /** The browse's start is said at most this often. */
+        const val LOOKING_LINE_GAP_MS = 30_000L
     }
 }
 

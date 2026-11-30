@@ -235,7 +235,7 @@ internal object WifiLinkText {
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
             WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER ->
+            WifiBoxSearch.Why.NO_ANSWER, WifiBoxSearch.Why.DOOR_CLOSED ->
                 "Last look: the adapter didn't answer on Wi-Fi. Check that the head unit is on the hotspot, not on the adapter's own Wi-Fi."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Send the hotspot again."
         }

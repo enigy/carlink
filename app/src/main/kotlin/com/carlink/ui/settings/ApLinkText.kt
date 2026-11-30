@@ -174,7 +174,7 @@ internal object ApLinkText {
     fun missLine(why: WifiBoxSearch.Why): String =
         when (why) {
             WifiBoxSearch.Why.NO_WIFI -> "Last look: this head unit was on no Wi-Fi network. Join the adapter's Wi-Fi in the car's Wi-Fi settings."
-            WifiBoxSearch.Why.NO_ANSWER -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not a hotspot."
+            WifiBoxSearch.Why.NO_ANSWER, WifiBoxSearch.Why.DOOR_CLOSED -> "Last look: the adapter didn't answer. Check that the head unit is on the adapter's Wi-Fi, not a hotspot."
             WifiBoxSearch.Why.KEY_REFUSED -> "Last look: the adapter refused this head unit's key. Tap Set up again."
         }
 

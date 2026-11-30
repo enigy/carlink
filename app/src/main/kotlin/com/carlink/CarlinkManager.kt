@@ -1813,7 +1813,7 @@ class CarlinkManager(
         val outcome =
             try {
                 withContext(Dispatchers.IO) {
-                    wifiSearch.find(key, SystemClock.elapsedRealtime() + WIFI_SEARCH_MS) { SystemClock.elapsedRealtime() }.also {
+                    wifiSearch.find(key, SystemClock.elapsedRealtime() + WIFI_SEARCH_MS, { SystemClock.elapsedRealtime() }).also {
                         if (it is WifiBoxSearch.Outcome.Found) linked = it.transport
                     }
                 }
@@ -1878,7 +1878,7 @@ class CarlinkManager(
             val outcome =
                 try {
                     withContext(Dispatchers.IO) {
-                        wifiSearch.find(key, now + WIFI_SEARCH_MS) { SystemClock.elapsedRealtime() }.also {
+                        wifiSearch.find(key, now + WIFI_SEARCH_MS, { SystemClock.elapsedRealtime() }).also {
                             if (it is WifiBoxSearch.Outcome.Found) linked = it.transport
                         }
                     }
@@ -1942,7 +1942,7 @@ class CarlinkManager(
         when (why) {
             WifiBoxSearch.Why.NO_WIFI -> if (wifiLink.current.apLink) ADAPTER_WIFI_WAIT_STATUS else "Waiting for the hotspot"
             WifiBoxSearch.Why.KEY_REFUSED -> "The adapter refused this head unit's Wi-Fi key"
-            WifiBoxSearch.Why.NO_ANSWER, null -> "Adapter not found on Wi-Fi"
+            WifiBoxSearch.Why.NO_ANSWER, WifiBoxSearch.Why.DOOR_CLOSED, null -> "Adapter not found on Wi-Fi"
         }
 
     /**
