@@ -25,7 +25,8 @@ internal object LinkModeText {
 
     /**
      * Under the mode choice: what the shown mode means for the head unit, or, with none picked yet, both side by side (the
-     * owner: a new set-up picks neither). While the driver's pick isn't set up yet, which link Carlink still uses.
+     * owner: a new set-up picks neither). While the driver's pick isn't set up yet, which link Carlink still uses. On the
+     * hotspot, until this head unit has sent it to the adapter, that joining it alone isn't enough (the 29 Nov truck test).
      */
     fun modeLine(s: WifiLinkSettings): String {
         val what =
@@ -35,7 +36,8 @@ internal object LinkModeText {
                         "Adapter's Wi-Fi: no hotspot needed, but no internet for the head unit."
                 LinkMode.HOTSPOT ->
                     "The adapter and this head unit both join your iPhone's hotspot, so the head unit keeps its internet. On the " +
-                        "iPhone, turn on Personal Hotspot, and join it in the car's Wi-Fi settings."
+                        "iPhone, turn on Personal Hotspot, and join it in the car's Wi-Fi settings." +
+                        if (s.hotspotLink) "" else " ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH}"
                 LinkMode.AP ->
                     "This head unit joins the adapter's own Wi-Fi, the one your iPhone uses for CarPlay. No hotspot needed, but the " +
                         "head unit has no internet over it."

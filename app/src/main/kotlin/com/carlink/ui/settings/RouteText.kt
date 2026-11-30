@@ -13,7 +13,7 @@ import com.carlink.link.WifiLinkSettings
  * never the setting's, and with no session none is claimed.
  *
  * Every string here is new on 29 Nov and the owner's to approve, so they are kept together: the roads, why a session on USB
- * isn't on the Wi-Fi chosen, the not-set-up lines and the list's pointer to About.
+ * isn't on the Wi-Fi chosen, the not-set-up lines, the hotspot's set-up sentence and the list's pointer to About.
  */
 internal object RouteText {
     const val OVER_WIFI = "Connected over Wi-Fi"
@@ -25,6 +25,12 @@ internal object RouteText {
 
     /** After a note that a choice applies from the next connection; the words the Adapter connection row always had. */
     const val RESET_APPLIES = "Reset connection applies it now."
+
+    /**
+     * Near the hotspot's set-up, while this head unit has none (the 29 Nov truck test): joining the hotspot in the car's
+     * Wi-Fi settings, which the mode's line asks for, is half of it; the adapter is told the hotspot only by Carlink.
+     */
+    const val HOTSPOT_JOIN_NOT_ENOUGH = "Joining it there isn't enough by itself: send it to the adapter below too, once, from this head unit."
 
     /** Adapter Config's line in the list when the adapter's health isn't all there: its status card is About's since 28 Nov. */
     const val CHECK_STATUS_IN_ABOUT = "check status in About"

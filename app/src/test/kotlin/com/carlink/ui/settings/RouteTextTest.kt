@@ -7,7 +7,9 @@ import com.carlink.link.SessionRoute
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.WifiLinkSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -118,5 +120,19 @@ class RouteTextTest {
         )
         // Set up, no session: as before.
         assertEquals("Over the iPhone's hotspot \"Test Hotspot 0000\".", WifiLinkText.connectionLine(hotspot, null))
+    }
+
+    @Test
+    fun `near the hotspot's set-up, joining it in the car's Wi-Fi settings is said to be not enough, until it is sent`() {
+        val picked = LinkModeText.modeLine(wifiNew.copy(pickedMode = LinkMode.HOTSPOT))
+        assertTrue(picked, picked.endsWith("join it in the car's Wi-Fi settings. ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH}"))
+        assertEquals(
+            "Joining it there isn't enough by itself: send it to the adapter below too, once, from this head unit.",
+            RouteText.HOTSPOT_JOIN_NOT_ENOUGH,
+        )
+        assertFalse("sent from this head unit: nothing more to say", LinkModeText.modeLine(hotspot).contains(RouteText.HOTSPOT_JOIN_NOT_ENOUGH))
+        assertFalse("the adapter's own Wi-Fi isn't joined first", LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.AP)).contains("Joining it there"))
+        val switching = LinkModeText.modeLine(ap.copy(pickedMode = LinkMode.HOTSPOT))
+        assertTrue(switching, switching.contains(RouteText.HOTSPOT_JOIN_NOT_ENOUGH) && switching.endsWith("Carlink keeps using the adapter's Wi-Fi."))
     }
 }
