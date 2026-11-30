@@ -184,7 +184,7 @@ If the hotspot shows up on another channel while CarPlay is already running, the
 - At the next start of CarPlay or of the adapter, the adapter follows the hotspot and the Wi-Fi link works again.
 - Before any iPhone has connected for wireless CarPlay, the adapter moves by itself once it has heard the hotspot twice, a minute apart.
 
-**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the truck. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (iPhone's hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
+**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (iPhone's hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
 
 ### About the bridge
 
