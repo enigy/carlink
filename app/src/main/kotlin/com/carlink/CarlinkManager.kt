@@ -57,7 +57,9 @@ import com.carlink.fuel.Directions
 import com.carlink.fuel.GeoPoint
 import com.carlink.ledger.ConnectLedgerStore
 import com.carlink.ledger.ConnectLedgerText
+import com.carlink.ledger.ConnectRecord
 import com.carlink.ledger.ConnectTimer
+import com.carlink.ledger.LastExit
 import com.carlink.link.AdapterLink
 import com.carlink.link.AdapterNetworkRequest
 import com.carlink.link.ApBand
@@ -1208,6 +1210,7 @@ class CarlinkManager(
                 }
             },
             note = { logInfo(it, tag = Logger.Tags.ADAPTR) },
+            lastExit = { LastExit.read(context) },
         ).also {
             // MainActivity builds the manager as its screen comes up, after its onStart: in front from now.
             it.appVisible(true, SystemClock.elapsedRealtime())
@@ -2199,9 +2202,27 @@ class CarlinkManager(
 
     /**
      * The USB permission prompt, from the first ask until it is answered or the watch for a late OK ends; the one owner
-     * of [UsbPermissionPrompt], so MainActivity keeps its cluster activity off the prompt the whole time.
+     * of [UsbPermissionPrompt], so MainActivity keeps its cluster activity off the prompt the whole time. Each prompt's
+     * ask and end go to the connect in flight's ledger record.
      */
-    private val usbPermission = UsbPermissionWait(scope)
+    private val usbPermission = UsbPermissionWait(scope, events = ::promptToLedger)
+
+    private fun promptToLedger(
+        event: UsbPermissionWait.Event,
+        atMs: Long,
+    ) {
+        val how =
+            when (event) {
+                UsbPermissionWait.Event.ASKED -> return connectTimer.usbPromptAsked(atMs)
+                UsbPermissionWait.Event.ALLOWED -> ConnectRecord.UsbPrompt.ALLOWED
+                UsbPermissionWait.Event.REFUSED -> ConnectRecord.UsbPrompt.REFUSED
+                UsbPermissionWait.Event.NO_ANSWER -> ConnectRecord.UsbPrompt.NO_ANSWER
+                UsbPermissionWait.Event.GONE -> ConnectRecord.UsbPrompt.GONE
+                UsbPermissionWait.Event.LATE_ALLOWED -> ConnectRecord.UsbPrompt.LATE_ALLOWED
+                UsbPermissionWait.Event.LATE_REFUSED -> ConnectRecord.UsbPrompt.LATE_REFUSED
+            }
+        connectTimer.usbPromptEnded(how, atMs)
+    }
 
     /** Open [name] through the bridge and wrap the returned socket; null (reported) on failure or if released meanwhile. */
     private fun openViaBridge(

@@ -5,6 +5,7 @@ import com.carlink.ledger.ConnectRecord.EndReason
 import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Origin
 import com.carlink.ledger.ConnectRecord.Outcome
+import com.carlink.ledger.ConnectRecord.UsbPrompt
 import com.carlink.ocbm.BoxLogEntry
 import com.carlink.ocbm.Ocbm
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * A start while one is in flight (a retry, Reset connection) belongs to it; a start while the display is off begins none.
  * A wake that begins on a session already up (its start's SUBSCRIBE landed after a display OFF ended the record that
  * start was for) takes that session's SUBSCRIBE and STREAMING times.
+ * Along the way it keeps a USB permission prompt asked for (the bridge's, or Android's for USB direct) and how it ended,
+ * and an app start keeps the head unit's uptime at the process start and why the process before it ended ([LastExit]).
  * It ends
  * - with a picture: the first video frame on screen within [WINDOW_MS] ([picture]); it stays open [SETTLE_MS] more for
  *   STREAMING and the adapter's lines, which come just after, unless the session ends first;
@@ -31,7 +34,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   when the phone was streaming but the screen was not in front; else ended early with an error, at its last failure
  *   ([sessionDown]).
  */
-@Suppress("TooManyFunctions") // one entry point per event CarlinkManager reports, and the steps of a connect
+@Suppress(
+    "TooManyFunctions", // one entry point per event CarlinkManager reports, and the steps of a connect
+    "LongParameterList", // where the records go, and the clocks and the process's facts, each a seam for its test
+)
 class ConnectTimer(
     private val processStartMs: Long,
     private val commit: (ConnectRecord) -> Unit,
@@ -42,6 +48,8 @@ class ConnectTimer(
     private val processBegun: AtomicBoolean = PROCESS_BEGUN,
     /** A line for the log, when an adapter's timeline line is turned away. */
     private val note: (String) -> Unit = {},
+    /** Why the process before this one ended ([LastExit.read]), asked once, for the app start's record. */
+    private val lastExit: () -> LastExit? = { null },
 ) {
     /** The connect in flight; times are elapsedRealtime. */
     private class Attempt(
@@ -61,6 +69,10 @@ class ConnectTimer(
         var suspendedMs: Long? = null
         var adapter: AdapterStartup? = null
         var timeline: String? = null
+        var promptAt: Long? = null
+        var prompt: UsbPrompt? = null
+        var promptEndAt: Long? = null
+        var lastExit: LastExit? = null
     }
 
     private var open: Attempt? = null
@@ -174,7 +186,8 @@ class ConnectTimer(
     private fun beginStart(nowMs: Long): Attempt {
         val first = !processBegun.getAndSet(true)
         val appStart = first && processStartMs in 1..nowMs && nowMs - processStartMs < WINDOW_MS
-        return if (appStart) begin(Kind.APP_START, processStartMs, nowMs) else begin(Kind.RECONNECT, nowMs, nowMs)
+        if (!appStart) return begin(Kind.RECONNECT, nowMs, nowMs)
+        return begin(Kind.APP_START, processStartMs, nowMs).also { it.lastExit = runCatching(lastExit).getOrNull() }
     }
 
     /** CT_SUBSCRIBE went out: the session with the adapter is up, kept even with no connect open ([adoptSession]). */
@@ -244,6 +257,30 @@ class ConnectTimer(
     ): Boolean {
         val subscribe = a.subscribeAt ?: return false
         return atMs >= subscribe && atMs - a.originMs < WINDOW_MS
+    }
+
+    /** A USB permission prompt was asked for at [atMs]: the connect in flight's, until its picture. */
+    @Synchronized
+    fun usbPromptAsked(atMs: Long) {
+        tick(atMs)
+        val a = open ?: return
+        if (a.pictureAt != null) return
+        a.promptAt = atMs
+        a.prompt = null
+        a.promptEndAt = null
+    }
+
+    /** That prompt ended at [atMs], as [how]: answered, the adapter gone, no answer in the wait, or a late answer after it. */
+    @Synchronized
+    fun usbPromptEnded(
+        how: UsbPrompt,
+        atMs: Long,
+    ) {
+        tick(atMs)
+        val a = open ?: return
+        if (a.pictureAt != null || a.promptAt == null) return
+        a.prompt = how
+        a.promptEndAt = atMs
     }
 
     /** Close app, a handover of the adapter, or the manager released: a connect in flight ends. */
@@ -335,6 +372,8 @@ class ConnectTimer(
 
         fun from(t: Long?): Long? = t?.let { (it - origin).coerceAtLeast(0) }
         val front = if (outcome == Outcome.PICTURE) a.frontAt else frontSince
+        // A wake can take over an app start that had no picture yet ([wake]): then it is the wake's, with neither.
+        val appStart = a.kind == Kind.APP_START
         commit(
             ConnectRecord(
                 startedAtMs = a.startedAtMs,
@@ -352,6 +391,11 @@ class ConnectTimer(
                 suspendedMs = a.suspendedMs,
                 adapter = a.adapter,
                 timeline = a.timeline,
+                usbPromptMs = from(a.promptAt),
+                usbPrompt = a.prompt,
+                usbPromptEndMs = from(a.promptEndAt),
+                processUptimeMs = processStartMs.takeIf { appStart },
+                lastExit = a.lastExit.takeIf { appStart },
             ),
         )
     }

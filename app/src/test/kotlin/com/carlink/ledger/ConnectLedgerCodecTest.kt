@@ -3,6 +3,7 @@ package com.carlink.ledger
 import com.carlink.ledger.ConnectRecord.EndReason
 import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Outcome
+import com.carlink.ledger.ConnectRecord.UsbPrompt
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -46,6 +47,18 @@ class ConnectLedgerCodecTest {
             timeline = "[timeline] v1 host_present=0 bt_up=1195 first_frame=7195 nudge_2=-",
         )
 
+    /** [full] with what 29 Nov added: a USB prompt and how it ended, and an app start's uptime and last exit. */
+    private val newer =
+        full.copy(
+            kind = Kind.APP_START,
+            suspendedMs = null,
+            usbPromptMs = 1_200,
+            usbPrompt = UsbPrompt.LATE_ALLOWED,
+            usbPromptEndMs = 41_200,
+            processUptimeMs = 412_300,
+            lastExit = LastExit("low_memory", "remove task"),
+        )
+
     private val early = ConnectRecord(startedAtMs = 1_795_331_000_000L, kind = Kind.RECONNECT, outcome = Outcome.ENDED_EARLY, endMs = 2_100, endReason = EndReason.DISPLAY_OFF)
 
     @Test
@@ -71,6 +84,35 @@ class ConnectLedgerCodecTest {
                 "\"endReason\":\"display_off\",\"starts\":0}",
             ConnectLedgerCodec.encodeRecord(early),
         )
+    }
+
+    @Test
+    fun `what 29 Nov added comes after every key before it, and reads back`() {
+        val stored = ConnectLedgerCodec.encodeRecord(newer)
+        assertTrue(
+            stored,
+            stored.endsWith(
+                ",\"timeline\":\"[timeline] v1 host_present=0 bt_up=1195 first_frame=7195 nudge_2=-\",\"usbPromptMs\":1200," +
+                    "\"usbPrompt\":\"late_allowed\",\"usbPromptEndMs\":41200,\"processUptimeMs\":412300," +
+                    "\"lastExit\":{\"reason\":\"low_memory\",\"description\":\"remove task\"}}",
+            ),
+        )
+        assertEquals(ConnectLedger(listOf(newer)), ConnectLedgerCodec.decode("{\"v\":1,\"connects\":[$stored]}"))
+    }
+
+    @Test
+    fun `a last exit whose reason isn't a code is dropped, and a description that fails its check is left out`() {
+        assertNull(exitReadBack(JSONObject().put("reason", "Test iPhone").put("description", "remove task")))
+        assertEquals(LastExit("crash"), exitReadBack(JSONObject().put("reason", "crash").put("description", "Test iPhone")))
+        assertFalse(ConnectLedgerCodec.encodeRecord(newer.copy(lastExit = LastExit("crash", "Test iPhone"))).contains("Test iPhone"))
+    }
+
+    /** [newer] stored with [lastExit] in place of its own, and read back: the last exit that comes back. */
+    private fun exitReadBack(lastExit: JSONObject): LastExit? {
+        val stored = JSONObject(ConnectLedgerCodec.encodeRecord(newer)).put("lastExit", lastExit)
+        val doc = JSONObject().put("v", 1).put("connects", JSONArray().put(stored)).toString()
+        val back = ConnectLedgerCodec.decode(doc) ?: return null
+        return back.records.single().lastExit
     }
 
     @Test
@@ -164,6 +206,13 @@ class ConnectLedgerCodecTest {
             "secondNudges",
             "pskMismatches",
             "pskAtLeast",
+            "usbPromptMs",
+            "usbPrompt",
+            "usbPromptEndMs",
+            "processUptimeMs",
+            "lastExit",
+            "reason",
+            "description",
         )
 
     private val personal = listOf("name", "model", "mac", "address", "bt", "wifi", "ssid", "bssid", "phone", "device", "location", "lat", "lon", "gps", "place", "position")
@@ -189,29 +238,35 @@ class ConnectLedgerCodecTest {
 
     @Test
     fun `a record's stored form has only its own keys, and none names a phone, an address, a network or a place`() {
-        val stored = JSONObject(ConnectLedgerCodec.encodeRecord(full))
+        val stored = JSONObject(ConnectLedgerCodec.encodeRecord(newer))
         val keys = keysOf(stored)
         assertTrue("unexpected keys: ${keys - allowedKeys}", allowedKeys.containsAll(keys))
         for (k in allowedKeys) {
             val lower = k.lowercase()
             assertFalse("$k", personal.any { it == lower || lower.startsWith(it) || lower.endsWith(it) })
         }
-        // Its texts are the enums' codes, the preload word and the timeline line, each of a form no name or address fits.
-        val codes = (Kind.entries.map { it.code } + Kind.entries.map { it.origin.code } + Outcome.entries.map { it.code } + EndReason.entries.map { it.code }).toSet()
+        // Its texts are the enums' codes, the preload word, the timeline line and a last exit's reason code and description,
+        // each of a form no name or address fits.
+        val codes =
+            (
+                Kind.entries.map { it.code } + Kind.entries.map { it.origin.code } + Outcome.entries.map { it.code } + EndReason.entries.map { it.code } +
+                    UsbPrompt.entries.map { it.code }
+            ).toSet()
         for (s in stringsOf(stored)) {
-            assertTrue(s, s in codes || AdapterStartup.isPreloadWord(s) || AdapterTimeline.accept(s) == s)
+            assertTrue(s, s in codes || AdapterStartup.isPreloadWord(s) || AdapterTimeline.accept(s) == s || LastExit.isReason(s) || LastExit.cleanDescription(s) == s)
         }
     }
 
     @Test
-    fun `the record types hold no field for a phone, an address, a network or a place, and only two texts`() {
-        for (type in listOf(ConnectRecord::class.java, AdapterStartup::class.java)) {
+    fun `the record types hold no field for a phone, an address, a network or a place, and only their checked texts`() {
+        val texts = setOf("timeline", "preload", "reason", "description")
+        for (type in listOf(ConnectRecord::class.java, AdapterStartup::class.java, LastExit::class.java)) {
             val fields = type.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
             assertTrue(fields.isNotEmpty())
             for (field in fields) {
                 val lower = field.name.lowercase()
                 assertFalse("${type.simpleName}.${field.name}", personal.any { lower.startsWith(it) || lower.endsWith(it) })
-                if (field.type == String::class.java) assertTrue("${type.simpleName}.${field.name} is a text", field.name in setOf("timeline", "preload"))
+                if (field.type == String::class.java) assertTrue("${type.simpleName}.${field.name} is a text", field.name in texts)
             }
         }
     }

@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class UsbPermissionWaitTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flag = CopyOnWriteArrayList<Boolean>()
+    private val events = CopyOnWriteArrayList<UsbPermissionWait.Event>()
     private val wait =
         UsbPermissionWait(
             scope,
@@ -35,6 +36,7 @@ class UsbPermissionWaitTest {
                 slowPollMs = 50,
                 now = System::currentTimeMillis,
             ),
+            events = { e, _ -> events += e },
         ) { flag += it }
 
     @After
@@ -161,6 +163,30 @@ class UsbPermissionWaitTest {
                 lines.any { Regex(" W \\[USB] \\[USB_DIRECT] USB prompt for dev-b2 answered late: allowed after \\d+ ms, connecting$").containsMatchIn(it) },
             )
             assertFalse("Android's own prompt isn't the bridge's", lines.any { "[BRIDGE]" in it })
+        }
+
+    @Test
+    fun `each prompt's ask and end go to the ledger as they come, and a device gone before the ask is no prompt`() =
+        runBlocking {
+            val refused =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            wait.await(refused, "dev-e1")
+            assertEquals(listOf(UsbPermissionWait.Event.ASKED, UsbPermissionWait.Event.REFUSED), events.toList())
+            events.clear()
+            wait.await(Port().apply { result = BridgeContract.PERMISSION_NO_DEVICE }, "dev-e2")
+            assertTrue("no prompt showed", events.isEmpty())
+            val late = Port()
+            wait.await(late, "dev-e3")
+            wait.watch(late, "dev-e3", stillWanted = { true }) {}
+            late.granted = true
+            waitUntil { !wait.watching }
+            assertEquals(
+                listOf(UsbPermissionWait.Event.ASKED, UsbPermissionWait.Event.NO_ANSWER, UsbPermissionWait.Event.LATE_ALLOWED),
+                events.toList(),
+            )
         }
 
     @Test

@@ -5,6 +5,7 @@ import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Outcome
 import com.carlink.logging.LogRedactor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
 
@@ -39,6 +40,32 @@ class ConnectLedgerTextTest {
                 "resets 0, nudges 0+0, PSK mismatches 0 | [timeline] v1 a=1 b=-",
             ConnectLedgerText.line(wake, utc),
         )
+    }
+
+    @Test
+    fun `a USB prompt and an app start's process come after the timeline, only when the record has them`() {
+        val before = ConnectLedgerText.line(wake, utc)
+
+        fun added(r: ConnectRecord) = ConnectLedgerText.line(r, utc).removePrefix(before)
+        assertEquals(
+            "what reads the line as it was still finds its parts",
+            " | USB prompt +1200 ms: allowed +4800 ms",
+            added(wake.copy(usbPromptMs = 1_200, usbPrompt = ConnectRecord.UsbPrompt.ALLOWED, usbPromptEndMs = 4_800)),
+        )
+        val unanswered = wake.copy(usbPromptMs = 2_000, usbPrompt = ConnectRecord.UsbPrompt.NO_ANSWER, usbPromptEndMs = 32_000)
+        assertEquals(" | USB prompt +2000 ms: no answer by +32000 ms", added(unanswered))
+        assertEquals(" | USB prompt +2000 ms: still up when the connect ended", added(wake.copy(usbPromptMs = 2_000)))
+        val left = wake.copy(usbPromptMs = 900, usbPrompt = ConnectRecord.UsbPrompt.GONE, usbPromptEndMs = 1_400)
+        assertEquals(" | USB prompt +900 ms: the adapter left +1400 ms", added(left))
+        val appStart = wake.copy(kind = Kind.APP_START, suspendedMs = null, processUptimeMs = 412_345, lastExit = LastExit("low_memory", "remove task"))
+        assertTrue(
+            ConnectLedgerText.line(appStart, utc),
+            ConnectLedgerText.line(appStart, utc).endsWith(
+                "| [timeline] v1 a=1 b=- | head unit up 412.3 s at the process start, previous process ended: low_memory (remove task)",
+            ),
+        )
+        assertTrue(ConnectLedgerText.line(appStart.copy(lastExit = null), utc).endsWith(" | head unit up 412.3 s at the process start"))
+        assertTrue(ConnectLedgerText.line(appStart.copy(lastExit = LastExit("crash")), utc).endsWith("previous process ended: crash"))
     }
 
     @Test

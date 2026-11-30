@@ -17,7 +17,11 @@ import java.util.TimeZone
  *
  * (one line in the file). Times are from the connect's origin; "-" is a step that never came. "video in" (the first
  * video from the adapter reaching the decoder) and "decoder ready" are there only when the record has them: a connect
- * with no picture, or one kept before they were measured, reads as it always did.
+ * with no picture, or one kept before they were measured, reads as it always did. So with what came after (29 Nov), at
+ * the end of the line and only when the record has it, so what reads the line as it was still can: a USB permission
+ * prompt and how it ended (`| USB prompt +1200 ms: allowed +4800 ms`), and an app start's head unit uptime at the
+ * process start and why the process before it ended (`| head unit up 412.3 s at the process start, previous process
+ * ended: low_memory`).
  */
 object ConnectLedgerText {
     private const val MS_PER_S = 1000
@@ -72,8 +76,25 @@ object ConnectLedgerText {
                 else -> ", suspended ${r.suspendedMs} ms while off"
             }
         val adapter = r.adapter?.let(::adapterWords) ?: "no adapter line"
-        return "$stamp ${r.kind.words}: ${outcomeWords(r)} | $steps | $starts, $front$asleep | $adapter | ${r.timeline ?: "no timeline"}"
+        return "$stamp ${r.kind.words}: ${outcomeWords(r)} | $steps | $starts, $front$asleep | $adapter | ${r.timeline ?: "no timeline"}" +
+            promptWords(r) + processWords(r)
     }
+
+    /** A USB permission prompt during the connect, and how it ended; nothing without one. */
+    private fun promptWords(r: ConnectRecord): String {
+        val asked = r.usbPromptMs ?: return ""
+        val end = r.usbPrompt?.let { "${it.words} ${at(r.usbPromptEndMs)}" } ?: "still up when the connect ended"
+        return " | USB prompt ${at(asked)}: $end"
+    }
+
+    /** An app start's head unit uptime at the process start, and why the process before it ended; nothing for the others. */
+    private fun processWords(r: ConnectRecord): String {
+        val up = r.processUptimeMs ?: return ""
+        val exit = r.lastExit?.let { e -> ", previous process ended: ${e.reason}" + e.description?.let { " ($it)" }.orEmpty() }.orEmpty()
+        return " | head unit up ${seconds(up)} at the process start$exit"
+    }
+
+    private fun seconds(ms: Long): String = "${ms / MS_PER_S}.${ms % MS_PER_S / MS_PER_TENTH} s"
 
     private fun outcomeWords(r: ConnectRecord): String =
         when (r.outcome) {
@@ -87,7 +108,7 @@ object ConnectLedgerText {
     private fun notCounted(r: ConnectRecord): String = r.frontMs?.let { "Carlink's screen came to the front ${at(it)}" } ?: "Carlink's screen was not in front"
 
     private fun adapterWords(a: AdapterStartup): String {
-        val up = a.uptimeMs?.let { "${it / MS_PER_S}.${it % MS_PER_S / MS_PER_TENTH} s" } ?: "-"
+        val up = a.uptimeMs?.let(::seconds) ?: "-"
         val nudges = if (a.firstNudges == null && a.secondNudges == null) "-" else "${a.firstNudges ?: "-"}+${a.secondNudges ?: "-"}"
         val psk = a.pskMismatches?.let { if (a.pskAtLeast) ">=$it" else "$it" } ?: "-"
         return "adapter up $up, preload ${a.preload ?: "-"}, absent pages ${a.absentPages ?: "-"}, resets ${a.resets ?: "-"}, " +

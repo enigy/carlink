@@ -28,11 +28,13 @@ import kotlinx.coroutines.launch
  *
  * Each prompt's life is logged at WARN, so a warnings-only logcat can still say whether one was up and how it ended: the
  * ask, its answer (allowed or refused, so long after the ask), no answer within the wait, a late answer, or the device
- * leaving.
+ * leaving. The same goes to [events] as it happens, for the connect ledger.
  */
 class UsbPermissionWait(
     private val scope: CoroutineScope,
     private val timing: Timing = Timing(),
+    /** Each [Event] of a prompt, with [Timing.now] when it came; the connect ledger keeps them (ConnectTimer). */
+    private val events: (Event, Long) -> Unit = { _, _ -> },
     private val setPrompt: (Boolean) -> Unit = UsbPermissionPrompt::set,
 ) {
     /** The bridge, for one device. */
@@ -75,6 +77,9 @@ class UsbPermissionWait(
         PENDING,
     }
 
+    /** A prompt's life: asked, then one end; a late answer follows [NO_ANSWER] when the watch gets one. */
+    enum class Event { ASKED, ALLOWED, REFUSED, NO_ANSWER, GONE, LATE_ALLOWED, LATE_REFUSED }
+
     private val lock = Any()
     private var job: Job? = null
     private var watched: String? = null
@@ -116,6 +121,7 @@ class UsbPermissionWait(
         }
         val askedAt = timing.now()
         synchronized(lock) { asked = name to askedAt }
+        events(Event.ASKED, askedAt)
         logWarn("$label USB permission for $name asked (prompt result $prompt): waiting up to ${timing.promptWaitMs / MS_PER_S} s for an answer", tag = Logger.Tags.USB)
         setPrompt(true)
         onPrompt()
@@ -126,7 +132,17 @@ class UsbPermissionWait(
             if (outcome == Outcome.PENDING) delay(timing.pollMs)
         }
         if (outcome == Outcome.PENDING) outcome = answer(port)
-        logWarn(endLine(label, name, outcome, timing.now() - askedAt, late = false), tag = Logger.Tags.USB)
+        val endedAt = timing.now()
+        logWarn(endLine(label, name, outcome, endedAt - askedAt, late = false), tag = Logger.Tags.USB)
+        events(
+            when (outcome) {
+                Outcome.GRANTED -> Event.ALLOWED
+                Outcome.CLOSED -> Event.REFUSED
+                Outcome.GONE -> Event.GONE
+                Outcome.PENDING -> Event.NO_ANSWER
+            },
+            endedAt,
+        )
         if (outcome != Outcome.PENDING) clearUnlessWatching()
         return outcome
     }
@@ -165,10 +181,20 @@ class UsbPermissionWait(
                 } finally {
                     ended(gen)
                 }
+                val endedAt = timing.now()
                 if (outcome == Outcome.PENDING) {
                     logInfo("$label stopped listening for the USB prompt for $name (Carlink released)", tag = Logger.Tags.USB)
                 } else {
-                    logWarn(endLine(label, name, outcome, timing.now() - since, late = true), tag = Logger.Tags.USB)
+                    logWarn(endLine(label, name, outcome, endedAt - since, late = true), tag = Logger.Tags.USB)
+                    // Before onGrant's start, so the late OK is the connect's it answered.
+                    events(
+                        when (outcome) {
+                            Outcome.GRANTED -> Event.LATE_ALLOWED
+                            Outcome.CLOSED -> Event.LATE_REFUSED
+                            else -> Event.GONE
+                        },
+                        endedAt,
+                    )
                 }
                 if (outcome == Outcome.GRANTED) onGrant()
             }

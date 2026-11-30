@@ -4,8 +4,8 @@ package com.carlink.ledger
  * One connect Carlink timed, for the connect ledger ([ConnectLedger], M2): when its origin was, what kind of connect it
  * was, how long each step took from that origin, and how it ended. Every time is milliseconds from the origin, null when
  * the step never came. It names no phone: no name, model, Bluetooth or Wi-Fi address, network name or place. Its only
- * texts are the adapter's preload word and its timeline line, each checked before it is kept ([AdapterStartup],
- * [AdapterTimeline]).
+ * texts are the adapter's preload word and its timeline line, and an app start's last exit (a reason code and the system's
+ * description), each checked before it is kept ([AdapterStartup], [AdapterTimeline], [LastExit]).
  */
 data class ConnectRecord(
     /** The origin, on the head unit's clock (epoch ms). */
@@ -45,6 +45,19 @@ data class ConnectRecord(
     val adapter: AdapterStartup? = null,
     /** The adapter's `[timeline]` line, verbatim, when it came in the v1 form ([AdapterTimeline]). */
     val timeline: String? = null,
+    /**
+     * Origin to a USB permission prompt asked for during the connect (the last, when there were more); null with none. The
+     * fields from here on came on 29 Nov, within the same schema version: an older record reads back with them null.
+     */
+    val usbPromptMs: Long? = null,
+    /** How that prompt ended; null when the connect ended first. */
+    val usbPrompt: UsbPrompt? = null,
+    /** Origin to that end: the answer, the adapter leaving, or the wait's end with no answer. */
+    val usbPromptEndMs: Long? = null,
+    /** An app start's: the head unit's uptime (elapsedRealtime) at the process start; null for the others. */
+    val processUptimeMs: Long? = null,
+    /** An app start's: why the process before it ended, when Android says ([LastExit]); null for the others. */
+    val lastExit: LastExit? = null,
 ) {
     /** What its times are counted from. */
     val origin: Origin get() = kind.origin
@@ -109,5 +122,22 @@ data class ConnectRecord(
 
         /** The window ended with no session with the adapter: its start or its session failed. */
         ERROR("error", "an error"),
+    }
+
+    /** How a USB permission prompt ended (the bridge's, or Android's own for USB direct). */
+    enum class UsbPrompt(
+        val code: String,
+        val words: String,
+    ) {
+        ALLOWED("allowed", "allowed"),
+        REFUSED("refused", "refused"),
+
+        /** Unanswered when the wait ended; the prompt stays up and a late answer may follow. */
+        NO_ANSWER("no_answer", "no answer by"),
+        LATE_ALLOWED("late_allowed", "allowed late"),
+        LATE_REFUSED("late_refused", "refused late"),
+
+        /** The adapter left while it was up: nothing was refused. */
+        GONE("gone", "the adapter left"),
     }
 }
