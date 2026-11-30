@@ -1,8 +1,10 @@
 package com.carlink.ui.settings
 
 import com.carlink.link.AdapterLink
-import com.carlink.link.ConnectOrder
+import com.carlink.link.ConnectOrder.Route
 import com.carlink.link.LinkMode
+import com.carlink.link.SessionRoute
+import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
@@ -25,19 +27,25 @@ class WifiLinkTextTest {
         assertEquals("Through the Carlink USB bridge app.", WifiLinkText.connectionLine(WifiLinkSettings(), null))
         assertTrue(WifiLinkText.connectionLine(WifiLinkSettings(), null, bridgeInstalled = false).contains("asks Android"))
         assertTrue(WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), null).contains("itself"))
-        // A hotspot set-up an earlier test build made keeps its own words.
-        assertEquals("Connected over the iPhone's hotspot.", WifiLinkText.connectionLine(wifi, ConnectOrder.Route.WIFI))
-        assertTrue(WifiLinkText.connectionLine(wifi, ConnectOrder.Route.USB_BRIDGE).contains("next connection"))
-        // Round 3: Wi-Fi in either mode; before a pick, neither.
-        assertEquals("Pick a Wi-Fi link below, then set it up.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null))
+        // A session up says its own road (the owner, 29 Nov), with the Wi-Fi link's mode as its choice names it.
+        assertEquals("Connected over Wi-Fi (iPhone's hotspot).", WifiLinkText.connectionLine(wifi, SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
+        assertTrue(WifiLinkText.connectionLine(wifi, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP)).contains("next connection"))
+        // Round 3: Wi-Fi in either mode; before a pick, neither. Not set up here: Carlink uses USB meanwhile (29 Nov).
         assertEquals(
-            "Send the hotspot's name and password to the adapter below.",
+            "Wi-Fi isn't set up on this head unit yet — using USB. Pick a Wi-Fi link below, then set it up.",
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null),
+        )
+        assertEquals(
+            "Wi-Fi isn't set up on this head unit yet — using USB. Send the hotspot's name and password to the adapter below.",
             WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT), null),
         )
-        assertEquals("Set up the adapter's Wi-Fi below.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), null))
+        assertEquals(
+            "Wi-Fi isn't set up on this head unit yet — using USB. Set up the adapter's Wi-Fi below.",
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), null),
+        )
         assertEquals("Over the iPhone's hotspot \"MyCar\".", WifiLinkText.connectionLine(wifi, null))
-        assertEquals("Connected over the adapter's Wi-Fi.", WifiLinkText.connectionLine(ap, ConnectOrder.Route.WIFI))
-        assertTrue(WifiLinkText.connectionLine(ap, ConnectOrder.Route.USB_BRIDGE).contains("next connection"))
+        assertEquals("Connected over Wi-Fi (adapter's Wi-Fi).", WifiLinkText.connectionLine(ap, SessionRoute(Route.WIFI, mode = LinkMode.AP)))
+        assertTrue(WifiLinkText.connectionLine(ap, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_CHOSEN)).contains("next connection"))
         assertEquals("This head unit joins the adapter's Wi-Fi, \"CarLink-0000\".", WifiLinkText.connectionLine(ap, null))
         assertEquals("This head unit joins the adapter's Wi-Fi.", WifiLinkText.connectionLine(ap.copy(apName = ""), null))
     }

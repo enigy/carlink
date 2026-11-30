@@ -46,7 +46,10 @@ internal object LinkModeText {
     /** A mode as a sentence names the network it uses. */
     fun linkName(mode: LinkMode?): String = if (mode == LinkMode.HOTSPOT) "the iPhone's hotspot" else "the adapter's Wi-Fi"
 
-    /** The Adapter connection row's line while Wi-Fi is chosen and nothing is set up: what to do next, by the mode picked. */
+    /**
+     * What to do next while Wi-Fi is chosen and nothing is set up, by the mode picked: the end of the Adapter connection
+     * row's line, after the words that Carlink uses USB meanwhile ([RouteText.notSetUpLine]).
+     */
     fun notSetUpLine(picked: LinkMode?): String =
         when (picked) {
             null -> "Pick a Wi-Fi link below, then set it up."

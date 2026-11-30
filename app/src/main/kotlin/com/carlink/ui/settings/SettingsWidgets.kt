@@ -259,7 +259,10 @@ internal fun RowAction(
     }
 }
 
-/** A row whose choice sits under its words, so long option labels never squeeze the title. [selected] null: none yet. */
+/**
+ * A row whose choice sits under its words, so long option labels never squeeze the title. [selected] null: none yet.
+ * [tint] colours the icon only, as [SettingRow]'s does.
+ */
 @Suppress("LongParameterList") // the row's words, its options and the callback
 @Composable
 internal fun <T : Labelled> ChoiceSetting(
@@ -270,9 +273,10 @@ internal fun <T : Labelled> ChoiceSetting(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
+    tint: Color = Color.Unspecified,
 ) {
     Column(modifier = modifier.padding(bottom = 24.dp)) {
-        SettingRow(title = title, subtitle = subtitle, icon = icon)
+        SettingRow(title = title, subtitle = subtitle, icon = icon, tint = tint)
         ChoiceRow(options = options, selected = selected, onSelect = onSelect, modifier = Modifier.padding(start = 88.dp, end = 32.dp))
     }
 }

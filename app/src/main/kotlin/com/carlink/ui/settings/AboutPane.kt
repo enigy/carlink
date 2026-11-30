@@ -41,14 +41,16 @@ import com.carlink.logging.logWarn
  * them the adapter's status card, its name, mode and health with the raw line kept for bug reports (owner, 28 Nov: moved
  * here from Adapter Config, [AdapterStatusCard]); and where lyrics come from and what of them the head unit keeps
  * ([LyricsGroup]). Two columns: the app's and the adapter's on the left, lyrics on the right. [adapterName] and [box] are
- * the Settings screen's live ones, so the card follows the adapter as it did under Adapter Config. How Carlink reaches the
- * adapter, and its firmware, are under Adapter Config ([AdapterPane]).
+ * the Settings screen's live ones, so the card follows the adapter as it did under Adapter Config. [routeLine]: the road the
+ * live session uses, for the card ([RouteText.cardLine]); null with no session. How Carlink reaches the adapter is chosen,
+ * and its firmware updated, under Adapter Config ([AdapterPane]).
  */
 @Composable
 internal fun AboutPane(
     adapterName: String,
     box: BoxSnapshot,
     modifier: Modifier = Modifier,
+    routeLine: String? = null,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(28.dp)) {
         PaneHeader(title = "About")
@@ -62,7 +64,7 @@ internal fun AboutPane(
                     PrivacyRow()
                 }
                 // The version first: what a bug report asks for, in sight as the pane opens; the adapter's below it.
-                AdapterStatusCard(adapterName, box)
+                AdapterStatusCard(adapterName, box, routeLine)
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                 LyricsGroup()
@@ -72,15 +74,17 @@ internal fun AboutPane(
 }
 
 /**
- * The adapter's status card: its name, what it runs ([SettingsModel.adapterMode]), a chip for each of Bluetooth, Wi-Fi,
- * CarPlay and Firmware ([SettingsModel.healthItems]), and the raw CT_PROJ_MODE / CT_BOX_HEALTH line for bug reports once
- * the adapter has sent one. Under Adapter Config until 28 Nov; unchanged but for where it sits.
+ * The adapter's status card: its name, what it runs ([SettingsModel.adapterMode]) and the road the session uses to it
+ * ([routeLine], since 29 Nov: shown only while the adapter is connected), a chip for each of Bluetooth, Wi-Fi, CarPlay and
+ * Firmware ([SettingsModel.healthItems]), and the raw CT_PROJ_MODE / CT_BOX_HEALTH line for bug reports once the adapter
+ * has sent one. Under Adapter Config until 28 Nov.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdapterStatusCard(
     adapterName: String,
     box: BoxSnapshot,
+    routeLine: String?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -95,6 +99,9 @@ private fun AdapterStatusCard(
                 Column {
                     Text(adapterName, style = SettingsStyle.PaneTitle)
                     Text(SettingsModel.adapterMode(box), style = SettingsStyle.RowSubtitle, color = colors.onSurfaceVariant)
+                    if (box.adapterConnected && routeLine != null) {
+                        Text(routeLine, style = SettingsStyle.RowSubtitle, color = colors.onSurfaceVariant)
+                    }
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -2,6 +2,7 @@ package com.carlink.ui.settings
 
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
+import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiBoxSearch
 import com.carlink.link.WifiLinkSettings
@@ -22,21 +23,23 @@ internal object WifiLinkText {
     const val REMOVE_SUBTITLE = "The adapter stops joining the hotspot, and Carlink uses USB."
     const val REMOVE_DIALOG_TITLE = "Remove the Wi-Fi link?"
 
-    /** Under the choice: how Carlink reaches the adapter now, or will, in the words of the Wi-Fi link's mode. */
+    /**
+     * Under the choice: with a session up, the road it uses and why that isn't the one chosen ([RouteText.rowLine], the
+     * session's own road, not the setting's); with none, how Carlink will reach the adapter, and with Wi-Fi chosen but not
+     * set up on this head unit, that it uses USB meanwhile and the step to take below.
+     */
     fun connectionLine(
         s: WifiLinkSettings,
-        linkedOver: ConnectOrder.Route?,
+        session: SessionRoute?,
         bridgeInstalled: Boolean = true,
     ): String {
-        val hotspot = s.hotspotLink
+        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled)
         return when {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
             s.link == AdapterLink.USB_BRIDGE -> "The bridge app isn't installed: Carlink asks Android for the adapter itself."
-            linkedOver == ConnectOrder.Route.WIFI -> if (hotspot) "Connected over the iPhone's hotspot." else "Connected over the adapter's Wi-Fi."
-            !s.setUp -> LinkModeText.notSetUpLine(s.modeChoice)
-            linkedOver != null -> "Over ${if (hotspot) "the hotspot" else "the adapter's Wi-Fi"} from the next connection. Reset connection applies it now."
-            hotspot -> "Over the iPhone's hotspot \"${s.ssid}\"."
+            !s.setUp -> RouteText.notSetUpLine(s, unreadable = s.keyUnreadable)
+            s.hotspotLink -> "Over the iPhone's hotspot \"${s.ssid}\"."
             s.apName.isNotEmpty() -> "This head unit joins the adapter's Wi-Fi, \"${s.apName}\"."
             else -> "This head unit joins the adapter's Wi-Fi."
         }

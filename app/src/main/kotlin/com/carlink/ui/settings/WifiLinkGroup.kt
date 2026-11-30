@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NetworkWifi
 import androidx.compose.material.icons.filled.SignalWifiConnectedNoInternet4
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +41,7 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ApBand
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.LinkMode
+import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
@@ -84,17 +87,10 @@ internal fun WifiLinkGroup(
         }
     }
     SettingsGroup {
-        ChoiceSetting(
-            title = WifiLinkText.TITLE,
-            options = AdapterLink.entries,
-            selected = settings.link,
-            onSelect = {
-                carlinkManager.wifiLink.setLink(it)
-                logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
-            },
-            subtitle = WifiLinkText.connectionLine(settings, linkedOver?.route, live.bridgeInstalled),
-            icon = Icons.Default.Wifi,
-        )
+        AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled) {
+            carlinkManager.wifiLink.setLink(it)
+            logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
+        }
         if (settings.wifiChosen) {
             GroupDivider()
             LinkModeRow(settings) {
@@ -125,6 +121,30 @@ internal fun WifiLinkGroup(
         }
     }
     if (askRemove) RemoveDialog(carlinkManager, settings, live.bridgeInstalled, onDone = { askRemove = false }) { outcome = it }
+}
+
+/**
+ * The choice of road and its line ([WifiLinkText.connectionLine]): with a session up, the road it uses, its own and not the
+ * setting's. With Wi-Fi chosen but not set up on this head unit (the owner's 29 Nov truck test) the line says so and that
+ * Carlink uses USB meanwhile, and the icon shows Wi-Fi off in the caution colour; the set-up it needs is right below.
+ */
+@Composable
+internal fun AdapterConnectionRow(
+    settings: WifiLinkSettings,
+    session: SessionRoute?,
+    bridgeInstalled: Boolean,
+    onSelect: (AdapterLink) -> Unit,
+) {
+    val notSetUp = settings.wifiChosen && !settings.setUp
+    ChoiceSetting(
+        title = WifiLinkText.TITLE,
+        options = AdapterLink.entries,
+        selected = settings.link,
+        onSelect = onSelect,
+        subtitle = WifiLinkText.connectionLine(settings, session, bridgeInstalled),
+        icon = if (notSetUp) Icons.Default.WifiOff else Icons.Default.Wifi,
+        tint = if (notSetUp) MaterialTheme.colorScheme.tertiary else Color.Unspecified,
+    )
 }
 
 /**

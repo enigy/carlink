@@ -30,8 +30,11 @@ class AboutPaneTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun show(box: BoxSnapshot) {
-        compose.setContent { MaterialTheme { AboutPane(ADAPTER, box) } }
+    private fun show(
+        box: BoxSnapshot,
+        routeLine: String? = null,
+    ) {
+        compose.setContent { MaterialTheme { AboutPane(ADAPTER, box, routeLine = routeLine) } }
     }
 
     @Test
@@ -77,6 +80,22 @@ class AboutPaneTest {
         compose.onNodeWithText("Not connected").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("not running").assertCountEquals(4)
         compose.onNodeWithText("Technical status").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the card says the road the session uses, under what the adapter runs, and none with no adapter`() {
+        val line = "${RouteText.OVER_USB_BRIDGE} — ${RouteText.Why.NOT_SET_UP.words}"
+        show(RUNNING, routeLine = line)
+        val mode = compose.onNodeWithText("Wireless CarPlay running").getBoundsInRoot()
+        val road = compose.onNodeWithText(line).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("under the mode line: $road, $mode", road.top >= mode.bottom)
+    }
+
+    @Test
+    fun `with no adapter the card claims no road, even if handed one`() {
+        show(BoxSnapshot(), routeLine = RouteText.OVER_WIFI)
+        compose.onNodeWithText("Not connected").assertIsDisplayed()
+        compose.onNodeWithText(RouteText.OVER_WIFI).assertDoesNotExist()
     }
 
     @Test

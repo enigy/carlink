@@ -82,6 +82,7 @@ import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.LocalPaneScroll
 import com.carlink.ui.settings.PaneScroll
 import com.carlink.ui.settings.PhonesPane
+import com.carlink.ui.settings.RouteText
 import com.carlink.ui.settings.ScrollColumn
 import com.carlink.ui.settings.SettingsCategory
 import com.carlink.ui.settings.SettingsLiveState
@@ -271,7 +272,13 @@ private fun CategoryPane(
         SettingsCategory.TROUBLESHOOT -> TroubleshootPane(panes.carlinkManager, panes.live, connected = panes.connected)
         SettingsCategory.ADAPTER -> AdapterPane(panes.carlinkManager, panes.live)
         // The adapter's status card is About's (owner, 28 Nov): read here, so it follows the live state as it did in Adapter Config.
-        SettingsCategory.ABOUT -> AboutPane(panes.carlinkManager.adapterName, panes.live.box)
+        SettingsCategory.ABOUT -> {
+            // With it, the road the live session uses (the owner, 29 Nov): the session's own, and none without one.
+            val manager = panes.carlinkManager
+            val session by manager.linkedOver.collectAsState()
+            val wifi by manager.wifiLink.flow.collectAsState()
+            AboutPane(manager.adapterName, panes.live.box, routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled))
+        }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
     }
 }

@@ -1,0 +1,120 @@
+package com.carlink.ui.settings
+
+import com.carlink.link.AdapterLink
+import com.carlink.link.ConnectOrder.Route
+import com.carlink.link.LinkMode
+import com.carlink.link.SessionRoute
+import com.carlink.link.SessionRoute.WifiSkip
+import com.carlink.link.WifiLinkSettings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * The road the live session uses, in the driver's words (the owner, 29 Nov): About's card, the Adapter connection row, and
+ * the not-set-up state that left the truck's test on USB with nothing on screen to say so.
+ */
+class RouteTextTest {
+    private val usb = WifiLinkSettings()
+    private val wifiNew = WifiLinkSettings(link = AdapterLink.WIFI)
+    private val hotspot = WifiLinkSettings(link = AdapterLink.WIFI, ssid = "Test Hotspot 0000", keyStored = true, mode = LinkMode.HOTSPOT)
+    private val ap = WifiLinkSettings(link = AdapterLink.WIFI, keyStored = true, mode = LinkMode.AP, apName = "CarLink-0000")
+
+    private val bridge = SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_CHOSEN)
+
+    @Test
+    fun `each road says plainly which it is`() {
+        assertEquals("Connected over USB (bridge)", RouteText.connected(bridge))
+        assertEquals("Connected over USB (direct)", RouteText.connected(SessionRoute(Route.USB_DIRECT, WifiSkip.NOT_CHOSEN)))
+        assertEquals("Connected over Wi-Fi (iPhone's hotspot)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
+        assertEquals("Connected over Wi-Fi (adapter's Wi-Fi)", RouteText.connected(SessionRoute(Route.WIFI, mode = LinkMode.AP)))
+        assertEquals("Connected over Wi-Fi", RouteText.connected(SessionRoute(Route.WIFI)))
+    }
+
+    @Test
+    fun `About's card claims no road without a session, and says the road chosen as it is`() {
+        assertNull(RouteText.cardLine(hotspot, null, bridgeInstalled = true))
+        assertEquals("Connected over USB (bridge)", RouteText.cardLine(usb, bridge, bridgeInstalled = true))
+        assertEquals("Connected over Wi-Fi (iPhone's hotspot)", RouteText.cardLine(hotspot, SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT), true))
+        assertEquals(
+            "USB bridge chosen without the bridge: direct is the road",
+            "Connected over USB (direct)",
+            RouteText.cardLine(usb, SessionRoute(Route.USB_DIRECT, WifiSkip.NOT_CHOSEN), bridgeInstalled = false),
+        )
+    }
+
+    @Test
+    fun `a session on USB with Wi-Fi chosen says why it isn't on Wi-Fi`() {
+        fun card(
+            s: WifiLinkSettings,
+            skip: WifiSkip?,
+        ) = RouteText.cardLine(s, SessionRoute(Route.USB_BRIDGE, skip), bridgeInstalled = true)
+        // The 29 Nov truck test.
+        assertEquals("Connected over USB (bridge) — Wi-Fi isn't set up on this head unit yet", card(wifiNew, WifiSkip.NOT_SET_UP))
+        assertEquals(
+            "Connected over USB (bridge) — this head unit can no longer read its Wi-Fi key",
+            card(hotspot.copy(keyUnreadable = true), WifiSkip.KEY_UNREADABLE),
+        )
+        assertEquals("Connected over USB (bridge) — the adapter wasn't found on Wi-Fi", card(hotspot, WifiSkip.NOT_FOUND))
+        assertEquals("Connected over USB (bridge) — the adapter didn't answer on Wi-Fi", card(ap, WifiSkip.NO_HELLO_ACK))
+        assertEquals("Connected over USB (bridge) — this head unit couldn't read its Wi-Fi key just now", card(hotspot, WifiSkip.KEY_UNREADABLE))
+        // Wi-Fi chosen, or set up over this very session, after it started on USB.
+        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(hotspot, WifiSkip.NOT_CHOSEN))
+        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(ap, WifiSkip.NOT_SET_UP))
+    }
+
+    @Test
+    fun `a USB choice made during a session on another road applies from the next connection`() {
+        val onWifi = SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)
+        assertEquals("Connected over Wi-Fi (iPhone's hotspot) — USB bridge from the next connection", RouteText.cardLine(usb, onWifi, bridgeInstalled = true))
+        assertEquals(
+            "Connected over USB (bridge) — USB direct from the next connection",
+            RouteText.cardLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), bridge, bridgeInstalled = true),
+        )
+    }
+
+    @Test
+    fun `the Adapter connection row with a session gives the road, then why, and the step to take when Wi-Fi isn't set up here`() {
+        assertEquals("Connected over USB (bridge).", RouteText.rowLine(usb, bridge, bridgeInstalled = true))
+        assertEquals(
+            "Wi-Fi isn't set up on this head unit yet — connected over USB (bridge). Send the hotspot's name and password to the adapter below.",
+            RouteText.rowLine(wifiNew.copy(pickedMode = LinkMode.HOTSPOT), SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP), true),
+        )
+        assertEquals(
+            "This head unit can no longer read its Wi-Fi key — connected over USB (direct). Set up the adapter's Wi-Fi below.",
+            RouteText.rowLine(ap.copy(keyUnreadable = true), SessionRoute(Route.USB_DIRECT, WifiSkip.KEY_UNREADABLE), false),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP), true),
+        )
+        assertEquals("Connected over Wi-Fi (adapter's Wi-Fi).", RouteText.rowLine(ap, SessionRoute(Route.WIFI, mode = LinkMode.AP), true))
+    }
+
+    @Test
+    fun `Wi-Fi chosen and not set up on this head unit, the row says so in plain words, with no session too`() {
+        assertEquals(
+            "Wi-Fi isn't set up on this head unit yet — using USB. Pick a Wi-Fi link below, then set it up.",
+            WifiLinkText.connectionLine(wifiNew, null),
+        )
+        assertEquals(
+            "Wi-Fi isn't set up on this head unit yet — using USB. Send the hotspot's name and password to the adapter below.",
+            WifiLinkText.connectionLine(wifiNew.copy(pickedMode = LinkMode.HOTSPOT), null),
+        )
+        assertEquals(
+            "a key this head unit can't read keeps its own words",
+            "This head unit can no longer read its Wi-Fi key — using USB. Send the hotspot's name and password to the adapter below.",
+            WifiLinkText.connectionLine(hotspot.copy(keyUnreadable = true), null),
+        )
+        assertEquals(
+            "This head unit can no longer read its Wi-Fi key — using USB. Set up the adapter's Wi-Fi below.",
+            WifiLinkText.connectionLine(ap.copy(keyUnreadable = true), null),
+        )
+        // Set up, no session: as before.
+        assertEquals("Over the iPhone's hotspot \"Test Hotspot 0000\".", WifiLinkText.connectionLine(hotspot, null))
+    }
+}
