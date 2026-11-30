@@ -174,6 +174,18 @@ The code lets you see that Carlink is talking to your adapter (not a neighbour's
 
 An adapter that has been used doesn't offer the set-up Wi-Fi; to offer it again, power the adapter up with a USB stick in it that holds an empty file named `OCBM_WIFI_RESET`.
 
+### Wi-Fi link: iPhone's hotspot and channels
+
+With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **iPhone's hotspot**, the adapter and the head unit both join your iPhone's Personal Hotspot. Its band is set on the iPhone: **Maximize Compatibility** on is 2.4 GHz, off is 5 GHz. The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
+
+If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or Maximize Compatibility is switched mid-drive. Then:
+
+- The Wi-Fi link stays off for that drive, and Carlink uses USB through the bridge. With no bridge, Carlink waits for Wi-Fi instead, and since nothing is on the screen to cut, the adapter moves by itself.
+- At the next start of CarPlay or of the adapter, the adapter follows the hotspot and the Wi-Fi link works again.
+- Before any iPhone has connected for wireless CarPlay, the adapter moves by itself once it has heard the hotspot twice, a minute apart.
+
+**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the truck. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (iPhone's hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
+
 ### About the bridge
 
 The bridge uses the same package name as Carlink-legacy's (`android.car.usb.handler`, the name GM's head unit hands USB devices to) and answers only Carlink, so installing it replaces Carlink-legacy's bridge. From 1.0.4 it answers only a Carlink signed by this project (the Play app-signing or upload certificate, pinned in `bridge/build.gradle.kts`), or one installed by the Play Store. 1.0.6 adds a second way to open a device, for the USB stick a stock adapter shares while Carlink converts it; Carlink's connection to the adapter is unchanged, so 1.0.5 still works for everything else. 1.0.7 gives each open a handle of its own that says why it ended, and 1.0.8 adds the owner's opt-in for other apps (off by default; [Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)). Carlink 2.20 still works with 1.0.6, without Bridge Config. 1.0.9 updates itself: from Carlink 2.24, when a newer bridge is pinned, Settings › Adapter Config › USB bridge offers Update while parked, so later bridges need no USB drive.
