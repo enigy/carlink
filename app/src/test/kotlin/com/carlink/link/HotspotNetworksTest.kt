@@ -5,6 +5,7 @@ import com.carlink.link.HotspotNetworks.Entry
 import com.carlink.link.HotspotNetworks.Name
 import com.carlink.link.HotspotNetworks.Refresh
 import com.carlink.link.HotspotNetworks.Reply
+import com.carlink.link.HotspotNetworks.ScanAnyway
 import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.Seen
 import com.carlink.link.HotspotNetworks.State
@@ -21,8 +22,8 @@ import org.junit.Test
  * The hotspot picker's list from what the adapter's station hears ([HotspotNetworks]): the contract's answer read into
  * entries (its bands from the flags, its security, the hotspot the link holds), a name as its bytes say, the head unit's
  * network first then the strongest, the signal on Android's scale, which entries the hotspot link can take, what the list
- * says and what Refresh does, cause by cause, and no name in any log line or [toString]. Made-up names only, and the
- * protocol doc's own example (enigy/ocbm fa3ac75).
+ * says and what Refresh does, cause by cause, where Scan anyway is offered (busy with CarPlay's Wi-Fi, never during a call),
+ * and no name in any log line or [toString]. Made-up names only, and the protocol doc's own example (enigy/ocbm fa3ac75).
  */
 class HotspotNetworksTest {
     /** Bytes from hex pairs, as the protocol doc writes them: spaces and line breaks between. */
@@ -86,9 +87,9 @@ class HotspotNetworksTest {
         assertEquals(Band.GHZ_5, Band.of(5170))
         assertEquals(listOf(Security.OPEN, Security.PSK, Security.NOT_JOINABLE, Security.NOT_JOINABLE), (0..3).map(Security::of))
         assertEquals(
-            "a status newer than this Carlink reads as failed",
-            listOf(Status.OK, Status.BUSY, Status.FAILED, Status.NO_RADIO, Status.SCANNING, Status.FAILED),
-            (0..5).map(Status::of),
+            "5 BUSY_AP (enigy/ocbm fed3d56); a status newer than this Carlink reads as failed",
+            listOf(Status.OK, Status.BUSY, Status.FAILED, Status.NO_RADIO, Status.SCANNING, Status.BUSY_AP, Status.FAILED),
+            (0..6).map(Status::of),
         )
     }
 
@@ -164,7 +165,7 @@ class HotspotNetworksTest {
         // Refresh: none where it can't help; waiting while asked; LAST for a scan already asked for; else a scan.
         val refresh = State.entries.associateWith { it.refresh }
         assertEquals(listOf(State.NOT_SUPPORTED, State.NO_RADIO), refresh.filterValues { it == Refresh.NONE }.keys.toList())
-        assertEquals(listOf(State.ASKING, State.SCANNING), refresh.filterValues { it == Refresh.WAIT }.keys.toList())
+        assertEquals(listOf(State.ASKING, State.SCANNING, State.FORCED_SCANNING), refresh.filterValues { it == Refresh.WAIT }.keys.toList())
         assertEquals(listOf(State.NO_SESSION, State.LINK_LOST), refresh.filterValues { it == Refresh.LAST }.keys.toList())
         assertTrue(listOf(Refresh.LAST, Refresh.FRESH).all { it.asks } && listOf(Refresh.NONE, Refresh.WAIT).none { it.asks })
         // Which answers replace the list shown: one with a list, or OK (none heard); not SCANNING or BUSY with none.
@@ -172,8 +173,38 @@ class HotspotNetworksTest {
         assertTrue(Reply.Answer(Status.FAILED, listOf(seen(CAR, emptySet(), -60)), 30).showsList)
         assertFalse(Reply.Answer(Status.SCANNING, emptyList(), null).showsList)
         assertFalse(Reply.Answer(Status.BUSY, emptyList(), null).showsList)
+        assertFalse(Reply.Answer(Status.BUSY_AP, emptyList(), null).showsList)
         assertTrue(Reply.Answer(Status.SCANNING, emptyList(), null).scanning)
         assertFalse(Reply.LinkLost.scanning)
+    }
+
+    @Test
+    fun `busy with CarPlay's Wi-Fi - its own state, Refresh still a scan, a forced scan under way, and one Carlink withheld`() {
+        val busyAp = Reply.Answer(Status.BUSY_AP, emptyList(), null)
+        assertEquals(State.BUSY_AP, State.of(busyAp, scanning = false, listed = false))
+        assertEquals("a list from before stays: the state is the adapter's", State.BUSY_AP, State.of(busyAp, scanning = false, listed = true))
+        assertEquals("FRESH in that state answers BUSY_AP again, or scans once the phone has gone", Refresh.FRESH, State.BUSY_AP.refresh)
+        assertEquals("plain busy is another state", State.BUSY, State.of(Reply.Answer(Status.BUSY, emptyList(), null), scanning = false, listed = false))
+        // The driver's forced scan under way: the picker's own flag, or the adapter's SCANNING after it.
+        assertEquals(State.FORCED_SCANNING, State.of(busyAp, scanning = true, listed = false, forced = true))
+        assertEquals(State.FORCED_SCANNING, State.of(Reply.LinkLost, scanning = true, listed = true, forced = true))
+        assertEquals(State.FORCED_SCANNING, State.of(Reply.Answer(Status.SCANNING, emptyList(), null), scanning = false, listed = false, forced = true))
+        val outcome = Reply.Answer(Status.OK, listOf(seen(CAR, emptySet(), -60)), 3)
+        assertEquals("its outcome is the list's state as any scan's", State.LISTED, State.of(outcome, scanning = false, listed = true, forced = true))
+        // Not sent (a call, or not parked): the adapter's word stands.
+        assertEquals(State.BUSY_AP, State.of(Reply.Withheld("a phone call is on"), scanning = false, listed = false))
+        assertFalse(Reply.Withheld("a phone call is on").scanning)
+    }
+
+    @Test
+    fun `Scan anyway only where the adapter is busy with CarPlay's Wi-Fi, with a session, and never during a call`() {
+        assertEquals(ScanAnyway.OFFERED, ScanAnyway.of(State.BUSY_AP, available = true, callActive = false))
+        assertEquals(ScanAnyway.NOT_DURING_CALL, ScanAnyway.of(State.BUSY_AP, available = true, callActive = true))
+        assertEquals("no session to send it over", ScanAnyway.NOT_OFFERED, ScanAnyway.of(State.BUSY_AP, available = false, callActive = false))
+        for (state in State.entries.filter { it != State.BUSY_AP }) {
+            assertEquals(state.name, ScanAnyway.NOT_OFFERED, ScanAnyway.of(state, available = true, callActive = false))
+            assertEquals(state.name, ScanAnyway.NOT_OFFERED, ScanAnyway.of(state, available = true, callActive = true))
+        }
     }
 
     @Test
@@ -192,6 +223,25 @@ class HotspotNetworksTest {
         assertEquals("[WIFI] the adapter's networks, the scan's outcome: the session ended during the scan", HotspotNetworks.replyLine("the scan's outcome", Reply.LinkLost))
         assertEquals("[WIFI] the adapter's networks, its last look: its firmware doesn't list networks", HotspotNetworks.replyLine("its last look", Reply.NotSupported))
         assertEquals("[WIFI] the adapter's networks, a full scan: no answer Carlink could read", HotspotNetworks.replyLine("a full scan", Reply.NoAnswer))
+        // Busy with CarPlay's Wi-Fi, a forced scan, and one Carlink withheld.
+        val busyAp = Reply.Answer(Status.BUSY_AP, emptyList(), null)
+        assertEquals(
+            "[WIFI] the adapter's networks, a full scan: busy: CarPlay's Wi-Fi holds the radio, no hotspot set up",
+            HotspotNetworks.replyLine("a full scan", busyAp),
+        )
+        assertEquals("[WIFI] the adapter's networks, a forced scan: scanning", HotspotNetworks.replyLine("a forced scan", Reply.Answer(Status.SCANNING, emptyList(), null)))
+        assertEquals(
+            "[WIFI] the adapter's networks, a forced scan: not sent, a phone call is on",
+            HotspotNetworks.replyLine("a forced scan", Reply.Withheld("a phone call is on")),
+        )
+        assertEquals(
+            "[WIFI] Hotspot picker: 0 networks listed, the current one among them: no (busy: CarPlay's Wi-Fi holds the radio, no hotspot set up)",
+            HotspotNetworks.logLine(emptyList(), State.BUSY_AP),
+        )
+        assertEquals(
+            "[WIFI] Hotspot picker: 2 networks listed, the current one among them: yes (scanning, a forced scan)",
+            HotspotNetworks.logLine(list, State.FORCED_SCANNING),
+        )
         val shown = listOf(list.toString(), reply.toString(), reply.seen.toString(), Name.Text(PHONE).toString(), Name.ofBytes(byteArrayOf(0x54, 0xE9.toByte())).toString())
         for (s in shown) assertFalse(s, s.contains("Example") || s.contains("Test") || s.contains("Caf"))
     }

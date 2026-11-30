@@ -117,6 +117,9 @@ internal class SettingsLiveState(
     /** The live session's adapter lists the Wi-Fi networks it hears, for the hotspot picker; null with no session to ask. */
     var hotspotScanSupported by mutableStateOf<Boolean?>(null)
 
+    /** A phone call is on ([CarlinkManager.phoneCallActive]): the hotspot picker's Scan anyway, which restarts CarPlay, waits. */
+    var callActive by mutableStateOf(false)
+
     /** The USB bridge is installed: with Wi-Fi it is optional, and without it the cluster gets no turn icons. */
     var bridgeInstalled by mutableStateOf(true)
 
@@ -167,6 +170,7 @@ internal fun rememberSettingsLiveState(
             live.parked = carlinkManager.isParked
             live.wifiLinkSupported = carlinkManager.wifiLinkSupported
             live.hotspotScanSupported = carlinkManager.hotspotScanSupported
+            live.callActive = carlinkManager.phoneCallActive
             live.bridgeInstalled = CarlinkBridge.isInstalled(context)
             val install = carlinkManager.oneFileInstall.install.value
             live.box =

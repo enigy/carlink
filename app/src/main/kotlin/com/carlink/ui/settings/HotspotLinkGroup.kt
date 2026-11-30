@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.carlink.CarlinkManager
+import com.carlink.callui.CallRoster
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.HotspotNetworks
 import com.carlink.link.SetupOverNetwork
@@ -91,11 +92,11 @@ internal fun HotspotSetUp(
     val editable = live.parked && !busy
     HotspotBandRow(fiveGhz = fiveGhz)
     GroupDivider()
-    HotspotPickerRow(
-        source = carlinkManager.hotspotScan,
+    LiveHotspotPicker(
+        carlinkManager,
+        live,
         subtitle = HotspotPickerText.rowLine(live.hotspotScanSupported, picked?.takeIf { pickedName == ssid }, fiveGhz),
         enabled = editable,
-        available = live.hotspotScanSupported == true,
         on = names.on,
     ) { entry ->
         picked = entry
@@ -135,6 +136,33 @@ internal fun HotspotSetUp(
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) {
         HotspotSetupNetworkRow(carlinkManager, name, password, pickedName, enabled = live.parked && problem == null && !busy)
     }
+}
+
+/**
+ * The picker ([HotspotPickerRow]) over the live session: the adapter's own scan ([CarlinkManager.hotspotScan]) while that
+ * adapter lists networks, and whether a phone call is on, so Scan anyway, which restarts CarPlay, waits: the call pane's
+ * state at once (a call ringing in), beside Settings' poll ([SettingsLiveState.callActive]), which also sees a call's audio.
+ */
+@Suppress("LongParameterList") // the manager and Settings' state, then the row's words, its gate, the head unit's network and the pick
+@Composable
+private fun LiveHotspotPicker(
+    carlinkManager: CarlinkManager,
+    live: SettingsLiveState,
+    subtitle: String,
+    enabled: Boolean,
+    on: String?,
+    onPick: (HotspotNetworks.Entry) -> Unit,
+) {
+    val call by carlinkManager.callPresentationFlow.collectAsState()
+    HotspotPickerRow(
+        source = carlinkManager.hotspotScan,
+        subtitle = subtitle,
+        enabled = enabled,
+        available = live.hotspotScanSupported == true,
+        callActive = live.callActive || call != CallRoster.Presentation.None,
+        on = on,
+        onPick = onPick,
+    )
 }
 
 /**

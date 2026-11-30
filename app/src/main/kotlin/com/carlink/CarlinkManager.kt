@@ -930,10 +930,29 @@ class CarlinkManager(
     }
 
     /** The hotspot picker's networks as the adapter's own station hears them ([AdapterScan]), over whatever session is up. */
-    val hotspotScan = AdapterScan(::scanSession, log = { logInfo(it, tag = Logger.Tags.ADAPTR) })
+    val hotspotScan = AdapterScan(::scanSession, log = { logInfo(it, tag = Logger.Tags.ADAPTR) }, forceWithheld = ::forcedScanWithheld)
 
     /** The live session's adapter lists the networks it hears; null with no session to ask. */
     val hotspotScanSupported: Boolean? get() = scanSession()?.takesScan
+
+    /**
+     * A phone call is on: iOS reports one, ringing, dialling, connecting, active or held (the call pane's state, the
+     * `[CALL_STATE]` records), or the call's audio is up (the display-off logic's `call=`). The hotspot picker's Scan
+     * anyway, which restarts CarPlay, waits for it to end.
+     */
+    val phoneCallActive: Boolean get() = callActive() || callPresentationState.value != CallRoster.Presentation.None
+
+    /**
+     * Why the hotspot picker's forced scan (MGMT_WIFI_SCAN FORCE), which takes CarPlay's Wi-Fi down and so restarts CarPlay,
+     * mustn't go to the adapter now; null when it may. The picker offers it only parked and with no call; this is asked again
+     * as it is sent ([AdapterScan.force]).
+     */
+    private fun forcedScanWithheld(): String? =
+        when {
+            phoneCallActive -> "a phone call is on"
+            !isParked -> "the vehicle isn't known to be parked"
+            else -> null
+        }
 
     /**
      * The scan's view of the live session, whichever way it reached the adapter; null with none. MGMT_WIFI_SCAN goes only to

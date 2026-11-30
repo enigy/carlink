@@ -362,7 +362,8 @@ object Ocbm {
 
     /**
      * `[MGMT_WIFI_SCAN][kind]` ([WifiScan]): the networks the adapter's station hears, for the hotspot picker. Kind LAST
-     * never scans; FRESH starts a scan of both bands and answers at once, its outcome asked with LAST about once a second.
+     * never scans; FRESH starts a scan of both bands and answers at once, its outcome asked with LAST about once a second;
+     * FORCE is FRESH, and where the adapter says BUSY_AP it takes CarPlay's Wi-Fi down for the scan (CarPlay restarts).
      * Always one MGMT_ACK, the list after its status ([WifiScan.answer]). Only with [CAP_WIFI_SCAN].
      */
     const val MGMT_WIFI_SCAN: Byte = 0x0F

@@ -7,8 +7,9 @@ import com.carlink.link.HotspotNetworks.State
 /**
  * The words of the hotspot's network picker ([HotspotPickerRow], [NetworkPickerDialog]; the owner, 30 Nov: "why not just
  * offer a wifi scan and pick the wifi name that the user wants?", and the adapter's own scan as its source): the row, the
- * list's entries, and what the list says, one cause in one line with what to do. Whatever the list can't show, the typed
- * name is still the way ([TYPE_IT]).
+ * list's entries, and what the list says, one cause in one line with what to do; where the adapter can't scan beside
+ * CarPlay's Wi-Fi, Scan anyway with its cost ([SCAN_ANYWAY], [SCAN_ANYWAY_NOTE]) and its question. Whatever the list can't
+ * show, the typed name is still the way ([TYPE_IT]).
  */
 internal object HotspotPickerText {
     const val TITLE = "Choose a network"
@@ -47,10 +48,29 @@ internal object HotspotPickerText {
     /** Why an entry takes no tap: a name that isn't UTF-8 ([HotspotNetworks.Name.NotText]); Carlink sends a name as text. */
     const val NOT_TEXT = "Its name isn't UTF-8 text, so Carlink can't send it."
 
+    /**
+     * The list's second action where the adapter can't scan beside CarPlay's Wi-Fi ([State.BUSY_AP]; the owner, 30 Nov:
+     * "Scan anyway: CarPlay will restart (about 20 seconds)"), and its question's answer.
+     */
+    const val SCAN_ANYWAY = "Scan anyway"
+
+    /** Beside Scan anyway: what it costs, said before the tap. */
+    const val SCAN_ANYWAY_NOTE = "CarPlay will restart: about 20 seconds without it."
+
+    /** Beside Scan anyway, not offered during a phone call (CarPlay mustn't restart then): the typed name stays the way. */
+    const val NOT_DURING_CALL = "Not during a call."
+
+    /** The question before the forced scan, as Settings asks before each action that interrupts CarPlay (Troubleshoot's fixes). */
+    const val SCAN_ANYWAY_TITLE = "Scan anyway?"
+    const val SCAN_ANYWAY_TEXT =
+        "The adapter takes its Wi-Fi down to scan, then brings it back. Your iPhone reconnects on its own; expect about 20 seconds without CarPlay."
+
     private const val NO_SESSION = "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below."
     private const val NOT_SUPPORTED = "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below."
     private const val NO_RADIO = "This adapter has no Wi-Fi station to scan with, so it can't list networks. Type the hotspot's name below."
     private const val SCANNING = "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds."
+    private const val FORCED_SCANNING = "The adapter is scanning for Wi-Fi networks; CarPlay is restarting, back in about 20 seconds."
+    private const val BUSY_AP = "The adapter can't scan while CarPlay is running on its Wi-Fi and no hotspot is set up yet"
     private const val NONE_HEARD = "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below."
     private const val HEARD_BEFORE = "the list shows what it heard before."
     private const val TYPE_INSTEAD = "or type the hotspot's name below."
@@ -61,16 +81,19 @@ internal object HotspotPickerText {
 
     /**
      * What the list says ([HotspotNetworks.State.of]), with what to do. [listed]: entries show under it (an answer that
-     * brought no list leaves the one before); [ageSeconds]: how old the adapter said its list was.
+     * brought no list leaves the one before); [ageSeconds]: how old the adapter said its list was; [scanAnyway]: Scan anyway
+     * is offered beside it ([HotspotNetworks.ScanAnyway.OFFERED]), so the line names it (not during a call).
      */
     fun stateLine(
         state: State,
         listed: Boolean,
         ageSeconds: Int? = null,
+        scanAnyway: Boolean = false,
     ): String =
         when (state) {
             State.ASKING -> "Asking the adapter which Wi-Fi networks it hears..."
             State.SCANNING -> either(listed, SCANNING, "$SCANNING Meanwhile $HEARD_BEFORE")
+            State.FORCED_SCANNING -> either(listed, FORCED_SCANNING, "$FORCED_SCANNING Meanwhile $HEARD_BEFORE")
             State.NO_SESSION -> NO_SESSION
             State.NOT_SUPPORTED -> NOT_SUPPORTED
             State.NO_RADIO -> NO_RADIO
@@ -80,6 +103,7 @@ internal object HotspotPickerText {
                     "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD",
                     "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment.",
                 )
+            State.BUSY_AP -> busyApLine(listed, scanAnyway)
             State.SCAN_FAILED ->
                 either(
                     listed,
@@ -99,7 +123,7 @@ internal object HotspotPickerText {
                     "The link to the adapter dropped during the scan: $HEARD_BEFORE Carlink asks again once it has reconnected.",
                 )
             State.NONE_HEARD -> NONE_HEARD
-            State.LISTED -> ago(ageSeconds)?.let { "The Wi-Fi networks the adapter heard $it. Tap the hotspot." } ?: "The Wi-Fi networks the adapter hears. Tap the hotspot."
+            State.LISTED -> listedLine(ageSeconds)
         }
 
     private fun either(
@@ -107,6 +131,24 @@ internal object HotspotPickerText {
         alone: String,
         withList: String,
     ): String = if (listed) withList else alone
+
+    /**
+     * [State.BUSY_AP]'s line: why the adapter can't scan, then Scan anyway or the typed name ([scanAnyway] false: only the
+     * typed name, as during a call); with a list from before ([listed]), that it shows what the adapter heard then.
+     */
+    private fun busyApLine(
+        listed: Boolean,
+        scanAnyway: Boolean,
+    ): String =
+        when {
+            listed -> "$BUSY_AP: $HEARD_BEFORE"
+            scanAnyway -> "$BUSY_AP. Scan anyway, $TYPE_INSTEAD"
+            else -> "$BUSY_AP. Type the hotspot's name below."
+        }
+
+    /** [State.LISTED]'s line, with how old the adapter's list is when that is a minute or more ([ago]). */
+    private fun listedLine(ageSeconds: Int?): String =
+        ago(ageSeconds)?.let { "The Wi-Fi networks the adapter heard $it. Tap the hotspot." } ?: "The Wi-Fi networks the adapter hears. Tap the hotspot."
 
     /** How old the adapter's list is, in words; null under a minute (or not said), when the list counts as now. */
     fun ago(seconds: Int?): String? =

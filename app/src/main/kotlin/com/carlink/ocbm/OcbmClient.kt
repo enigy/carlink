@@ -1483,7 +1483,7 @@ private fun mgmtVerbName(v: Byte): String = MGMT_VERB_NAMES[v] ?: "0x%02x".forma
 /** A request for the log: its verb, a scan's kind, and a pairing window's seconds (no MACs or other arguments). */
 private fun mgmtRequestName(request: ByteArray): String {
     val verb = mgmtVerbName(request[0])
-    if (request[0] == Ocbm.MGMT_WIFI_SCAN && request.size == 2) return "$verb ${if (request[1] == WifiScan.KIND_FRESH) "FRESH" else "LAST"}"
+    if (request[0] == Ocbm.MGMT_WIFI_SCAN && request.size == 2) return "$verb ${WifiScan.kindName(request[1])}"
     if (request[0] != Ocbm.MGMT_PAIR_WINDOW || request.size < MGMT_ACK_LEN) return verb
     val seconds = (request[1].toInt() and 0xFF) or ((request[2].toInt() and 0xFF) shl Byte.SIZE_BITS)
     return "$verb ${seconds}s"

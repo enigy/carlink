@@ -13,7 +13,8 @@ import org.junit.Test
 
 /**
  * The hotspot picker's words ([HotspotPickerText]): one plain line per cause with what to do, the typed name always the
- * way out; an entry's bands, signal in words, the head unit's mark, the adapter's hotspot, and why one takes no tap; and
+ * way out; Scan anyway's words where the adapter is busy with CarPlay's Wi-Fi, and its question; an entry's bands, signal
+ * in words, the head unit's mark, the adapter's hotspot, and why one takes no tap; and
  * after a pick, the hotspot band's own hint only where the adapter heard the network on 5 GHz alone and this head unit
  * reports no 5 GHz. Made-up names only.
  */
@@ -30,10 +31,13 @@ class HotspotPickerTextTest {
             mapOf(
                 State.ASKING to "Asking the adapter which Wi-Fi networks it hears...",
                 State.SCANNING to "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds.",
+                State.FORCED_SCANNING to "The adapter is scanning for Wi-Fi networks; CarPlay is restarting, back in about 20 seconds.",
                 State.NO_SESSION to "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below.",
                 State.NOT_SUPPORTED to "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below.",
                 State.NO_RADIO to "This adapter has no Wi-Fi station to scan with, so it can't list networks. Type the hotspot's name below.",
                 State.BUSY to "The adapter is busy just now. Tap Refresh in a moment, or type the hotspot's name below.",
+                // Scan anyway not offered (a call): the typed name alone.
+                State.BUSY_AP to "The adapter can't scan while CarPlay is running on its Wi-Fi and no hotspot is set up yet. Type the hotspot's name below.",
                 State.SCAN_FAILED to "The adapter's scan didn't finish. Tap Refresh to try again, or type the hotspot's name below.",
                 State.NO_ANSWER to "The adapter didn't answer. Tap Refresh to try again, or type the hotspot's name below.",
                 State.LINK_LOST to "The link to the adapter dropped during the scan. Carlink asks again once it has reconnected, or type the hotspot's name below.",
@@ -50,7 +54,10 @@ class HotspotPickerTextTest {
             mapOf(
                 State.SCANNING to
                     "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds. Meanwhile the list shows what it heard before.",
+                State.FORCED_SCANNING to
+                    "The adapter is scanning for Wi-Fi networks; CarPlay is restarting, back in about 20 seconds. Meanwhile the list shows what it heard before.",
                 State.BUSY to "The adapter is busy just now: the list shows what it heard before. Tap Refresh in a moment.",
+                State.BUSY_AP to "The adapter can't scan while CarPlay is running on its Wi-Fi and no hotspot is set up yet: the list shows what it heard before.",
                 State.SCAN_FAILED to "The adapter's scan didn't finish: the list shows what it heard before. Tap Refresh to try again.",
                 State.NO_ANSWER to "The adapter didn't answer: the list shows what it heard before. Tap Refresh to try again.",
                 State.LINK_LOST to "The link to the adapter dropped during the scan: the list shows what it heard before. Carlink asks again once it has reconnected.",
@@ -59,6 +66,30 @@ class HotspotPickerTextTest {
         assertEquals("The Wi-Fi networks the adapter hears. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 59))
         assertEquals("The Wi-Fi networks the adapter heard 3 minutes ago. Tap the hotspot.", HotspotPickerText.stateLine(State.LISTED, listed = true, ageSeconds = 200))
         assertEquals("Refresh has the adapter scan again: CarPlay may pause for a few seconds.", HotspotPickerText.REFRESH_NOTE)
+    }
+
+    @Test
+    fun `busy with CarPlay's Wi-Fi - Scan anyway named where offered, its cost beside it, its question, and not during a call`() {
+        assertEquals(
+            "The adapter can't scan while CarPlay is running on its Wi-Fi and no hotspot is set up yet. Scan anyway, or type the hotspot's name below.",
+            HotspotPickerText.stateLine(State.BUSY_AP, listed = false, scanAnyway = true),
+        )
+        assertEquals(
+            "the list from before says so, offered or not",
+            HotspotPickerText.stateLine(State.BUSY_AP, listed = true, scanAnyway = false),
+            HotspotPickerText.stateLine(State.BUSY_AP, listed = true, scanAnyway = true),
+        )
+        for (state in State.entries.filter { it != State.BUSY_AP }) {
+            assertEquals("only BUSY_AP's line names it: ${state.name}", HotspotPickerText.stateLine(state, false), HotspotPickerText.stateLine(state, false, scanAnyway = true))
+        }
+        assertEquals("Scan anyway", HotspotPickerText.SCAN_ANYWAY)
+        assertEquals("CarPlay will restart: about 20 seconds without it.", HotspotPickerText.SCAN_ANYWAY_NOTE)
+        assertEquals("Not during a call.", HotspotPickerText.NOT_DURING_CALL)
+        assertEquals("Scan anyway?", HotspotPickerText.SCAN_ANYWAY_TITLE)
+        assertEquals(
+            "The adapter takes its Wi-Fi down to scan, then brings it back. Your iPhone reconnects on its own; expect about 20 seconds without CarPlay.",
+            HotspotPickerText.SCAN_ANYWAY_TEXT,
+        )
     }
 
     @Test

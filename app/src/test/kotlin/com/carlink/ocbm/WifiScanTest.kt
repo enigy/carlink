@@ -10,8 +10,9 @@ import org.junit.Test
 
 /**
  * MGMT_WIFI_SCAN's bytes ([WifiScan]) against the contract: enigy/ocbm fa3ac75, docs/carplay/01_OCBM_PROTOCOL.md,
- * "MGMT_WIFI_SCAN (0x0F)", whose example vector (the test vector of ocbmd's scan.rs) is pinned here byte for byte; then the
- * malformed and the missing, each turned away whole.
+ * "MGMT_WIFI_SCAN (0x0F)", whose example vector (the test vector of ocbmd's scan.rs) is pinned here byte for byte, with
+ * fed3d56's addition to it (status 5 BUSY_AP, kind 0x02 FORCE, no capability bit of its own: LAST's BUSY_AP with no list
+ * and the FORCE request); then the malformed and the missing, each turned away whole.
  */
 class WifiScanTest {
     /** Bytes from hex pairs, as the protocol doc writes them: spaces and line breaks between. */
@@ -26,9 +27,28 @@ class WifiScanTest {
         assertEquals(0x1000, Ocbm.CAP_WIFI_SCAN)
         assertArrayEquals(byteArrayOf(0x00), WifiScan.request(WifiScan.KIND_LAST))
         assertArrayEquals(byteArrayOf(0x01), WifiScan.request(WifiScan.KIND_FRESH))
+        assertArrayEquals(byteArrayOf(0x02), WifiScan.request(WifiScan.KIND_FORCE))
         assertArrayEquals("as OcbmClient.mgmtAnswer sends it", hex("0f 01"), byteArrayOf(Ocbm.MGMT_WIFI_SCAN) + WifiScan.request(WifiScan.KIND_FRESH))
-        // The protocol's caps for a wifi-link box from 30 Nov: 0x00001fd1.
+        assertArrayEquals("the forced scan, as sent", hex("0f 02"), byteArrayOf(Ocbm.MGMT_WIFI_SCAN) + WifiScan.request(WifiScan.KIND_FORCE))
+        assertEquals(listOf("LAST", "FRESH", "FORCE", "0x03"), (0..3).map { WifiScan.kindName(it.toByte()) })
+        // The protocol's caps for a wifi-link box from 30 Nov: 0x00001fd1. FORCE adds no bit.
         assertEquals("CONSOLE|FILE|PHONE_POLICY|PAIR_WINDOW|INSTALL|UPDATE|PHONE_SWITCH|WIFI_LINK|WIFI_SCAN", Ocbm.capsString(0x00001fd1))
+    }
+
+    @Test
+    fun `BUSY_AP - the scan refused because CarPlay's access point holds the radio and no link is stored, with no list`() {
+        val a = WifiScan.answer(hex(BUSY_AP))!!
+        assertEquals(5, WifiScan.STATUS_BUSY_AP)
+        assertEquals(WifiScan.STATUS_BUSY_AP, a.status)
+        assertNull("0xFFFF: no list", a.ageSeconds)
+        assertTrue(a.networks.isEmpty())
+        // As it may come with the last FRESH's list, however old: read whole, the status kept.
+        val withList = WifiScan.answer(hex("82 0f 05 78 00 01  04 54 65 73 74 85 09 c4 01 02"))!!
+        assertEquals(WifiScan.STATUS_BUSY_AP, withList.status)
+        assertEquals(120, withList.ageSeconds)
+        assertEquals(1, withList.networks.size)
+        // Plain BUSY, any other busy reason, stays 1.
+        assertEquals(WifiScan.STATUS_BUSY, WifiScan.answer(hex("82 0f 01 ff ff 00"))!!.status)
     }
 
     @Test
@@ -107,5 +127,8 @@ class WifiScanTest {
 
         /** The contract's second example: a FRESH just started with nothing known. */
         const val FRESH_STARTED = "82 0f 04 ff ff 00"
+
+        /** The contract's third example (fed3d56): with no link and the CarPlay AP up, LAST after that FRESH, BUSY_AP with no list. */
+        const val BUSY_AP = "82 0f 05 ff ff 00"
     }
 }

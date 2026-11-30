@@ -2,32 +2,46 @@ package com.carlink.ocbm
 
 /**
  * What MGMT_WIFI_SCAN carries ([Ocbm.MGMT_WIFI_SCAN]; enigy/ocbm fa3ac75, docs/carplay/01_OCBM_PROTOCOL.md, "MGMT_WIFI_SCAN
- * (0x0F)"): the networks the adapter's station hears, for the hotspot picker. Only to a box with [Ocbm.CAP_WIFI_SCAN]: one
- * without answers nothing to the verb.
+ * (0x0F)", and fed3d56, status 5 BUSY_AP and kind 0x02 FORCE, the owner's "Option B"): the networks the adapter's station
+ * hears, for the hotspot picker. Only to a box with [Ocbm.CAP_WIFI_SCAN]: one without answers nothing to the verb.
  *
  * ```text
- * request [MGMT_WIFI_SCAN][kind]                     kind 0x00 LAST (never scans), 0x01 FRESH (a scan of both bands)
+ * request [MGMT_WIFI_SCAN][kind]                     kind 0x00 LAST (never scans), 0x01 FRESH (a scan of both bands),
+ *                                                    0x02 FORCE (FRESH; in the BUSY_AP state with CarPlay's AP down for it)
  * answer  [MGMT_ACK][MGMT_WIFI_SCAN][status][age u16 LE][count u8], then count entries of
  *         [name_len u8 1..32][name][freq u16 LE, MHz][signal i8, dBm][security u8][flags u8]
  * ```
  *
  * Status 0 OK; 1 BUSY, a FRESH can't run now; 2 FAILED, the last FRESH's scan failed or didn't end (or a malformed request);
  * 3 NO_RADIO, no station to scan with, for the boot; 4 SCANNING, a FRESH's scan under way, its outcome asked with LAST about
- * once a second. Age: seconds since the list's oldest entry was heard, [AGE_NONE] with no list. Security 0 open; 1 a
- * password network the station joins (WPA2-PSK, also mixed WPA/WPA2 and WPA2/WPA3, and WPA-PSK); 2 one it can't (WPA3-only,
- * 802.1X, WEP, OWE). Flags 0x01 the hotspot the link holds, 0x02 heard on 2.4 GHz, 0x04 heard on 5 GHz; other bits ignored.
- * At most 32 entries, one per name, the adapter's strongest first. A name is its bytes on the air, not necessarily UTF-8, and
- * never logged: no [toString] here shows one.
+ * once a second; 5 BUSY_AP, refused only because CarPlay's access point holds the station's interface and no Wi-Fi link is
+ * stored (a new owner's first set-up, a phone on wireless CarPlay), where FORCE would scan at the cost of restarting CarPlay.
+ * 5 comes wherever 1 does, to FRESH and through LAST; every other busy reason stays 1, and FRESH in that state still answers
+ * 5. FORCE is answered as FRESH (4 at once, its outcome asked with LAST): in the BUSY_AP state the adapter takes the AP down,
+ * scans and brings it back, and the phone's CarPlay reconnects by itself; anywhere else it is FRESH. During a call or Siri
+ * (the head unit's microphone stream to the phone open) the adapter ends a FORCE in 1 and restarts nothing; a ringing call
+ * opens no such stream, so Carlink offers none while it shows any call. No capability bit of its own: [Ocbm.CAP_WIFI_SCAN]
+ * covers it. Age: seconds since the list's oldest entry was heard, [AGE_NONE] with no list.
+ * Security 0 open; 1 a password network the station joins (WPA2-PSK, also mixed WPA/WPA2 and WPA2/WPA3, and WPA-PSK); 2 one
+ * it can't (WPA3-only, 802.1X, WEP, OWE). Flags 0x01 the hotspot the link holds, 0x02 heard on 2.4 GHz, 0x04 heard on 5 GHz;
+ * other bits ignored. At most 32 entries, one per name, the adapter's strongest first. A name is its bytes on the air, not
+ * necessarily UTF-8, and never logged: no [toString] here shows one.
  */
 object WifiScan {
     const val KIND_LAST: Byte = 0x00
     const val KIND_FRESH: Byte = 0x01
+
+    /** FRESH, and where the adapter would answer [STATUS_BUSY_AP], with CarPlay's Wi-Fi taken down for the scan: CarPlay restarts. */
+    const val KIND_FORCE: Byte = 0x02
 
     const val STATUS_OK = 0
     const val STATUS_BUSY = 1
     const val STATUS_FAILED = 2
     const val STATUS_NO_RADIO = 3
     const val STATUS_SCANNING = 4
+
+    /** Busy only because CarPlay's access point holds the station's interface and no Wi-Fi link is stored: [KIND_FORCE] would scan. */
+    const val STATUS_BUSY_AP = 5
 
     /** The age with no list: none heard since the adapter's daemon started, or not known. */
     const val AGE_NONE = 0xFFFF
@@ -50,8 +64,17 @@ object WifiScan {
     private const val TAIL = 5
     private const val BYTE_MASK = 0xFF
 
-    /** The request's argument after the verb: [kind], [KIND_LAST] or [KIND_FRESH]. */
+    /** The request's argument after the verb: [kind], [KIND_LAST], [KIND_FRESH] or [KIND_FORCE]. */
     fun request(kind: Byte): ByteArray = byteArrayOf(kind)
+
+    /** A request's [kind] for the log: LAST, FRESH, FORCE, or its byte. */
+    fun kindName(kind: Byte): String =
+        when (kind) {
+            KIND_LAST -> "LAST"
+            KIND_FRESH -> "FRESH"
+            KIND_FORCE -> "FORCE"
+            else -> "0x%02x".format(kind.toInt() and BYTE_MASK)
+        }
 
     /** One network as the adapter heard it: its [name]'s bytes, its strongest sighting's [mhz] and [dbm], [security] and [flags]. */
     class Network(

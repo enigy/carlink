@@ -12,8 +12,10 @@ import com.carlink.ocbm.toHex
  * shows none. The adapter joins the name it is sent byte for byte and its WPA key is hashed over those bytes
  * ([WifiLinkProvisioning.wpaPsk]), so a picked name goes as the network has it, apostrophes and spaces included. Offered only
  * what the hotspot link can take: a UTF-8 name ([WifiLinkProvisioning.body] sends text; MGMT_WIFI_LINK takes only UTF-8),
- * with a password ([Security]). Plain Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a
- * log by accident (no network name in any log line).
+ * with a password ([Security]). Where the adapter can't scan beside CarPlay's own Wi-Fi with no link stored (a new owner's
+ * first set-up, [Status.BUSY_AP]), the driver may have it scan anyway, which restarts CarPlay ([ScanAnyway]; the owner, 30
+ * Nov). Plain Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a log by accident (no
+ * network name in any log line).
  */
 object HotspotNetworks {
     /** A network's name as the adapter gives it. */
@@ -121,6 +123,9 @@ object HotspotNetworks {
         FAILED("failed"),
         NO_RADIO("no radio"),
         SCANNING("scanning"),
+
+        /** Busy only because CarPlay's access point holds the radio the scan needs and no link is stored: a forced scan would work. */
+        BUSY_AP(BUSY_AP_CODE),
         ;
 
         companion object {
@@ -130,12 +135,16 @@ object HotspotNetworks {
                     WifiScan.STATUS_BUSY -> BUSY
                     WifiScan.STATUS_NO_RADIO -> NO_RADIO
                     WifiScan.STATUS_SCANNING -> SCANNING
+                    WifiScan.STATUS_BUSY_AP -> BUSY_AP
                     else -> FAILED
                 }
         }
     }
 
-    /** What [Source.last] or [Source.scan] came to. */
+    /** The log's word for the adapter's BUSY_AP, in its answer and in what the list says. */
+    private const val BUSY_AP_CODE = "busy: CarPlay's Wi-Fi holds the radio, no hotspot set up"
+
+    /** What [Source.last], [Source.scan] or [Source.force] came to. */
     sealed interface Reply {
         /** The adapter says its scan runs: its outcome is asked for again. */
         val scanning: Boolean get() = this is Answer && status == Status.SCANNING
@@ -169,6 +178,14 @@ object HotspotNetworks {
 
         /** The session ended while the adapter scanned: a scan takes its one radio off a Wi-Fi link's channel, which may drop. */
         data object LinkLost : Reply
+
+        /**
+         * A forced scan Carlink didn't send, since it restarts CarPlay ([why]: a phone call is on, or the vehicle isn't known
+         * to be parked). The adapter's word is unchanged: still busy with CarPlay's Wi-Fi.
+         */
+        data class Withheld(
+            val why: String,
+        ) : Reply
     }
 
     /** The adapter's answer ([WifiScan.answer]) as the list takes it; a hidden name (none should come) left out. */
@@ -193,6 +210,13 @@ object HotspotNetworks {
 
         /** A full scan (FRESH): CarPlay may pause while the adapter's one radio scans ([onScanning] once it runs); its outcome. */
         suspend fun scan(onScanning: () -> Unit = {}): Reply
+
+        /**
+         * A forced scan (FORCE), only on the driver's Scan anyway where the adapter said [Status.BUSY_AP]: it takes CarPlay's
+         * Wi-Fi down, scans and brings it back, so CarPlay restarts; its outcome as [scan]'s, waited for longer. Never sent
+         * during a phone call or while the vehicle isn't known to be parked ([Reply.Withheld]).
+         */
+        suspend fun force(onScanning: () -> Unit = {}): Reply
     }
 
     /** Signal levels 0 (very weak) to 4 (strong), on Android's own scale (WifiManager.calculateSignalLevel, 5 levels). */
@@ -285,10 +309,16 @@ object HotspotNetworks {
     ) {
         ASKING("asking", Refresh.WAIT),
         SCANNING("scanning", Refresh.WAIT),
+
+        /** The driver's forced scan under way: CarPlay's Wi-Fi is down for it, and CarPlay restarts. */
+        FORCED_SCANNING("scanning, a forced scan", Refresh.WAIT),
         NO_SESSION("no session", Refresh.LAST),
         NOT_SUPPORTED("not supported", Refresh.NONE),
         NO_RADIO("no radio", Refresh.NONE),
         BUSY("busy", Refresh.FRESH),
+
+        /** The adapter can't scan beside CarPlay's Wi-Fi with no link stored ([Status.BUSY_AP]): Scan anyway is offered ([ScanAnyway]). */
+        BUSY_AP(BUSY_AP_CODE, Refresh.FRESH),
         SCAN_FAILED("scan failed", Refresh.FRESH),
         NO_ANSWER("no answer", Refresh.FRESH),
         LINK_LOST("link lost", Refresh.LAST),
@@ -298,16 +328,18 @@ object HotspotNetworks {
 
         companion object {
             /**
-             * What the list says: a scan under way ([scanning]); no answer yet ([reply] null); else the last reply, and for the
-             * adapter's OK whether its list has entries ([listed]).
+             * What the list says: a scan under way ([scanning]; the driver's forced one, [forced]); no answer yet ([reply]
+             * null); else the last reply, and for the adapter's OK whether its list has entries ([listed]). A forced scan
+             * Carlink withheld leaves the adapter's word as it was: busy with CarPlay's Wi-Fi.
              */
             fun of(
                 reply: Reply?,
                 scanning: Boolean,
                 listed: Boolean,
+                forced: Boolean = false,
             ): State =
                 when {
-                    scanning -> SCANNING
+                    scanning -> if (forced) FORCED_SCANNING else SCANNING
                     reply == null -> ASKING
                     else ->
                         when (reply) {
@@ -315,20 +347,49 @@ object HotspotNetworks {
                             Reply.NotSupported -> NOT_SUPPORTED
                             Reply.NoAnswer -> NO_ANSWER
                             Reply.LinkLost -> LINK_LOST
-                            is Reply.Answer -> of(reply.status, listed)
+                            is Reply.Withheld -> BUSY_AP
+                            is Reply.Answer -> of(reply.status, listed, forced)
                         }
                 }
 
             private fun of(
                 status: Status,
                 listed: Boolean,
+                forced: Boolean,
             ): State =
                 when (status) {
                     Status.OK -> if (listed) LISTED else NONE_HEARD
                     Status.BUSY -> BUSY
+                    Status.BUSY_AP -> BUSY_AP
                     Status.FAILED -> SCAN_FAILED
                     Status.NO_RADIO -> NO_RADIO
-                    Status.SCANNING -> SCANNING
+                    Status.SCANNING -> if (forced) FORCED_SCANNING else SCANNING
+                }
+        }
+    }
+
+    /**
+     * The list's Scan anyway (the owner, 30 Nov: "Scan anyway: CarPlay will restart (about 20 seconds)"), the forced scan, in
+     * the [State.BUSY_AP] state only: not offered; offered, its cost said beside it; or not during a phone call, where
+     * CarPlay mustn't restart (the typed name stays the way). The list itself shows only parked.
+     */
+    enum class ScanAnyway {
+        NOT_OFFERED,
+        OFFERED,
+        NOT_DURING_CALL,
+        ;
+
+        companion object {
+            /** In [state], with a session that can be asked ([available]) and whether a phone call is on ([callActive]). */
+            fun of(
+                state: State,
+                available: Boolean,
+                callActive: Boolean,
+            ): ScanAnyway =
+                when {
+                    state != State.BUSY_AP || !available -> NOT_OFFERED
+                    callActive -> NOT_DURING_CALL
+                    else -> OFFERED
                 }
         }
     }
@@ -356,6 +417,7 @@ object HotspotNetworks {
                 Reply.NotSupported -> "its firmware doesn't list networks"
                 Reply.NoAnswer -> "no answer Carlink could read"
                 Reply.LinkLost -> "the session ended during the scan"
+                is Reply.Withheld -> "not sent, ${reply.why}"
             }
         return "[WIFI] the adapter's networks, $asked: $said"
     }
