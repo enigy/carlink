@@ -5,6 +5,7 @@ import com.carlink.ledger.ConnectRecord.EndReason
 import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Origin
 import com.carlink.ledger.ConnectRecord.Outcome
+import com.carlink.ledger.ConnectRecord.SuspendBy
 import com.carlink.ledger.ConnectRecord.UsbPrompt
 import com.carlink.ocbm.BoxLogEntry
 import com.carlink.ocbm.Ocbm
@@ -13,8 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Times each connect for the connect ledger (M2), one [ConnectRecord] each. It only watches: CarlinkManager (and the
  * screen, for the picture) tells it what happened after it happened, and nothing here feeds back into connecting. Every
- * time is `SystemClock.elapsedRealtime()`, the head unit's uptime counting sleep. Thread-safe: events come from the main
- * thread, the start's IO thread and the adapter link's read thread.
+ * time is `SystemClock.elapsedRealtime()`, the head unit's uptime, which counts sleep on most head units but not on every
+ * one ([suspend]). Thread-safe: events come from the main thread, the start's IO thread and the adapter link's read thread.
  *
  * A connect begins at
  * - a wake ([wake]): the display came on and Carlink starts a session for it (WakeStarts), timed from the display on;
@@ -67,6 +68,7 @@ class ConnectTimer(
         var streamingAt: Long? = null
         var frontAt: Long? = null
         var suspendedMs: Long? = null
+        var suspendBy: SuspendBy? = null
         var adapter: AdapterStartup? = null
         var timeline: String? = null
         var promptAt: Long? = null
@@ -78,11 +80,17 @@ class ConnectTimer(
     private var open: Attempt? = null
     private var displayOn = true
 
-    // The last display OFF (elapsed and uptime), and the last ON with the head unit's sleep in between.
+    // The last display OFF (elapsed, uptime and the wall clock), and the last ON with the head unit's sleep in between.
     private var offElapsedMs: Long? = null
     private var offUptimeMs = 0L
+    private var offWallMs = 0L
     private var onElapsedMs = 0L
-    private var onSuspendedMs: Long? = null
+    private var onSuspend: Suspend? = null
+
+    // The clock this head unit has shown to run on through a sleep, in this process ([suspend]): until one has, a span every
+    // clock agrees on can't tell no sleep from a sleep none of them saw (29 Nov: elapsedRealtime and uptime both stop in
+    // this head unit's suspend, so their gap read "not suspended" on every wake).
+    private var sleepShownBy: SuspendBy? = null
 
     // Since when Carlink's screen has been in front ([appVisible]), null while it isn't or until it is told.
     private var frontSince: Long? = null
@@ -93,29 +101,40 @@ class ConnectTimer(
     private var sessionUpSince: Long? = null
     private var streamingSince: Long? = null
 
-    /** The display went off at [elapsedMs] ([uptimeMs]: SystemClock.uptimeMillis then). A connect in flight ends. */
+    /**
+     * The display went off at [elapsedMs] ([uptimeMs]: SystemClock.uptimeMillis then; [wallMs]: the wall clock). A connect in
+     * flight ends.
+     */
     @Synchronized
     fun displayOff(
         elapsedMs: Long,
         uptimeMs: Long,
+        wallMs: Long = wallClock(),
     ) {
         tick(elapsedMs)
         displayOn = false
         offElapsedMs = elapsedMs
         offUptimeMs = uptimeMs
+        offWallMs = wallMs
         open?.let { a -> if (a.pictureAt != null) finish(a, Outcome.PICTURE) else finish(a, Outcome.ENDED_EARLY, EndReason.DISPLAY_OFF, elapsedMs) }
     }
 
-    /** The display came on: the sleep since it went off, for the wake that may follow ([wake]). */
+    /** The display came on: the sleep since it went off, as far as the clocks can tell ([suspend]), for the wake that may follow. */
     @Synchronized
     fun displayOn(
         elapsedMs: Long,
         uptimeMs: Long,
+        wallMs: Long = wallClock(),
     ) {
         tick(elapsedMs)
         displayOn = true
         onElapsedMs = elapsedMs
-        onSuspendedMs = offElapsedMs?.let { off -> suspendedMs(elapsedMs - off, uptimeMs - offUptimeMs) }
+        onSuspend =
+            offElapsedMs?.let { off ->
+                suspend(elapsedMs - off, uptimeMs - offUptimeMs, wallMs - offWallMs, sleepShownBy).also { s ->
+                    if ((s.ms ?: 0L) > 0L && sleepShownBy != SuspendBy.ELAPSED) sleepShownBy = s.by
+                }
+            }
     }
 
     /**
@@ -132,7 +151,7 @@ class ConnectTimer(
         if (displayOnMs <= 0L) return
         processBegun.set(true)
         val kind = if (adapterListed) Kind.WAKE_LISTED else Kind.WAKE_NOT_LISTED
-        val suspended = onSuspendedMs.takeIf { displayOnMs == onElapsedMs }
+        val suspended = onSuspend.takeIf { displayOnMs == onElapsedMs }
         val a = open
         when {
             a != null && a.kind.origin == Origin.DISPLAY_ON && a.originMs == displayOnMs -> Unit // this wake's already
@@ -140,14 +159,16 @@ class ConnectTimer(
                 a.kind = kind
                 a.originMs = displayOnMs
                 a.startedAtMs = wallClock() - (nowMs - displayOnMs)
-                a.suspendedMs = suspended
+                a.suspendedMs = suspended?.ms
+                a.suspendBy = suspended?.by
                 adoptSession(a)
                 schedule(displayOnMs + WINDOW_MS)
             }
             else -> {
                 a?.let { if (it.pictureAt != null) finish(it, Outcome.PICTURE) else finish(it, Outcome.ENDED_EARLY, EndReason.DISPLAY_OFF, displayOnMs) }
                 val wake = begin(kind, displayOnMs, nowMs)
-                wake.suspendedMs = suspended
+                wake.suspendedMs = suspended?.ms
+                wake.suspendBy = suspended?.by
                 adoptSession(wake)
             }
         }
@@ -396,6 +417,7 @@ class ConnectTimer(
                 usbPromptEndMs = from(a.promptEndAt),
                 processUptimeMs = processStartMs.takeIf { appStart },
                 lastExit = a.lastExit.takeIf { appStart },
+                suspendBy = a.suspendBy,
             ),
         )
     }
@@ -410,6 +432,13 @@ class ConnectTimer(
         /** Less sleep than this between the display going off and coming on is none: the clocks are read one after the other. */
         const val SUSPEND_MIN_MS = 100L
 
+        /**
+         * The wall clock running ahead of elapsedRealtime by less than this, or by less than [WALL_SLACK_DIVISOR]th of the
+         * span when that is more, is drift or a nudge from the network, not a sleep.
+         */
+        const val WALL_GAP_MS = 2_000L
+        const val WALL_SLACK_DIVISOR = 100L
+
         /** This process's: any connect begun ([processBegun]). */
         val PROCESS_BEGUN = AtomicBoolean(false)
 
@@ -418,5 +447,36 @@ class ConnectTimer(
             elapsedMs: Long,
             uptimeMs: Long,
         ): Long = (elapsedMs - uptimeMs).let { if (it < SUSPEND_MIN_MS) 0L else it }
+
+        /**
+         * A display off-to-on span's sleep, from how far elapsedRealtime ([elapsedMs]), uptimeMillis ([uptimeMs]) and the wall
+         * clock ([wallMs]) moved across it, and [shown], the clock this head unit has shown to run on through a sleep. A sleep
+         * is known when elapsedRealtime counted one uptime didn't, or when the wall clock ran ahead of both; "none" is known
+         * only once a clock has shown it sees a sleep here, and then agrees there was none. Else it can't be told: on a head
+         * unit whose clocks all stop in a suspend, three clocks agreeing say nothing, and a wall clock set back says less.
+         */
+        fun suspend(
+            elapsedMs: Long,
+            uptimeMs: Long,
+            wallMs: Long,
+            shown: SuspendBy?,
+        ): Suspend {
+            val bySleep = suspendedMs(elapsedMs, uptimeMs)
+            val byWall = wallMs - elapsedMs
+            val gap = maxOf(WALL_GAP_MS, elapsedMs / WALL_SLACK_DIVISOR)
+            return when {
+                bySleep > 0L -> Suspend(SuspendBy.ELAPSED, bySleep)
+                shown == SuspendBy.ELAPSED -> Suspend(SuspendBy.ELAPSED, 0L)
+                byWall >= gap -> Suspend(SuspendBy.WALL_CLOCK, byWall)
+                shown == SuspendBy.WALL_CLOCK && byWall > -gap -> Suspend(SuspendBy.WALL_CLOCK, 0L)
+                else -> Suspend(SuspendBy.UNKNOWN, null)
+            }
+        }
     }
+
+    /** A wake's sleep figure: by which clock, and how long; [ms] null when [by] is [SuspendBy.UNKNOWN]. */
+    data class Suspend(
+        val by: SuspendBy,
+        val ms: Long?,
+    )
 }

@@ -101,6 +101,16 @@ class ConnectLedgerCodecTest {
     }
 
     @Test
+    fun `a wake's suspend clock comes last and reads back, and a record kept before it reads back with none`() {
+        val wake = full.copy(suspendedMs = 0, suspendBy = ConnectRecord.SuspendBy.WALL_CLOCK)
+        val stored = ConnectLedgerCodec.encodeRecord(wake)
+        assertTrue(stored, stored.endsWith("\"suspendBy\":\"wall_clock\"}"))
+        assertEquals(ConnectLedger(listOf(wake)), ConnectLedgerCodec.decode("{\"v\":1,\"connects\":[$stored]}"))
+        val before = ConnectLedgerCodec.decode("{\"v\":1,\"connects\":[${ConnectLedgerCodec.encodeRecord(full)}]}")
+        assertNull(before?.records?.single()?.suspendBy)
+    }
+
+    @Test
     fun `a last exit whose reason isn't a code is dropped, and a description that fails its check is left out`() {
         assertNull(exitReadBack(JSONObject().put("reason", "Test iPhone").put("description", "remove task")))
         assertEquals(LastExit("crash"), exitReadBack(JSONObject().put("reason", "crash").put("description", "Test iPhone")))
@@ -213,6 +223,7 @@ class ConnectLedgerCodecTest {
             "lastExit",
             "reason",
             "description",
+            "suspendBy",
         )
 
     private val personal = listOf("name", "model", "mac", "address", "bt", "wifi", "ssid", "bssid", "phone", "device", "location", "lat", "lon", "gps", "place", "position")
@@ -238,7 +249,7 @@ class ConnectLedgerCodecTest {
 
     @Test
     fun `a record's stored form has only its own keys, and none names a phone, an address, a network or a place`() {
-        val stored = JSONObject(ConnectLedgerCodec.encodeRecord(newer))
+        val stored = JSONObject(ConnectLedgerCodec.encodeRecord(newer.copy(suspendBy = ConnectRecord.SuspendBy.WALL_CLOCK)))
         val keys = keysOf(stored)
         assertTrue("unexpected keys: ${keys - allowedKeys}", allowedKeys.containsAll(keys))
         for (k in allowedKeys) {
@@ -250,7 +261,7 @@ class ConnectLedgerCodecTest {
         val codes =
             (
                 Kind.entries.map { it.code } + Kind.entries.map { it.origin.code } + Outcome.entries.map { it.code } + EndReason.entries.map { it.code } +
-                    UsbPrompt.entries.map { it.code }
+                    UsbPrompt.entries.map { it.code } + ConnectRecord.SuspendBy.entries.map { it.code }
             ).toSet()
         for (s in stringsOf(stored)) {
             assertTrue(s, s in codes || AdapterStartup.isPreloadWord(s) || AdapterTimeline.accept(s) == s || LastExit.isReason(s) || LastExit.cleanDescription(s) == s)

@@ -2,6 +2,7 @@ package com.carlink.ledger
 
 import com.carlink.ledger.ConnectRecord.Origin
 import com.carlink.ledger.ConnectRecord.Outcome
+import com.carlink.ledger.ConnectRecord.SuspendBy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,15 +70,29 @@ object ConnectLedgerText {
                 0L -> "screen in front from the origin"
                 else -> "screen in front ${at(r.frontMs)}"
             }
-        val asleep =
-            when {
-                r.origin != Origin.DISPLAY_ON || r.suspendedMs == null -> ""
-                r.suspendedMs == 0L -> ", not suspended"
-                else -> ", suspended ${r.suspendedMs} ms while off"
-            }
+        val asleep = asleepWords(r)
         val adapter = r.adapter?.let(::adapterWords) ?: "no adapter line"
         return "$stamp ${r.kind.words}: ${outcomeWords(r)} | $steps | $starts, $front$asleep | $adapter | ${r.timeline ?: "no timeline"}" +
             promptWords(r) + processWords(r)
+    }
+
+    /**
+     * A wake's sleep while the display was off, said only when known (29 Nov): "suspended" when a clock saw one, "not
+     * suspended" when one that sees a sleep here saw none, "suspend unknown" otherwise. A 0 kept before then, with no clock
+     * named, was elapsedRealtime against uptime alone, which reads 0 where both stop in a suspend: unknown too. Nothing for
+     * a wake whose display off Carlink never saw, nor for the others.
+     */
+    private fun asleepWords(r: ConnectRecord): String {
+        val ms = r.suspendedMs
+        return when {
+            r.origin != Origin.DISPLAY_ON -> ""
+            r.suspendBy == SuspendBy.UNKNOWN -> ", suspend unknown"
+            ms == null -> ""
+            ms == 0L && r.suspendBy == null -> ", suspend unknown"
+            ms == 0L -> ", not suspended"
+            r.suspendBy == SuspendBy.WALL_CLOCK -> ", suspended $ms ms while off (wall clock)"
+            else -> ", suspended $ms ms while off"
+        }
     }
 
     /** A USB permission prompt during the connect, and how it ended; nothing without one. */

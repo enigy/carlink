@@ -39,7 +39,11 @@ data class ConnectRecord(
      * the end without one; null when it wasn't in front then. A later time means the driver was in another app.
      */
     val frontMs: Long? = null,
-    /** A wake's: how long the head unit was suspended while the display was off, 0 when it wasn't; null for the others. */
+    /**
+     * A wake's: how long the head unit was suspended while the display was off, 0 when it is known it wasn't ([suspendBy]);
+     * null when that can't be told, and for the others. A 0 kept before 29 Nov, with no [suspendBy], was elapsedRealtime
+     * against uptime alone, which reads 0 on a head unit where both stop in a suspend: it can't be told from none.
+     */
     val suspendedMs: Long? = null,
     /** The adapter's `[startup]` line, when it came (OCBM 2.6.0 and later, while its log stream is on). */
     val adapter: AdapterStartup? = null,
@@ -58,6 +62,8 @@ data class ConnectRecord(
     val processUptimeMs: Long? = null,
     /** An app start's: why the process before it ended, when Android says ([LastExit]); null for the others. */
     val lastExit: LastExit? = null,
+    /** A wake's: the clock [suspendedMs] is by, or [SuspendBy.UNKNOWN] when no clock could tell (from 29 Nov; null before). */
+    val suspendBy: SuspendBy? = null,
 ) {
     /** What its times are counted from. */
     val origin: Origin get() = kind.origin
@@ -122,6 +128,20 @@ data class ConnectRecord(
 
         /** The window ended with no session with the adapter: its start or its session failed. */
         ERROR("error", "an error"),
+    }
+
+    /** What a wake's sleep figure is measured by ([ConnectTimer.suspend]). */
+    enum class SuspendBy(
+        val code: String,
+    ) {
+        /** elapsedRealtime counted a sleep uptime didn't, or, having counted one before, counted none. */
+        ELAPSED("elapsed"),
+
+        /** Only the wall clock ran on through it; or, having done so before, it agrees with the counters. */
+        WALL_CLOCK("wall_clock"),
+
+        /** No clock could tell: none has shown it runs on through a sleep here, or the wall clock was set back. */
+        UNKNOWN("unknown"),
     }
 
     /** How a USB permission prompt ended (the bridge's, or Android's own for USB direct). */

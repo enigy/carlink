@@ -3,6 +3,7 @@ package com.carlink.ledger
 import com.carlink.ledger.ConnectRecord.EndReason
 import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Outcome
+import com.carlink.ledger.ConnectRecord.SuspendBy
 import com.carlink.ledger.ConnectRecord.UsbPrompt
 import org.json.JSONException
 import org.json.JSONObject
@@ -25,7 +26,7 @@ import org.json.JSONObject
  * before them simply lacks them and reads back with both null, and a Carlink from before them reads a newer file and
  * ignores them. So did, on 29 Nov and after every key before them, a USB prompt's `usbPromptMs`, `usbPrompt` and
  * `usbPromptEndMs`, and an app start's `processUptimeMs` and `lastExit` (`{"reason":"low_memory","description":"..."}`,
- * both checked as they are read back: [LastExit]).
+ * both checked as they are read back: [LastExit]), then a wake's `suspendBy`, the clock its `suspendedMs` is by.
  */
 object ConnectLedgerCodec {
     const val SCHEMA_VERSION = 1
@@ -65,6 +66,7 @@ object ConnectLedgerCodec {
         f.number("usbPromptEndMs", r.usbPromptEndMs)
         f.number("processUptimeMs", r.processUptimeMs)
         r.lastExit?.takeIf { LastExit.isReason(it.reason) }?.let { f.raw("lastExit", encodeExit(it)) }
+        f.text("suspendBy", r.suspendBy?.code)
         return f.close()
     }
 
@@ -127,6 +129,7 @@ object ConnectLedgerCodec {
             usbPromptEndMs = long(o, "usbPromptEndMs"),
             processUptimeMs = long(o, "processUptimeMs"),
             lastExit = o.optJSONObject("lastExit")?.let(::decodeExit),
+            suspendBy = SuspendBy.entries.firstOrNull { it.code == o.optString("suspendBy") },
         )
     }
 
