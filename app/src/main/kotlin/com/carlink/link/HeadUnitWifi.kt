@@ -14,4 +14,16 @@ import android.net.wifi.WifiManager
 object HeadUnitWifi {
     /** Android reports 5 GHz on this head unit's Wi-Fi; false where it says not, or can't say (no Wi-Fi service, an error). */
     fun fiveGhz(context: Context): Boolean = runCatching { context.applicationContext.getSystemService(WifiManager::class.java)?.is5GHzBandSupported }.getOrNull() == true
+
+    /**
+     * The name of the Wi-Fi network the head unit is on, when Android lets Carlink read it: API 32 gives it through
+     * WifiManager with ACCESS_WIFI_STATE, and only with fine location granted and location on; otherwise "<unknown ssid>"
+     * (null here). Never logged.
+     */
+    @Suppress("DEPRECATION") // connectionInfo: on API 32 the one way to the SSID without a location callback
+    fun currentSsid(context: Context): String? {
+        val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return null
+        val raw = runCatching { wifi.connectionInfo?.ssid }.getOrNull() ?: return null
+        return SetupNetworkNames.ssidOf(raw)
+    }
 }

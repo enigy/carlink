@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.PatternMatcher
 import com.carlink.logging.ProbeLog
@@ -94,16 +93,8 @@ class SetupNetworkPort(
         return SetupOverNetwork.Linked(t, transcript)
     }
 
-    /**
-     * The SSID the head unit's Wi-Fi is on, when Android lets Carlink read it: API 32 gives it through WifiManager with
-     * ACCESS_WIFI_STATE, and only with fine location granted and location on; otherwise "<unknown ssid>" (null here).
-     */
-    @Suppress("DEPRECATION") // connectionInfo: on API 32 the one way to the SSID without a location callback
-    private fun currentSsid(): String? {
-        val wifi = appContext.getSystemService(WifiManager::class.java) ?: return null
-        val raw = runCatching { wifi.connectionInfo?.ssid }.getOrNull() ?: return null
-        return SetupNetworkNames.ssidOf(raw)
-    }
+    /** The SSID the head unit's Wi-Fi is on, when Android lets Carlink read it ([HeadUnitWifi.currentSsid]). */
+    private fun currentSsid(): String? = HeadUnitWifi.currentSsid(appContext)
 
     /** A Wi-Fi network whose own subnet holds the set-up address: the driver joined the set-up network by hand. */
     @Suppress("DEPRECATION") // allNetworks: on API 32 still the one call that lists every network at once
