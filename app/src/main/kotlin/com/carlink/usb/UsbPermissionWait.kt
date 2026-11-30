@@ -25,6 +25,10 @@ import kotlinx.coroutines.launch
  *
  * A watch is never restarted under itself: [watch] for the device already watched keeps the running one, and only the
  * current watch may clear the flag, so a replaced watch's end can't clear it under its successor.
+ *
+ * Each prompt's life is logged at WARN, so a warnings-only logcat can still say whether one was up and how it ended: the
+ * ask, its answer (allowed or refused, so long after the ask), no answer within the wait, a late answer, or the device
+ * leaving.
  */
 class UsbPermissionWait(
     private val scope: CoroutineScope,
@@ -76,6 +80,9 @@ class UsbPermissionWait(
     private var watched: String? = null
     private var generation = 0
 
+    /** The last prompt asked: its device and when, so a late answer is timed from the ask too. */
+    private var asked: Pair<String, Long>? = null
+
     /**
      * A late answer is being watched for, for any device. False from the moment the watch has its answer, before its
      * `onGrant` runs: the start that `onGrant` makes must not see its own watch (8 Nov bench, the Mac's probe).
@@ -107,17 +114,19 @@ class UsbPermissionWait(
             logWarn("$label $name left before its USB permission could be asked for: no prompt, nothing denied", tag = Logger.Tags.USB)
             return Outcome.GONE
         }
-        logInfo("$label no USB permission for $name — prompt result $prompt; waiting for an answer", tag = Logger.Tags.USB)
+        val askedAt = timing.now()
+        synchronized(lock) { asked = name to askedAt }
+        logWarn("$label USB permission for $name asked (prompt result $prompt): waiting up to ${timing.promptWaitMs / MS_PER_S} s for an answer", tag = Logger.Tags.USB)
         setPrompt(true)
         onPrompt()
-        val deadline = timing.now() + timing.promptWaitMs
+        val deadline = askedAt + timing.promptWaitMs
         var outcome = Outcome.PENDING
         while (outcome == Outcome.PENDING && timing.now() < deadline) {
             outcome = answer(port)
             if (outcome == Outcome.PENDING) delay(timing.pollMs)
         }
         if (outcome == Outcome.PENDING) outcome = answer(port)
-        if (outcome == Outcome.GONE) logWarn("$label $name left while its USB prompt was up: nothing denied", tag = Logger.Tags.USB)
+        logWarn(endLine(label, name, outcome, timing.now() - askedAt, late = false), tag = Logger.Tags.USB)
         if (outcome != Outcome.PENDING) clearUnlessWatching()
         return outcome
     }
@@ -142,6 +151,7 @@ class UsbPermissionWait(
                 ++generation
             }
         setPrompt(true)
+        val since = synchronized(lock) { asked?.takeIf { it.first == name }?.second } ?: timing.now()
         val started =
             scope.launch(Dispatchers.IO) {
                 logInfo("$label the USB prompt for $name is still unanswered: listening for a late OK", tag = Logger.Tags.USB)
@@ -155,15 +165,12 @@ class UsbPermissionWait(
                 } finally {
                     ended(gen)
                 }
-                when (outcome) {
-                    Outcome.GRANTED -> {
-                        logInfo("$label USB permission for $name granted after the wait: connecting", tag = Logger.Tags.USB)
-                        onGrant()
-                    }
-                    Outcome.CLOSED -> logWarn("$label the USB prompt for $name was denied", tag = Logger.Tags.USB)
-                    Outcome.GONE -> logWarn("$label $name left while its USB prompt was up: nothing denied", tag = Logger.Tags.USB)
-                    Outcome.PENDING -> logInfo("$label stopped listening for the USB prompt for $name (Carlink released)", tag = Logger.Tags.USB)
+                if (outcome == Outcome.PENDING) {
+                    logInfo("$label stopped listening for the USB prompt for $name (Carlink released)", tag = Logger.Tags.USB)
+                } else {
+                    logWarn(endLine(label, name, outcome, timing.now() - since, late = true), tag = Logger.Tags.USB)
                 }
+                if (outcome == Outcome.GRANTED) onGrant()
             }
         synchronized(lock) { if (generation == gen) job = started }
     }
@@ -181,6 +188,23 @@ class UsbPermissionWait(
         }
     }
 
+    /** How a prompt ended, for the log: allowed or refused so long after the ask, no answer in the wait, or the device gone. */
+    private fun endLine(
+        label: String,
+        name: String,
+        outcome: Outcome,
+        afterMs: Long,
+        late: Boolean,
+    ): String {
+        val answered = if (late) "answered late" else "answered"
+        return when (outcome) {
+            Outcome.GRANTED -> "$label USB prompt for $name $answered: allowed after $afterMs ms${if (late) ", connecting" else ""}"
+            Outcome.CLOSED -> "$label USB prompt for $name $answered: refused after $afterMs ms"
+            Outcome.GONE -> "$label $name left while its USB prompt was up, after $afterMs ms: nothing denied"
+            Outcome.PENDING -> "$label no answer to the USB prompt for $name within ${timing.promptWaitMs / MS_PER_S} s"
+        }
+    }
+
     private fun clearUnlessWatching() {
         if (!watching) setPrompt(false)
     }
@@ -194,5 +218,7 @@ class UsbPermissionWait(
     companion object {
         /** The lines' label for the bridge's prompt; USB direct passes its own (Android's prompt, asked by Carlink). */
         const val BRIDGE = "[BRIDGE]"
+
+        private const val MS_PER_S = 1000
     }
 }

@@ -1,5 +1,6 @@
 package com.carlink.usb
 
+import com.carlink.logging.LogTrail
 import com.enigy.carlink2.bridge.BridgeContract
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +126,41 @@ class UsbPermissionWaitTest {
             waitUntil { !wait.watching }
             assertEquals(0, grants.get())
             assertEquals(false, flag.last())
+        }
+
+    /** This test's lines in the app's own trail, the level letter kept ("W" for WARN). */
+    private fun trail(name: String): List<String> = LogTrail.snapshot().lines().filter { " $name " in it || it.endsWith(" $name") }
+
+    @Test
+    fun `a prompt's ask and its answer are WARN lines, the answer timed from the ask`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev-b1"))
+            val lines = trail("dev-b1")
+            assertTrue(lines.toString(), lines.any { " W [USB] [BRIDGE] USB permission for dev-b1 asked (prompt result 1): waiting up to 0 s" in it })
+            assertTrue(lines.toString(), lines.any { Regex(" W \\[USB] \\[BRIDGE] USB prompt for dev-b1 answered: refused after \\d+ ms$").containsMatchIn(it) })
+        }
+
+    @Test
+    fun `no answer within the wait and a late OK are WARN lines too, and USB direct's say so`() =
+        runBlocking {
+            val port = Port()
+            assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "dev-b2", "[USB_DIRECT]"))
+            val grants = AtomicInteger()
+            wait.watch(port, "dev-b2", stillWanted = { true }, label = "[USB_DIRECT]") { grants.incrementAndGet() }
+            port.granted = true
+            waitUntil { grants.get() == 1 }
+            val lines = trail("dev-b2")
+            assertTrue(lines.toString(), lines.any { " W [USB] [USB_DIRECT] no answer to the USB prompt for dev-b2 within" in it })
+            assertTrue(
+                lines.toString(),
+                lines.any { Regex(" W \\[USB] \\[USB_DIRECT] USB prompt for dev-b2 answered late: allowed after \\d+ ms, connecting$").containsMatchIn(it) },
+            )
+            assertFalse("Android's own prompt isn't the bridge's", lines.any { "[BRIDGE]" in it })
         }
 
     @Test
