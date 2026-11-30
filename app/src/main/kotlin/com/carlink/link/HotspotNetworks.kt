@@ -12,10 +12,11 @@ import com.carlink.ocbm.toHex
  * shows none. The adapter joins the name it is sent byte for byte and its WPA key is hashed over those bytes
  * ([WifiLinkProvisioning.wpaPsk]), so a picked name goes as the network has it, apostrophes and spaces included. Offered only
  * what the hotspot link can take: a UTF-8 name ([WifiLinkProvisioning.body] sends text; MGMT_WIFI_LINK takes only UTF-8),
- * with a password ([Security]). Where the adapter can't scan beside CarPlay's own Wi-Fi with no link stored (a new owner's
- * first set-up, [Status.BUSY_AP]), the driver may have it scan anyway, which restarts CarPlay ([ScanAnyway]; the owner, 30
- * Nov). Plain Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a log by accident (no
- * network name in any log line).
+ * with a password ([Security]). Where the adapter can't scan beside its CarPlay Wi-Fi with no link stored ([Status.BUSY_AP]:
+ * a new owner's first set-up, that Wi-Fi up for as long as Carlink is connected, phone or no phone), the driver may have it
+ * scan anyway, which restarts a phone's CarPlay and with none interrupts nothing ([ScanAnyway]; the owner, 30 Nov). Plain
+ * Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a log by accident (no network name in
+ * any log line).
  */
 object HotspotNetworks {
     /** A network's name as the adapter gives it. */
@@ -124,7 +125,12 @@ object HotspotNetworks {
         NO_RADIO("no radio"),
         SCANNING("scanning"),
 
-        /** Busy only because CarPlay's access point holds the radio the scan needs and no link is stored: a forced scan would work. */
+        /**
+         * Busy only because CarPlay's access point holds the radio the scan needs and no link is stored: a forced scan would
+         * work. With no link that AP is up from Carlink's arrival to its leaving, phone or no phone (enigy/ocbm c55b93d, as
+         * built), so a FRESH meets it for the whole session (once no other busy reason comes first): a phone's leaving
+         * changes nothing.
+         */
         BUSY_AP(BUSY_AP_CODE),
         ;
 
@@ -180,8 +186,8 @@ object HotspotNetworks {
         data object LinkLost : Reply
 
         /**
-         * A forced scan Carlink didn't send, since it restarts CarPlay ([why]: a phone call is on, or the vehicle isn't known
-         * to be parked). The adapter's word is unchanged: still busy with CarPlay's Wi-Fi.
+         * A forced scan Carlink didn't send, since it restarts a phone's CarPlay ([why]: a phone call is on, or the vehicle
+         * isn't known to be parked). The adapter's word is unchanged: still busy with CarPlay's Wi-Fi.
          */
         data class Withheld(
             val why: String,
@@ -213,8 +219,10 @@ object HotspotNetworks {
 
         /**
          * A forced scan (FORCE), only on the driver's Scan anyway where the adapter said [Status.BUSY_AP]: it takes CarPlay's
-         * Wi-Fi down, scans and brings it back, so CarPlay restarts; its outcome as [scan]'s, waited for longer. Never sent
-         * during a phone call or while the vehicle isn't known to be parked ([Reply.Withheld]).
+         * Wi-Fi down, scans and brings it back, so a phone in CarPlay drops and reconnects, and with none nothing is
+         * interrupted; within 10 s of the last scan's list the adapter answers that list at once and restarts nothing. Its
+         * outcome as [scan]'s, waited for longer. Never sent during a phone call or while the vehicle isn't known to be parked
+         * ([Reply.Withheld]).
          */
         suspend fun force(onScanning: () -> Unit = {}): Reply
     }
@@ -310,15 +318,18 @@ object HotspotNetworks {
         ASKING("asking", Refresh.WAIT),
         SCANNING("scanning", Refresh.WAIT),
 
-        /** The driver's forced scan under way: CarPlay's Wi-Fi is down for it, and CarPlay restarts. */
+        /** The driver's forced scan under way: CarPlay's Wi-Fi is down for it, and a phone that was in CarPlay reconnects after. */
         FORCED_SCANNING("scanning, a forced scan", Refresh.WAIT),
         NO_SESSION("no session", Refresh.LAST),
         NOT_SUPPORTED("not supported", Refresh.NONE),
         NO_RADIO("no radio", Refresh.NONE),
         BUSY("busy", Refresh.FRESH),
 
-        /** The adapter can't scan beside CarPlay's Wi-Fi with no link stored ([Status.BUSY_AP]): Scan anyway is offered ([ScanAnyway]). */
-        BUSY_AP(BUSY_AP_CODE, Refresh.FRESH),
+        /**
+         * The adapter can't scan beside its CarPlay Wi-Fi with no link stored ([Status.BUSY_AP]): Scan anyway is offered
+         * ([ScanAnyway]). No Refresh: a FRESH ends here again for as long as Carlink is connected, phone or no phone.
+         */
+        BUSY_AP(BUSY_AP_CODE, Refresh.NONE),
         SCAN_FAILED("scan failed", Refresh.FRESH),
         NO_ANSWER("no answer", Refresh.FRESH),
         LINK_LOST("link lost", Refresh.LAST),
@@ -370,8 +381,9 @@ object HotspotNetworks {
 
     /**
      * The list's Scan anyway (the owner, 30 Nov: "Scan anyway: CarPlay will restart (about 20 seconds)"), the forced scan, in
-     * the [State.BUSY_AP] state only: not offered; offered, its cost said beside it; or not during a phone call, where
-     * CarPlay mustn't restart (the typed name stays the way). The list itself shows only parked.
+     * the [State.BUSY_AP] state only: not offered; offered, its cost said beside it (with a phone in CarPlay, about 20
+     * seconds without it; with none, nothing interrupted); or not during a phone call, where CarPlay mustn't restart (the
+     * typed name stays the way). The list itself shows only parked.
      */
     enum class ScanAnyway {
         NOT_OFFERED,
@@ -421,6 +433,9 @@ object HotspotNetworks {
             }
         return "[WIFI] the adapter's networks, $asked: $said"
     }
+
+    /** Scan anyway's yes for the log: whether a phone was in CarPlay, so it restarts ([phoneInCarPlay]), or none, so nothing is interrupted. */
+    fun scanAnywayLine(phoneInCarPlay: Boolean): String = "[UI_ACTION] Hotspot picker: Scan anyway (${if (phoneInCarPlay) "CarPlay restarts" else "no phone in CarPlay"})"
 
     /** A pick's log line: whether it was the network the head unit is on or the one the adapter holds, its bands and level, never its name. */
     fun pickLine(e: Entry): String =

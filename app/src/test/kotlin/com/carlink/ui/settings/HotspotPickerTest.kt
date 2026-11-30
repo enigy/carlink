@@ -37,9 +37,11 @@ import org.robolectric.annotation.GraphicsMode
  * the head unit's network first and the adapter's own hotspot marked; a tap gives a network's exact name; one the hotspot
  * link can't take is dimmed with why; Refresh scans, said to pause CarPlay, and an answer without a list keeps the list;
  * the session dropped by a scan keeps it too, and the outcome is asked once the session is back; OK alone where Refresh
- * can't help; Choose waits when the list can't be had. Where the adapter is busy with CarPlay's Wi-Fi: Scan anyway with its
- * cost beside it, its question, the forced scan with CarPlay restarting, never during a call, and the list parked-only. The
- * adapter is a fake source. On the truck's panel as Carlink logs it (1920x768 dp).
+ * can't help; Choose waits when the list can't be had. Where the adapter is busy with its CarPlay Wi-Fi (with no link, for as
+ * long as Carlink is connected, phone or no phone): OK alone, no Refresh to wait with, a phone's leaving changing nothing;
+ * Scan anyway with its cost beside it as it is then (a phone in CarPlay restarts; with none, nothing is interrupted), its
+ * question, the forced scan with CarPlay restarting only where a phone was in it, never during a call, and the list
+ * parked-only. The adapter is a fake source. On the truck's panel as Carlink logs it (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h768dp-land")
@@ -94,6 +96,9 @@ class HotspotPickerTest {
     private var available by mutableStateOf(true)
     private var callActive by mutableStateOf(false)
 
+    /** A phone is in CarPlay on the adapter (the adapter's projection or its word that a phone is on it). */
+    private var phoneInCarPlay by mutableStateOf(true)
+
     /** Parked, no send under way: what keeps the list open. */
     private var enabled by mutableStateOf(true)
 
@@ -102,7 +107,7 @@ class HotspotPickerTest {
         on: String? = null,
         subtitle: String = HotspotPickerText.ROW_LINE,
     ) {
-        compose.setContent { MaterialTheme { Column { HotspotPickerRow(source, subtitle, enabled, available, callActive, on) { picks += it } } } }
+        compose.setContent { MaterialTheme { Column { HotspotPickerRow(source, subtitle, enabled, available, callActive, phoneInCarPlay, on) { picks += it } } } }
     }
 
     private fun waitForText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -205,6 +210,8 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.CANCEL).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.REFRESH_NOTE).assertDoesNotExist()
+        // No Scan anyway either: with no station a forced scan couldn't scan (the adapter says no radio there, not BUSY_AP).
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.OK).performClick()
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
     }
@@ -219,18 +226,69 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `busy with CarPlay's Wi-Fi on opening - the line, Scan anyway with its cost beside it, and Refresh still there`() {
+    fun `busy with CarPlay's Wi-Fi on opening - the line, Scan anyway with its cost beside it, and OK alone, no Refresh`() {
         val source = FakeSource(listOf(busyAp))
         show(source)
         open()
         waitForText(busyApLine())
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsEnabled()
-        // One note about CarPlay: Scan anyway's, not Refresh's.
+        // With no link a FRESH meets the CarPlay Wi-Fi for as long as Carlink is connected: Refresh can't help, OK closes.
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.REFRESH_NOTE).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.NOT_DURING_CALL).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE).assertDoesNotExist()
         assertEquals("nothing forced by opening the list", 0, source.forces)
+        compose.onNodeWithText(HotspotPickerText.OK).assertIsEnabled().performClick()
+        compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
+        assertEquals(0, source.forces)
+        assertEquals(0, source.scans)
+    }
+
+    @Test
+    fun `a phone that leaves changes nothing - still busy with CarPlay's Wi-Fi, nothing asked again, only Scan anyway's cost`() {
+        val source = FakeSource(listOf(busyAp))
+        show(source)
+        open()
+        waitForText(busyApLine())
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertIsDisplayed()
+        // The phone leaves: the adapter's CarPlay Wi-Fi stays up while Carlink is connected, so the line stands.
+        phoneInCarPlay = false
+        waitForText(HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE)
+        compose.onNodeWithText(busyApLine()).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsEnabled()
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
+        assertEquals("no retry waits for it", 1, source.lastsAsked)
+        assertEquals(0, source.scans)
+        assertEquals(0, source.forces)
+        // It comes back: the cost is a restart again.
+        phoneInCarPlay = true
+        waitForText(HotspotPickerText.SCAN_ANYWAY_NOTE)
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE).assertDoesNotExist()
+    }
+
+    @Test
+    fun `with no phone in CarPlay, Scan anyway says nothing is interrupted - beside it, in its question and while it scans`() {
+        phoneInCarPlay = false
+        val source = FakeSource(listOf(busyAp))
+        show(source)
+        open()
+        waitForText(busyApLine())
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
+        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT_NO_PHONE).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
+        waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = false))
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = true)).assertDoesNotExist()
+        assertEquals(1, source.forces)
+        source.forceDone.complete(heard(text(HOTSPOT, Band.GHZ_2_4, -50)))
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
     }
 
     @Test
@@ -257,11 +315,17 @@ class HotspotPickerTest {
         waitForText(busyApLine())
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
         waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false))
+        val restarting = HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = true)
+        waitForText(restarting)
         assertEquals(1, source.forces)
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsNotEnabled()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertDoesNotExist()
+        // The phone's session ends as the AP goes down: the line still says CarPlay is restarting, as it was asked.
+        phoneInCarPlay = false
+        compose.waitForIdle()
+        compose.onNodeWithText(restarting).assertIsDisplayed()
         source.forceDone.complete(heard(text(HOTSPOT, Band.GHZ_2_4, -50), text(CAR, Band.GHZ_5, -70)))
         waitForText(HOTSPOT)
         compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
@@ -272,7 +336,7 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `Refresh may meet it too - the list from before stays, Scan anyway beside it`() {
+    fun `Refresh may meet it too - the list from before stays, Scan anyway beside it, and Refresh gives way to OK`() {
         val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50))))
         show(source)
         open()
@@ -283,7 +347,9 @@ class HotspotPickerTest {
         compose.onNodeWithText(HOTSPOT).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsEnabled()
-        compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsEnabled()
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.OK).assertIsEnabled()
+        assertEquals(1, source.scans)
     }
 
     @Test
@@ -295,6 +361,7 @@ class HotspotPickerTest {
         waitForText(busyApLine(offered = false))
         compose.onNodeWithText(HotspotPickerText.NOT_DURING_CALL).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsNotEnabled().performClick()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TITLE).assertDoesNotExist()
         assertEquals(0, source.forces)

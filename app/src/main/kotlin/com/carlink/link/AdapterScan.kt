@@ -9,21 +9,21 @@ import kotlinx.coroutines.withContext
 /**
  * The hotspot picker's networks as the adapter's own station hears them (the owner, 30 Nov: "why not scan using the Adapter
  * itself? We don't need to ask for any additional permissions and we have more control over it"): MGMT_WIFI_SCAN
- * ([WifiScan]; enigy/ocbm fa3ac75 and fed3d56) over whatever session Carlink has with the adapter, USB or Wi-Fi, as [WifiLinkSetup]
- * sends the link. [last] asks LAST, which never scans; [scan] asks FRESH, which the adapter answers at once and runs on its
- * one radio, so CarPlay may pause meanwhile: only the driver's Refresh asks it. [force] asks FORCE, only on the driver's Scan
- * anyway where the adapter said BUSY_AP: it takes CarPlay's Wi-Fi down for the scan, so CarPlay restarts, and it is never sent
- * while [forceWithheld] gives a reason (a phone call on, the vehicle not known to be parked), asked as it is sent. While the
- * adapter says SCANNING, LAST is asked about once a second until the outcome. A session that ends meanwhile, as a Wi-Fi link
- * riding that radio may, is [Reply.LinkLost]. Nothing is sent to firmware without
- * [com.carlink.ocbm.Ocbm.CAP_WIFI_SCAN] ([Reply.NotSupported]): it answers nothing to the verb. The log says statuses and
- * counts, never a name ([HotspotNetworks.replyLine]).
+ * ([WifiScan]; enigy/ocbm fa3ac75, fed3d56, and c55b93d as built) over whatever session Carlink has with the adapter, USB or
+ * Wi-Fi, as [WifiLinkSetup] sends the link. [last] asks LAST, which never scans; [scan] asks FRESH, which the adapter answers
+ * at once and runs on its one radio, so CarPlay may pause meanwhile: only the driver's Refresh asks it. [force] asks FORCE,
+ * only on the driver's Scan anyway where the adapter said BUSY_AP: it takes CarPlay's Wi-Fi down for the scan, so a phone in
+ * CarPlay drops and reconnects (with none, nothing is interrupted), and it is never sent while [forceWithheld] gives a reason
+ * (a phone call on, the vehicle not known to be parked), asked as it is sent. While the adapter says SCANNING, LAST is asked
+ * about once a second until the outcome. A session that ends meanwhile, as a Wi-Fi link riding that radio may, is
+ * [Reply.LinkLost]. Nothing is sent to firmware without [com.carlink.ocbm.Ocbm.CAP_WIFI_SCAN] ([Reply.NotSupported]): it
+ * answers nothing to the verb. The log says statuses and counts, never a name ([HotspotNetworks.replyLine]).
  */
 class AdapterScan(
     /** The live session with the adapter, or null with none. */
     private val session: () -> Session?,
     private val log: (String) -> Unit,
-    /** Why a forced scan, which restarts CarPlay, mustn't be sent now: a phone call on, the vehicle not known to be parked; null when it may. */
+    /** Why a forced scan, which restarts a phone's CarPlay, mustn't be sent now: a phone call on, the vehicle not known to be parked; null when it may. */
     private val forceWithheld: () -> String?,
     private val timing: Timing = Timing(),
 ) : HotspotNetworks.Source {

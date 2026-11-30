@@ -14,10 +14,10 @@ import org.junit.Test
  * The hotspot picker's source, the adapter's own station over MGMT_WIFI_SCAN ([AdapterScan]): nothing asked with no session,
  * and nothing sent to firmware without CAP_WIFI_SCAN; LAST when the list opens, FRESH only when asked, FORCE only for Scan
  * anyway and never while a call is on or the vehicle isn't known to be parked; while the adapter says SCANNING, LAST about
- * once a second until the outcome, longer for a forced scan; a session that ends mid-scan is the link lost, a scan that
- * never ends a failed one; no answer, or one not whole, no answer; and the log in statuses and counts, never a name. The
- * session is a fake fed the protocol doc's bytes (enigy/ocbm fa3ac75, and fed3d56's BUSY_AP); the waits are injected
- * short.
+ * once a second until the outcome, longer for a forced scan; a FORCE within 10 s of the last list answered with it at once;
+ * a session that ends mid-scan is the link lost, a scan that never ends a failed one; no answer, or one not whole, no
+ * answer; and the log in statuses and counts, never a name. The session is a fake fed the protocol doc's bytes (enigy/ocbm
+ * fa3ac75, and fed3d56's BUSY_AP as c55b93d built it); the waits are injected short.
  */
 class AdapterScanTest {
     private val lines = mutableListOf<String>()
@@ -171,6 +171,24 @@ class AdapterScanTest {
             val busy = FakeSession(takesScan = true, answers = listOf(hex("82 0f 01 ff ff 00")))
             assertEquals(Status.BUSY, (scanOver { busy }.force() as Reply.Answer).status)
             assertEquals(listOf(WifiScan.KIND_FORCE), busy.asked)
+            // During a call or Siri the adapter ends a FORCE in BUSY, nothing restarted (c55b93d): its outcome, as any.
+            val inCall = FakeSession(takesScan = true, answers = listOf(hex(SCANNING), hex("82 0f 01 ff ff 00")))
+            assertEquals(Status.BUSY, (scanOver { inCall }.force() as Reply.Answer).status)
+            assertEquals(listOf(WifiScan.KIND_FORCE, WifiScan.KIND_LAST), inCall.asked)
+        }
+
+    @Test
+    fun `a FORCE within 10 s of the last scan's list is answered with that list at once, nothing restarted and nothing more asked`() =
+        runBlocking {
+            // As built (enigy/ocbm c55b93d): FORCE takes FRESH's reuse, so a second Scan anyway restarts nothing.
+            val recent = FakeSession(takesScan = true, answers = listOf(hex(EXAMPLE)))
+            var scanning = 0
+            val r = scanOver { recent }.force { scanning++ } as Reply.Answer
+            assertEquals(Status.OK, r.status)
+            assertEquals(2, r.seen.size)
+            assertEquals(0, scanning)
+            assertEquals(listOf(WifiScan.KIND_FORCE), recent.asked)
+            assertEquals(listOf("[WIFI] the adapter's networks, a forced scan: ok, 2 heard, 3 s old"), lines)
         }
 
     @Test

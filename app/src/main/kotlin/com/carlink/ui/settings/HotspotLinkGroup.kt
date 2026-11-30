@@ -140,8 +140,9 @@ internal fun HotspotSetUp(
 
 /**
  * The picker ([HotspotPickerRow]) over the live session: the adapter's own scan ([CarlinkManager.hotspotScan]) while that
- * adapter lists networks, and whether a phone call is on, so Scan anyway, which restarts CarPlay, waits: the call pane's
- * state at once (a call ringing in), beside Settings' poll ([SettingsLiveState.callActive]), which also sees a call's audio.
+ * adapter lists networks, and whether a phone call is on, so Scan anyway, which restarts a phone's CarPlay, waits: the call
+ * pane's state at once (a call ringing in), beside Settings' poll ([SettingsLiveState.callActive]), which also sees a call's
+ * audio. Whether a phone is in CarPlay ([SettingsLiveState.phoneInCarPlay]) sets what Scan anyway says it costs.
  */
 @Suppress("LongParameterList") // the manager and Settings' state, then the row's words, its gate, the head unit's network and the pick
 @Composable
@@ -160,6 +161,7 @@ private fun LiveHotspotPicker(
         enabled = enabled,
         available = live.hotspotScanSupported == true,
         callActive = live.callActive || call != CallRoster.Presentation.None,
+        phoneInCarPlay = live.phoneInCarPlay,
         on = on,
         onPick = onPick,
     )
