@@ -43,13 +43,22 @@ class UsbPermissionWaitTest {
         @Volatile var granted = false
 
         @Volatile var result = BridgeContract.PERMISSION_PENDING
+
+        /** From this ask on (the first is the prompt's), [later] is the answer: the adapter leaving, or a refusal. */
+        @Volatile var laterFromAsk = Int.MAX_VALUE
+
+        @Volatile var later = BridgeContract.PERMISSION_PENDING
         val asks = AtomicInteger()
 
         override fun hasPermission(): Boolean = granted
 
         override fun requestPermission(): Int {
-            asks.incrementAndGet()
-            return if (granted) BridgeContract.PERMISSION_GRANTED else result
+            val n = asks.incrementAndGet()
+            return when {
+                granted -> BridgeContract.PERMISSION_GRANTED
+                n >= laterFromAsk -> later
+                else -> result
+            }
         }
     }
 
@@ -67,6 +76,55 @@ class UsbPermissionWaitTest {
             val port = Port().apply { result = BridgeContract.PERMISSION_DENIED }
             assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev"))
             assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `an adapter gone before the ask is no prompt and no denial`() =
+        runBlocking {
+            // 29 Nov, 19:06:54: the bridge answered NO_DEVICE, and Carlink showed "Allow USB access" and then "denied".
+            val port = Port().apply { result = BridgeContract.PERMISSION_NO_DEVICE }
+            var prompted = false
+            assertEquals(UsbPermissionWait.Outcome.GONE, wait.await(port, "dev") { prompted = true })
+            assertTrue("no prompt flag for a prompt that never showed", flag.isEmpty())
+            assertFalse("no \"allow\" line either", prompted)
+            assertEquals(1, port.asks.get())
+        }
+
+    @Test
+    fun `an adapter that leaves while its prompt is up is gone, not denied, and the flag goes`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_NO_DEVICE
+                }
+            assertEquals(UsbPermissionWait.Outcome.GONE, wait.await(port, "dev"))
+            assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `a refusal while the prompt is up still reads as a denial`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev"))
+            assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `a watched prompt whose adapter leaves ends with no late OK and lets the flag go`() =
+        runBlocking {
+            val port = Port()
+            val grants = AtomicInteger()
+            assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "dev"))
+            wait.watch(port, "dev", stillWanted = { true }) { grants.incrementAndGet() }
+            port.result = BridgeContract.PERMISSION_NO_DEVICE
+            waitUntil { !wait.watching }
+            assertEquals(0, grants.get())
+            assertEquals(false, flag.last())
         }
 
     @Test

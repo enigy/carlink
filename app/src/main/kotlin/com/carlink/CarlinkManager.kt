@@ -311,6 +311,12 @@ class CarlinkManager(
         /** Status while the system USB permission prompt is up (an action line on the connecting screen). */
         private const val ALLOW_USB_STATUS = "Allow USB access for the adapter when asked"
 
+        /** No adapter on USB: none listed in the search's time, or the one asked for left during its permission check. */
+        private const val ADAPTER_NOT_FOUND_STATUS = "Adapter not found"
+
+        /** The permission wait's lines for USB direct: Android's own prompt, asked by Carlink, not the bridge's. */
+        private const val USB_DIRECT_LABEL = "[USB_DIRECT]"
+
         /** After Reboot adapter, search for it if no attach broadcast has arrived by then. */
         private const val REBOOT_FALLBACK_MS = 15_000L
 
@@ -1725,7 +1731,7 @@ class CarlinkManager(
         val dev = awaitAdapterListed()
         if (dev == null) {
             logError("Failed to find the OCBM adapter", tag = Logger.Tags.USB)
-            handleFailedStart("Adapter not found")
+            handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
             return null
         }
         if (released) return null
@@ -1741,7 +1747,7 @@ class CarlinkManager(
         val name = dev.deviceName
         val port = directUsbPermission.port(name)
         directUsbState.value = DirectUsb.WAITING
-        when (usbPermission.await(port, name) { setStatusText(ALLOW_USB_STATUS) }) {
+        when (usbPermission.await(port, name, USB_DIRECT_LABEL) { setStatusText(ALLOW_USB_STATUS) }) {
             UsbPermissionWait.Outcome.GRANTED -> {
                 directUsbState.value = DirectUsb.GRANTED
                 return openDirect(dev)
@@ -1751,11 +1757,16 @@ class CarlinkManager(
                 logWarn("[USB_DIRECT] Android denied Carlink $name", tag = Logger.Tags.USB)
                 handleFailedStart(USB_DIRECT_DENIED_STATUS)
             }
+            UsbPermissionWait.Outcome.GONE -> {
+                // The adapter left during the ask (the wait logged it): no refusal, so nothing points to the bridge or Wi-Fi.
+                directUsbState.value = DirectUsb.IDLE
+                handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
+            }
             UsbPermissionWait.Outcome.PENDING -> {
                 // No answer: on the GM head unit no prompt ever shows. A late OK still connects, as on the bridge's path.
                 directUsbState.value = DirectUsb.REFUSED
                 cancelReconnect()
-                usbPermission.watch(port, name, stillWanted = { !released }) { startIfDisconnected("late USB permission grant") }
+                usbPermission.watch(port, name, stillWanted = { !released }, label = USB_DIRECT_LABEL) { startIfDisconnected("late USB permission grant") }
                 logWarn("[USB_DIRECT] Android didn't answer for $name: no USB without the bridge on this head unit?", tag = Logger.Tags.USB)
                 handleFailedStart(USB_DIRECT_NO_ANSWER_STATUS)
             }
@@ -1942,7 +1953,7 @@ class CarlinkManager(
         val dev = awaitAdapterListed()
         if (dev == null) {
             logError("Failed to find the OCBM adapter", tag = Logger.Tags.USB)
-            handleFailedStart("Adapter not found")
+            handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
             return null
         }
         if (released || noSessionFor(dev)) return null
@@ -2063,6 +2074,11 @@ class CarlinkManager(
                 // The bridge asks once per attach and a denial sticks until the adapter re-enumerates.
                 handleFailedStart("USB permission denied — unplug and replug the adapter")
             }
+            UsbPermissionWait.Outcome.GONE -> {
+                // The adapter dropped off USB during the ask (29 Nov, 19:06:54; the wait logged it). Nothing was denied: an
+                // adapter that isn't there, as when none is found, so a reconnect under way goes on and its attach starts again.
+                handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
+            }
             UsbPermissionWait.Outcome.PENDING -> {
                 // Still unanswered, not denied: the driver may tap OK after the wait (8 Nov bench, and 2.20). The watch
                 // keeps the prompt flag and connects on the OK, so no reconnect runs beside it.
@@ -2147,7 +2163,7 @@ class CarlinkManager(
     ): Boolean =
         when (usbPermission.await(permissionPort(bridge, name), name) { setStatusText(ALLOW_USB_STATUS) }) {
             UsbPermissionWait.Outcome.GRANTED -> true
-            UsbPermissionWait.Outcome.CLOSED -> false
+            UsbPermissionWait.Outcome.CLOSED, UsbPermissionWait.Outcome.GONE -> false
             UsbPermissionWait.Outcome.PENDING -> false.also { usbPermission.abandon() }
         }
 
