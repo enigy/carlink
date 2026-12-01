@@ -7,7 +7,6 @@ import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
 import com.carlink.link.WifiLinkSetup
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,8 +15,8 @@ import org.junit.Test
  * The hotspot picker's words ([HotspotPickerText]): one plain line per cause with what to do, the typed name always the
  * way out; Scan anyway's words where the adapter is busy with its CarPlay Wi-Fi, and its question, each true with a phone
  * in CarPlay and with none; an entry's bands, signal in words, the head unit's mark, the adapter's hotspot, and why one
- * takes no tap; and after a pick, the hotspot band's own hint only where the adapter heard the network on 5 GHz alone and
- * this head unit reports no 5 GHz. Made-up names only.
+ * takes no tap; and after a pick, that the hotspot likely needs 2.4 GHz, an iPhone's switch the example, only where the
+ * adapter heard the network on 5 GHz alone and this head unit reports no 5 GHz. Made-up names only.
  */
 class HotspotPickerTextTest {
     private fun entry(
@@ -167,17 +166,22 @@ class HotspotPickerTextTest {
     }
 
     @Test
-    fun `a network picked - the hotspot band's hint only for one heard on 5 GHz alone where this head unit reports no 5 GHz`() {
+    fun `a network picked - 2_4 GHz likely needed, an iPhone's switch the example, only for one heard on 5 GHz alone where this head unit reports no 5 GHz`() {
         val fiveOnly = entry(PHONE, setOf(Band.GHZ_5))
-        val hint = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
-        assertEquals(hint, LinkModeText.HOTSPOT_NO_5GHZ)
-        assertEquals(listOf(hint), HotspotPickerText.entryHints(fiveOnly, fiveGhz = false))
+        // The words the panel's Hotspot band row ended with, unchanged; since 30 Nov the dialog is the one place they show.
+        assertEquals("This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz.", HotspotPickerText.NO_5GHZ)
+        assertEquals("On an iPhone, Settings › Personal Hotspot › Maximize Compatibility on is 2.4 GHz.", HotspotPickerText.BAND_EXAMPLE)
+        assertEquals(
+            listOf(
+                "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz. " +
+                    "On an iPhone, Settings › Personal Hotspot › Maximize Compatibility on is 2.4 GHz.",
+            ),
+            HotspotPickerText.entryHints(fiveOnly, fiveGhz = false),
+        )
         assertEquals(emptyList<String>(), HotspotPickerText.entryHints(fiveOnly, fiveGhz = true))
         assertEquals(emptyList<String>(), HotspotPickerText.entryHints(entry(CAR, setOf(Band.GHZ_2_4, Band.GHZ_5)), fiveGhz = false))
+        assertEquals(emptyList<String>(), HotspotPickerText.entryHints(entry(CAR, setOf(Band.GHZ_2_4)), fiveGhz = false))
         assertEquals(emptyList<String>(), HotspotPickerText.entryHints(entry(HOTSPOT, emptySet()), fiveGhz = false))
-        // The hotspot band row's line is as it was: the hint is the same words.
-        assertTrue(LinkModeText.hotspotBandLine(false).endsWith(" $hint"))
-        assertFalse(LinkModeText.hotspotBandLine(true).contains(hint))
     }
 
     @Test

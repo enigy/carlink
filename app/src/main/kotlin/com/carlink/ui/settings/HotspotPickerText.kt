@@ -248,9 +248,19 @@ internal object HotspotPickerText {
     const val STORED_AGAIN = "The adapter is set up for this hotspot already: Send gives it the password again, the new one if it changed."
 
     /**
+     * A network picked that the adapter heard on 5 GHz only, where Android reports no 5 GHz on this head unit: the head unit
+     * joins the hotspot too, and the device serving the hotspot sets its band. Since 30 Nov the one place Settings says so:
+     * the panel's Hotspot band row is gone (the owner: "There's no need for that"), the list showing each network's bands.
+     */
+    const val NO_5GHZ = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
+
+    /** After [NO_5GHZ]: an iPhone's switch for 2.4 GHz, as the README's Wi-Fi link section has it: the example, not the instruction. */
+    const val BAND_EXAMPLE = "On an iPhone, Settings › Personal Hotspot › Maximize Compatibility on is 2.4 GHz."
+
+    /**
      * What to know of a network picked, under its line in the network step: the adapter's own already ([STORED_AGAIN]), and
-     * one heard on 5 GHz only while Android reports no 5 GHz on this head unit ([fiveGhz] false), the hotspot band's own hint
-     * ([LinkModeText.HOTSPOT_NO_5GHZ]): the head unit joins the hotspot too.
+     * one heard on 5 GHz only while Android reports no 5 GHz on this head unit ([fiveGhz] false), that the hotspot likely
+     * needs 2.4 GHz, with an iPhone's switch for it ([NO_5GHZ], [BAND_EXAMPLE]).
      */
     fun entryHints(
         e: HotspotNetworks.Entry,
@@ -258,7 +268,7 @@ internal object HotspotPickerText {
     ): List<String> =
         listOfNotNull(
             STORED_AGAIN.takeIf { e.stored },
-            LinkModeText.HOTSPOT_NO_5GHZ.takeIf { !fiveGhz && e.bands == setOf(HotspotNetworks.Band.GHZ_5) },
+            "$NO_5GHZ $BAND_EXAMPLE".takeIf { !fiveGhz && e.bands == setOf(HotspotNetworks.Band.GHZ_5) },
         )
 
     /** The bands a network was heard on: "2.4 GHz", "5 GHz", "2.4 and 5 GHz"; empty when none is known. */

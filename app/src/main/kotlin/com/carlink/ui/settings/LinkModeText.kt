@@ -5,32 +5,12 @@ import com.carlink.link.WifiLinkSettings
 
 /**
  * The Wi-Fi link's mode in words (round 3, Settings › Adapter Config › Adapter connection › Wi-Fi link, [LinkModeRow]): the
- * two modes side by side, what each needs and costs the head unit, what a switch from one to the other leaves behind in the
- * car's Wi-Fi settings, and the hotspot's band ([HotspotBandRow]), which the device serving it sets, not Carlink. The hotspot
- * is any device's (the owner, 30 Nov: "Hotspot", so the user decides, the vehicle's own hotspot too); what an iPhone calls
- * things is an example line, never the instruction.
+ * two modes side by side, what each needs and costs the head unit, and what a switch from one to the other leaves behind in
+ * the car's Wi-Fi settings. The hotspot is any device's (the owner, 30 Nov: "Hotspot", so the user decides, the vehicle's own
+ * hotspot too); what an iPhone calls things is an example line, never the instruction.
  */
 internal object LinkModeText {
     const val TITLE = "Wi-Fi link"
-    const val HOTSPOT_BAND_TITLE = "Hotspot band"
-
-    /**
-     * The hotspot's band (the owner, 28 Nov: not 2.4 GHz for every head unit): the device serving the hotspot sets it and the
-     * adapter follows it; the hotspot link's request carries no band (notes/ocbm.md, ROUND 3 CONTRACT), so there is nothing to
-     * pick here. An iPhone's Maximize Compatibility (on: 2.4 GHz; off: 5 GHz) is the example. Where Android reports no 5 GHz
-     * ([fiveGhz] false), that this head unit likely needs 2.4 GHz.
-     */
-    fun hotspotBandLine(fiveGhz: Boolean): String =
-        "Set on the device serving the hotspot. 2.4 GHz is needed when the head unit has 2.4 GHz Wi-Fi only; 5 GHz works if this " +
-            "head unit can join it. The adapter joins either. On an iPhone: Personal Hotspot › Maximize Compatibility, on for " +
-            "2.4 GHz, off for 5 GHz." +
-            if (fiveGhz) "" else " $HOTSPOT_NO_5GHZ"
-
-    /**
-     * Where Android reports no 5 GHz on this head unit: the end of [hotspotBandLine], and under a network picked from the list
-     * that the adapter heard on 5 GHz only ([HotspotPickerText.entryHints]).
-     */
-    const val HOTSPOT_NO_5GHZ = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
 
     /**
      * Under the mode choice: what the shown mode means for the head unit, or, with none picked yet, both side by side (the

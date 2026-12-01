@@ -32,12 +32,13 @@ import kotlinx.coroutines.withContext
 
 /*
  * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join a
- * hotspot, a phone's, the vehicle's own or another device's; the owner, 30 Nov: "Hotspot", not "iPhone hotspot"): the
- * hotspot's band, the row that opens the hotspot dialog, what the adapter and the last search say, and the set-up over the
- * adapter's set-up network. [WifiLinkGroup] shows it when the driver picks the hotspot. Round 1's, with what round 3 adds:
- * the Wi-Fi link's mode named above it instead of here, and a send that replaces the AP link names the network to forget;
- * and since 28 Nov the band row ([HotspotBandRow]), which says the device serving the hotspot sets the band rather than asking
- * every driver for one. Since 30 Nov (the owner: try both forms) an apostrophe in a typed name takes the form of the network
+ * hotspot, a phone's, the vehicle's own or another device's; the owner, 30 Nov: "Hotspot", not "iPhone hotspot"): the row
+ * that opens the hotspot dialog, what the adapter and the last search say, and the set-up over the adapter's set-up network.
+ * [WifiLinkGroup] shows it when the driver picks the hotspot. Round 1's, with what round 3 adds: the Wi-Fi link's mode named
+ * above it instead of here, and a send that replaces the AP link names the network to forget. No band row: the device serving
+ * the hotspot sets its band, and the dialog shows the bands the adapter hears each network on, with the hint where this head
+ * unit likely needs 2.4 GHz (the row of 28 Nov, words only, went on 30 Nov; the owner: "There's no need for that").
+ * Since 30 Nov (the owner: try both forms) an apostrophe in a typed name takes the form of the network
  * the head unit is on or sees, as the field shows it and as it is sent, and an iPhone's when there is none
  * ([WifiLinkProvisioning.hotspotName]); the name is picked from the networks the adapter hears (the owner: "why not just
  * offer a wifi scan and pick the wifi name that the user wants?"), sent exactly as that network has it; and the name and
@@ -50,7 +51,7 @@ import kotlinx.coroutines.withContext
 private const val NAMES_POLL_MS = 5_000L
 
 /**
- * The hotspot's band, the row that opens the dialog (Choose, or Change once a hotspot is set up here) with what it says
+ * The row that opens the hotspot dialog (Choose, or Change once a hotspot is set up here) with what it says
  * ([HotspotPickerText.summaryLine]: a send's outcome while it stands), what the adapter and the last search say, and with no
  * session the set-up over the adapter's set-up network. The dialog's Send ([sessionSend]) runs on this scope, so a dialog
  * closed mid-send doesn't cut it, and its outcome stays under the row.
@@ -71,10 +72,9 @@ internal fun HotspotSetUp(
     val miss by carlinkManager.wifiMiss.collectAsState()
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     val names = headUnitNames()
-    // The band is the hotspot's device's to set (the owner, 28 Nov); Android's word on 5 GHz only shapes the hint.
+    // The band is the hotspot's device's to set; Android's word on 5 GHz only shapes the dialog's hint for a network heard on
+    // 5 GHz alone ([HotspotPickerText.entryHints]).
     val fiveGhz = remember { HeadUnitWifi.fiveGhz(context) }
-    HotspotBandRow(fiveGhz = fiveGhz)
-    GroupDivider()
     val blocked = WifiLinkText.blocked(live.wifiLinkSupported, info.takeIf { live.box.adapterConnected })
     // A typed name's apostrophes in the form of the networks the head unit is on and sees, else the hotspot set up.
     val nameRule: (String) -> String = { WifiLinkProvisioning.hotspotName(it, names.on, names.scanned, settings.ssid) }

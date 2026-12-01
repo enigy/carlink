@@ -7,8 +7,6 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -27,10 +25,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The Wi-Fi link's band rows (the owner, 28 Nov): the adapter's own Wi-Fi offers 2.4 and 5 GHz on every head unit, none
- * chosen for a new set-up, the adapter's own band chosen once it says it, and a hint where Android reports no 5 GHz; the
- * hotspot says the device serving it sets its band and offers nothing to tap. On the truck's panel as Carlink logs it
- * (1920x768 dp).
+ * The Wi-Fi link's band row (the owner, 28 Nov): the adapter's own Wi-Fi offers 2.4 and 5 GHz on every head unit, none
+ * chosen for a new set-up, the adapter's own band chosen once it says it, and a hint where Android reports no 5 GHz. The
+ * hotspot has no band row (the owner, 30 Nov). On the truck's panel as Carlink logs it (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h768dp-land")
@@ -88,14 +85,5 @@ class BandRowTest {
         show(ap, info, fiveGhz = false)
         compose.onNodeWithText("5 GHz").assertIsSelected()
         compose.onNodeWithText("2.4 GHz").assertIsNotSelected()
-    }
-
-    @Test
-    fun `the hotspot's band row says its device sets it, offers nothing to tap, and gives the hint where Android reports no 5 GHz`() {
-        compose.setContent { MaterialTheme { Column { HotspotBandRow(fiveGhz = false) } } }
-        compose.onNodeWithText(LinkModeText.HOTSPOT_BAND_TITLE).assertIsDisplayed()
-        compose.onNodeWithText(LinkModeText.hotspotBandLine(fiveGhz = false)).assertIsDisplayed()
-        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
-        compose.onAllNodes(isSelectable()).assertCountEquals(0)
     }
 }

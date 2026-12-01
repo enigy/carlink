@@ -10,10 +10,12 @@ import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.DialogWeight
 
 /*
- * The Wi-Fi link's band, one row at the top of each mode's set-up (the owner, 28 Nov: "let's give the user the ability to
- * select what band to use for Wi-Fi link. Let's not presume it has to be 2.4ghz for all makes and models"). The adapter's own
- * Wi-Fi: both bands on every head unit, picked before the first set-up sends one ([BandRow]). The hotspot: the band is
- * its device's to set, and the adapter follows it, so the row says how and has nothing to tap ([HotspotBandRow]).
+ * The Wi-Fi link's band, one row at the top of the adapter Wi-Fi's set-up (the owner, 28 Nov: "let's give the user the
+ * ability to select what band to use for Wi-Fi link. Let's not presume it has to be 2.4ghz for all makes and models"): both
+ * bands on every head unit, picked before the first set-up sends one ([BandRow]). The hotspot's band is its device's to set,
+ * and the adapter follows it; its row, words only, went on 30 Nov (the owner: "There's no need for that"): the hotspot
+ * dialog shows the bands the adapter hears each network on, and the hint where this head unit likely needs 2.4 GHz
+ * ([HotspotPickerText.entryHints]).
  */
 
 /**
@@ -36,12 +38,6 @@ internal fun BandRow(
         subtitle = ApBandText.bandLine(settings, adapterInfo, fiveGhz),
         icon = Icons.Default.Router,
     )
-}
-
-/** The hotspot's band ([LinkModeText.hotspotBandLine]): set on its device, so the row says how, and offers no control. */
-@Composable
-internal fun HotspotBandRow(fiveGhz: Boolean) {
-    SettingRow(title = LinkModeText.HOTSPOT_BAND_TITLE, subtitle = LinkModeText.hotspotBandLine(fiveGhz), icon = Icons.Default.Router)
 }
 
 /**

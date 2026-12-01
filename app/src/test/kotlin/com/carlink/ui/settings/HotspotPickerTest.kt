@@ -46,7 +46,8 @@ import org.robolectric.annotation.GraphicsMode
  * too, and the outcome is asked once the session is back; OK alone where Refresh can't help. Where the adapter is busy with
  * its CarPlay Wi-Fi: Scan anyway with its cost, its question, the forced scan, never during a call. A tap moves to that
  * network (the owner, 30 Nov: the password in the popup): its exact name, bands and signal, the password, Send, the answer
- * in the dialog and OK closing; Back to the list as it was, Cancel; "Not listed? Type its name." and, where there is no list,
+ * in the dialog and OK closing; for one heard on 5 GHz alone where this head unit reports no 5 GHz, that the hotspot likely
+ * needs 2.4 GHz; Back to the list as it was, Cancel; "Not listed? Type its name." and, where there is no list,
  * the name to type at once. Parked-only. The adapter is a fake source, the send a fake that writes down what it got. On the
  * truck's panel as Carlink logs it (1920x768 dp).
  */
@@ -132,6 +133,7 @@ class HotspotPickerTest {
         on: String? = null,
         start: HotspotDialogFlow.Start? = null,
         kept: String = "",
+        fiveGhz: Boolean = true,
     ) {
         compose.setContent {
             MaterialTheme {
@@ -144,7 +146,7 @@ class HotspotPickerTest {
                         // As the panel has it: at the list while the adapter lists networks, at the name to type otherwise.
                         start = start ?: if (available) HotspotDialogFlow.Start.LIST else HotspotDialogFlow.Start.TYPED,
                         list = HotspotListSide(source, available, callActive, phoneInCarPlay, on),
-                        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, kept, fiveGhz = true) { WifiLinkProvisioning.hotspotName(it) },
+                        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, kept, fiveGhz) { WifiLinkProvisioning.hotspotName(it) },
                         send = send,
                     )
                 }
@@ -335,6 +337,25 @@ class HotspotPickerTest {
         waitForText(HotspotPickerText.STORED_AGAIN)
         password().performTextReplacement(PASSWORD)
         compose.onNodeWithText(HotspotPickerText.SEND).assertIsEnabled()
+    }
+
+    @Test
+    fun `where this head unit reports no 5 GHz, a network heard on 5 GHz alone says in its step that 2_4 GHz is likely needed, an iPhone's switch the example`() {
+        val hint = "${HotspotPickerText.NO_5GHZ} ${HotspotPickerText.BAND_EXAMPLE}"
+        show(FakeSource(listOf(heard(text(PHONE, Band.GHZ_5, -55), text(CAR, Band.GHZ_2_4, -60)))), fiveGhz = false)
+        open()
+        waitForText(PHONE)
+        // The list shows each network's bands; the hint waits for the pick it is about.
+        compose.onNodeWithText(HotspotPickerText.NO_5GHZ, substring = true).assertDoesNotExist()
+        compose.onNodeWithText(PHONE).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(hint).assertIsDisplayed()
+        // A network heard on 2.4 GHz has no such line.
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(CAR)
+        compose.onNodeWithText(CAR).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(HotspotPickerText.NO_5GHZ, substring = true).assertDoesNotExist()
     }
 
     @Test

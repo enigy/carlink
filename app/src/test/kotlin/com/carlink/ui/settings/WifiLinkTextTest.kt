@@ -166,21 +166,6 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `the hotspot's band is its device's to set, the iPhone's switch an example, and a head unit without 5 GHz likely needs 2_4 GHz`() {
-        assertEquals("Hotspot band", LinkModeText.HOTSPOT_BAND_TITLE)
-        assertEquals(
-            "Set on the device serving the hotspot. 2.4 GHz is needed when the head unit has 2.4 GHz Wi-Fi only; 5 GHz works if this " +
-                "head unit can join it. The adapter joins either. On an iPhone: Personal Hotspot › Maximize Compatibility, on for 2.4 GHz, " +
-                "off for 5 GHz.",
-            LinkModeText.hotspotBandLine(fiveGhz = true),
-        )
-        assertEquals(
-            LinkModeText.hotspotBandLine(fiveGhz = true) + " This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz.",
-            LinkModeText.hotspotBandLine(fiveGhz = false),
-        )
-    }
-
-    @Test
     fun `the hotspot's set-up text says any device may serve it, with the iPhone's place as an example`() {
         assertEquals(
             "The hotspot's name and Wi-Fi password, as the device serving it shows them: a phone, the vehicle's own hotspot, or another " +

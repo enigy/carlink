@@ -8,7 +8,7 @@ import android.net.wifi.WifiManager
 import androidx.test.core.app.ApplicationProvider
 import com.carlink.ocbm.WifiLinkProvisioning
 import com.carlink.ui.settings.ApBandText
-import com.carlink.ui.settings.LinkModeText
+import com.carlink.ui.settings.HotspotPickerText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -23,8 +23,8 @@ import org.robolectric.shadows.ShadowWifiInfo
 /**
  * Whether this head unit's Wi-Fi has 5 GHz, as Android says it: since 28 Nov a hint only (the owner: "let's not presume it
  * has to be 2.4ghz for all makes and models"). A 5 GHz pick stays 5 GHz either way; Android's answer changes only the
- * hint under the band choice and the hotspot band's words. And the names of the networks it is on and sees, which give a
- * hotspot name's apostrophe its form (the owner, 30 Nov: try both forms). Made-up names only.
+ * hint under the band choice and the hotspot dialog's under a network heard on 5 GHz alone. And the names of the networks
+ * it is on and sees, which give a hotspot name's apostrophe its form (the owner, 30 Nov: try both forms). Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 class HeadUnitWifiTest {
@@ -32,19 +32,22 @@ class HeadUnitWifiTest {
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val picked5 = WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP, pickedBand = ApBand.GHZ_5)
 
+    /** A hotspot network the adapter heard on 5 GHz only, picked in the hotspot dialog. */
+    private val fiveOnly = HotspotNetworks.Entry(HotspotNetworks.Name.Text("Test Hotspot"), setOf(HotspotNetworks.Band.GHZ_5), -50, current = false)
+
     @Test
     fun `Android's 5 GHz answer is read as it is, and changes the hints only, never the band chosen or sent`() {
         shadowOf(wifi).setIs5GHzBandSupported(false)
         assertFalse(HeadUnitWifi.fiveGhz(context))
         assertEquals("a 5 GHz pick is kept, and is what Set up sends", ApBand.GHZ_5, ApBandText.selected(picked5, null))
         assertTrue(ApBandText.bandLine(picked5, null, HeadUnitWifi.fiveGhz(context)).endsWith(ApBandText.NO_5GHZ))
-        assertTrue(LinkModeText.hotspotBandLine(HeadUnitWifi.fiveGhz(context)).endsWith("the hotspot likely needs to be on 2.4 GHz."))
+        assertTrue(HotspotPickerText.entryHints(fiveOnly, HeadUnitWifi.fiveGhz(context)).single().startsWith(HotspotPickerText.NO_5GHZ))
 
         shadowOf(wifi).setIs5GHzBandSupported(true)
         assertTrue(HeadUnitWifi.fiveGhz(context))
         assertEquals(ApBand.GHZ_5, ApBandText.selected(picked5, null))
         assertFalse(ApBandText.bandLine(picked5, null, HeadUnitWifi.fiveGhz(context)).contains(ApBandText.NO_5GHZ))
-        assertFalse(LinkModeText.hotspotBandLine(HeadUnitWifi.fiveGhz(context)).contains("likely"))
+        assertTrue(HotspotPickerText.entryHints(fiveOnly, HeadUnitWifi.fiveGhz(context)).isEmpty())
     }
 
     @Test

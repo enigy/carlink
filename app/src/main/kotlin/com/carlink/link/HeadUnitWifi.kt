@@ -9,11 +9,12 @@ import android.net.wifi.WifiManager
 /**
  * What this head unit's own Wi-Fi can do, as Android says it: a hint, never a gate (the owner, 28 Nov: "let's not presume
  * it has to be 2.4ghz for all makes and models"). Both bands are offered on every head unit ([ApBand]); where Android
- * reports no 5 GHz, Settings says so under the band choice, and for the hotspot that this head unit likely needs it on
- * 2.4 GHz ([com.carlink.ui.settings.ApBandText], [com.carlink.ui.settings.LinkModeText]). The adapter's
- * own safety net is for a band change only: one it can't be reached on goes back after 3 minutes (notes/ocbm.md, ROUND 2),
- * while a first set-up keeps its band. And the names of the networks it is on and sees, when Android lets Carlink read them:
- * the hotspot's name is sent in the form they show ([com.carlink.ocbm.WifiLinkProvisioning.hotspotName]).
+ * reports no 5 GHz, Settings says so under the band choice, and in the hotspot dialog, under a network heard on 5 GHz only,
+ * that the hotspot likely needs to be on 2.4 GHz ([com.carlink.ui.settings.ApBandText],
+ * [com.carlink.ui.settings.HotspotPickerText]). The adapter's own safety net is for a band change only: one it can't be
+ * reached on goes back after 3 minutes (notes/ocbm.md, ROUND 2), while a first set-up keeps its band. And the names of the
+ * networks it is on and sees, when Android lets Carlink read them: the hotspot's name is sent in the form they show
+ * ([com.carlink.ocbm.WifiLinkProvisioning.hotspotName]).
  */
 object HeadUnitWifi {
     /** Android reports 5 GHz on this head unit's Wi-Fi; false where it says not, or can't say (no Wi-Fi service, an error). */
