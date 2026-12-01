@@ -21,7 +21,7 @@ class WifiLinkEndTest {
     @Test
     fun `Carlink's own rules say they are Carlink's`() {
         assertEquals(
-            "closed by Carlink: no bytes from the adapter for 3000 ms (the dead-link rule)",
+            "closed by Carlink: no bytes from the adapter for 6000 ms (the dead-link rule)",
             WifiLinkEnd.readFailed(SocketTimeoutException("Read timed out"), DEAD_MS).toString(),
         )
         assertEquals("closed by Carlink: a write to the adapter didn't drain in 3000 ms", WifiLinkEnd.writeStalled(3_000).toString())
@@ -81,6 +81,7 @@ class WifiLinkEndTest {
     }
 
     private companion object {
-        const val DEAD_MS = 3_000
+        /** The dead-link rule's time, as [WifiBulkTransport.Timing] has it. */
+        const val DEAD_MS = 6_000
     }
 }

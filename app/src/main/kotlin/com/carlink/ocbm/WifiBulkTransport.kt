@@ -18,13 +18,14 @@ import javax.net.SocketFactory
  * ([OcbwLink]). To [OcbmClient] it is the USB bridge's socket by another road: the same unframed stream, the same read
  * and dead handlers, so nothing above this line knows which it has.
  *
- * A vanished box is noticed within [Timing.deadMs] (the plan's dead-link rule, both sides): the box sends an empty record
- * whenever it has sent nothing for a second, and so does this side ([Timing.keepaliveMs]), so a read that sees no bytes
- * for [Timing.deadMs] means the box is gone (the socket's read timeout). A write stuck for [Timing.writeStallMs] means
- * the same; Android sockets have no send timeout, so the watchdog closes the socket, which ends the stuck write. TCP's
- * own keepalive is not relied on. Either way the dead handler fires once, off the read thread, like a bridge EOF, and the
- * manager's reconnect takes over. How the link ended, and which side ended it, is [howItEnded] ([WifiLinkEnd]): the line
- * the session's error carries into the drive log.
+ * A vanished box is noticed within [Timing.deadMs] (the plan's dead-link rule, Carlink's side): the box sends an empty
+ * record whenever it has sent nothing for a second, and so does this side ([Timing.keepaliveMs]), so a read that sees no
+ * bytes for [Timing.deadMs] means the box is gone (the socket's read timeout). That is 6 s here and 3 s on the box: the
+ * head unit's own Wi-Fi scan holds back what the box sends for longer than 3 s ([Timing.deadMs] has the benches). A write
+ * stuck for [Timing.writeStallMs] means the same; Android sockets have no send timeout, so the watchdog closes the socket,
+ * which ends the stuck write. TCP's own keepalive is not relied on. Either way the dead handler fires once, off the read
+ * thread, like a bridge EOF, and the manager's reconnect takes over. How the link ended, and which side ended it, is
+ * [howItEnded] ([WifiLinkEnd]): the line the session's error carries into the drive log.
  */
 class WifiBulkTransport private constructor(
     private val socket: Socket,
@@ -42,8 +43,16 @@ class WifiBulkTransport private constructor(
         val handshakeMs: Int = 5_000,
         /** Nothing sent for this long: send an empty record. */
         val keepaliveMs: Long = 1_000,
-        /** No bytes from the box for this long: it is gone. */
-        val deadMs: Int = 3_000,
+        /**
+         * No bytes from the box for this long: it is gone. It sends a record each second at least, so a box that went is
+         * noticed 5 to 6 s later. Not the box's own 3 s (ocbm-link's DEAD_AFTER): the head unit's own Wi-Fi scan takes its
+         * radio off the link's channel, and nothing the box sends gets through until it is back. On the 30 Nov and 1 Dec
+         * benches the AAOS emulator's scan (each 160 s, Android's schedule while connected) closed an idle hotspot link six
+         * times at 3 s, each just before that scan's results came, 3.4 to 4.6 s after the box's last record (5.6 s with
+         * that record a second earlier). The adapter's own looks off its channel come only while its station is not joined
+         * (wifi_sta.sh), so never under a hotspot link.
+         */
+        val deadMs: Int = 6_000,
         /** One write stuck for this long: it is gone. */
         val writeStallMs: Long = 3_000,
         /** How often the watchdog looks. */

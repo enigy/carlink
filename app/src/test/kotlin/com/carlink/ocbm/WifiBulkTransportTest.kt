@@ -35,12 +35,48 @@ class WifiBulkTransportTest {
     }
 
     @Test
-    fun `the dead-link rule is a keepalive each second and three seconds of silence`() {
+    fun `the dead-link rule is a keepalive each second and six seconds of silence, past the head unit's own Wi-Fi scan`() {
         val t = WifiBulkTransport.Timing()
         assertEquals(1_000L, t.keepaliveMs)
-        assertEquals(3_000, t.deadMs)
+        assertEquals(6_000, t.deadMs)
         assertEquals(3_000L, t.writeStallMs)
         assertEquals(7020, OcbwLink.PORT)
+        // The longest silence a head unit's scan made on the benches, and a keepalive's worse timing on top.
+        assertTrue(t.deadMs > LONGEST_SCAN_SILENCE_MS + t.keepaliveMs)
+    }
+
+    // ---- the head unit's own Wi-Fi scan (benches of 30 Nov and 1 Dec: an idle link closed by Carlink each 160 s) ----
+
+    @Test
+    fun `a box held back as long as the head unit's own Wi-Fi scan stays linked, and one gone for good still ends it`() {
+        // The default rule at a fifth of its time, the bench's longest silence with it.
+        val rule = WifiBulkTransport.Timing()
+        val scaled = fast.copy(keepaliveMs = rule.keepaliveMs / SCALE, deadMs = rule.deadMs / SCALE.toInt())
+        val resumed = CountDownLatch(1)
+        fakeBox { s, session ->
+            val out = s.getOutputStream()
+            repeat(3) {
+                out.write(session.tx.keepalive())
+                Thread.sleep(scaled.keepaliveMs)
+            }
+            out.write(session.tx.keepalive())
+            Thread.sleep(LONGEST_SCAN_SILENCE_MS / SCALE) // the head unit's radio off the link's channel: nothing comes through
+            repeat(3) {
+                out.write(session.tx.keepalive())
+                Thread.sleep(scaled.keepaliveMs)
+            }
+            resumed.countDown()
+            Thread.sleep(5_000) // then nothing, for good
+        }
+        val dead = CountDownLatch(1)
+        val t = link(scaled)
+        t.setDeadHandler { dead.countDown() }
+        t.start()
+        assertTrue("the box's keepalives came back", resumed.await(5, TimeUnit.SECONDS))
+        assertEquals("linked through the scan's silence", 1L, dead.count)
+        assertTrue("a box gone for good still ends the link", dead.await(5, TimeUnit.SECONDS))
+        assertEquals(7L, t.keepalivesReceived)
+        assertTrue(t.howItEnded ?: "no end", t.howItEnded?.startsWith("closed by Carlink: no bytes from the adapter for ${scaled.deadMs} ms") == true)
     }
 
     @Test
@@ -308,7 +344,8 @@ class WifiBulkTransportTest {
         return t.howItEnded ?: "no end reason"
     }
 
-    private fun link(): WifiBulkTransport = WifiBulkTransport.connect(InetSocketAddress("127.0.0.1", server.localPort), key, ProbeLog.silent(), timing = fast).also { open.add(it) }
+    private fun link(timing: WifiBulkTransport.Timing = fast): WifiBulkTransport =
+        WifiBulkTransport.connect(InetSocketAddress("127.0.0.1", server.localPort), key, ProbeLog.silent(), timing = timing).also { open.add(it) }
 
     /** One fake box: accepts, runs the box's handshake, then [body]. */
     private fun fakeBox(body: (Socket, OcbwLink.Session) -> Unit) {
@@ -331,5 +368,16 @@ class WifiBulkTransportTest {
             if (System.nanoTime() > end) fail("not within $ms ms")
             Thread.sleep(10)
         }
+    }
+
+    private companion object {
+        /**
+         * The longest silence a head unit's own Wi-Fi scan made on the benches: 30 Nov, 21:45, the box's last record at
+         * 14.225 and the AAOS emulator's scan results at 18.828 (Carlink had closed the link at 3 s, at 17.227).
+         */
+        const val LONGEST_SCAN_SILENCE_MS = 4_603L
+
+        /** The scaled test's time: a fifth of the rule's. */
+        const val SCALE = 5L
     }
 }
