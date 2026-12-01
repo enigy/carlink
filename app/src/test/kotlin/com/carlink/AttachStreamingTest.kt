@@ -10,12 +10,16 @@ import org.junit.Test
 /**
  * The 24 Nov bench (12:22) replayed through the pieces CarlinkManager runs a start's first seconds with, in its order: the
  * box's state at SUBSCRIBE held ([HelloReplay], from holdHelloReplay), the hold decided (onProjMode / the 3 s timeout ->
- * onReplayDecided: [WifiAttach.onDecided], attachToRunningSession, then the held key), the phone's key (sessionKeyed) and
- * its now-playing frames (markStreamingIfFirstMedia), with [StreamingStamp] deciding STREAMING.
+ * onReplayDecided: [WifiAttach.onDecided], attachToRunningSession, [WifiAttach.statusOnDecided], then the held key), the
+ * phone's key (sessionKeyed) and its now-playing frames (markStreamingIfFirstMedia), with [StreamingStamp] deciding
+ * STREAMING.
  *
  * On that bench Carlink attached over Wi-Fi to the session the adapter had started by itself, the phone's first frame was
  * drawn 0.9 s later, and the session never left DEVICE_CONNECTED: a normal start reaches STREAMING at the phone's first
  * now-playing frame, which this phone had sent before Carlink was there. No now-playing frame comes in the attaches below.
+ *
+ * The status line through an attach, too: on the 1 Dec bench (11:37-11:43) each attach said "Phone connected" with no phone
+ * in CarPlay, the box's WIRELESS_CP being btd's claim as it handed the phone its Wi-Fi, which the phone never joined.
  */
 class AttachStreamingTest {
     /** One start, as CarlinkManager drives its state machine. */
@@ -27,10 +31,19 @@ class AttachStreamingTest {
         var state = State.CONNECTING
             private set
 
+        /** The status line after SUBSCRIBE: over Wi-Fi the start's placeholder while the hold runs; over USB the wait (showWaitingForPhone). */
+        var status = if (overWifi) WifiAttach.STARTING_LINE else WifiAttach.WAITING_LINE
+            private set
+
         init {
             // holdHelloReplay, just before SUBSCRIBE.
             stamp.reset()
             replay.start()
+        }
+
+        /** A CT_BT_PHASE with a line of its own (CarlinkManager's onBtPhase: never over STREAMING). */
+        fun btPhase(line: String) {
+            if (state != State.STREAMING) status = line
         }
 
         /** CT_PROJ_MODE from the box (CarlinkManager.onProjMode). */
@@ -59,9 +72,11 @@ class AttachStreamingTest {
             stamp.onMedia(state)?.let { state = it }
         }
 
-        /** CarlinkManager.onReplayDecided: the attach first, then (live) the held key. */
+        /** CarlinkManager.onReplayDecided: the attach first, the status line, then (live) the held key. */
         private fun decided(r: HelloReplay.Release) {
-            if (WifiAttach.onDecided(r.live, r.mode, overWifi) == WifiAttach.Action.ATTACH) stamp.onAttached(state)?.let { state = it }
+            val action = WifiAttach.onDecided(r.live, r.mode, overWifi)
+            if (action == WifiAttach.Action.ATTACH) stamp.onAttached(state)?.let { state = it }
+            WifiAttach.statusOnDecided(action, status)?.let { status = it }
             if (!r.live) {
                 stamp.reset()
                 return
@@ -72,6 +87,7 @@ class AttachStreamingTest {
         /** CarlinkManager.sessionKeyed. */
         private fun keyed() {
             stamp.onKeyed(state)?.let { state = it }
+            status = PHONE_CONNECTED
         }
     }
 
@@ -132,9 +148,65 @@ class AttachStreamingTest {
         val s = Start(overWifi = false)
         s.projMode(Ocbm.PM_WIRELESS_CP, replayed = true)
         s.holdRunsOut()
+        assertEquals(WifiAttach.WAITING_LINE, s.status)
         s.key()
         assertEquals("USB keeps waiting for the phone's media, as it always did", State.DEVICE_CONNECTED, s.state)
+        assertEquals(PHONE_CONNECTED, s.status)
         s.nowPlaying()
         assertEquals(State.STREAMING, s.state)
+    }
+
+    // ---- the status line at an attach ----
+
+    @Test
+    fun `the 1 Dec bench's attach to a phone handed the Wi-Fi that never joined doesn't say Phone connected`() {
+        val s = Start(overWifi = true)
+        // The box's replay in its order: BT_PHASE WIFI_HANDOFF, PROJ_MODE WIRELESS_CP replayed and live, PHONE_IDENT cleared.
+        s.btPhase(HANDING_OFF)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = true)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = false) // decided: the attach, asking for the screen and a keyframe
+        assertEquals(HANDING_OFF, s.status)
+        assertEquals("no key came, so it stays so", State.CONNECTING, s.state)
+    }
+
+    @Test
+    fun `the 30 Nov truck's attach to a phone's running CarPlay says Phone connected at the phone's first video key`() {
+        val s = Start(overWifi = true)
+        s.btPhase(HANDING_OFF)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = true)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = false)
+        assertEquals("before the key", HANDING_OFF, s.status)
+        s.key() // the re-keyed seam's first key, 0.35 s after the attach
+        assertEquals(PHONE_CONNECTED, s.status)
+        assertEquals(State.STREAMING, s.state)
+    }
+
+    @Test
+    fun `an attach with no line from the box's Bluetooth side waits for the phone until its key`() {
+        val s = Start(overWifi = true)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = true)
+        s.holdRunsOut()
+        assertEquals(WifiAttach.WAITING_LINE, s.status)
+        s.key()
+        assertEquals(PHONE_CONNECTED, s.status)
+    }
+
+    @Test
+    fun `a key held with the replay says Phone connected as the hold is decided`() {
+        val s = Start(overWifi = true)
+        s.btPhase(HANDING_OFF)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = true)
+        s.key()
+        assertEquals(HANDING_OFF, s.status)
+        s.projMode(Ocbm.PM_WIRELESS_CP, replayed = false)
+        assertEquals(PHONE_CONNECTED, s.status)
+    }
+
+    private companion object {
+        /** CarlinkManager.sessionKeyed's line. */
+        const val PHONE_CONNECTED = "Phone connected"
+
+        /** The line CT_BT_PHASE WIFI_HANDOFF sets (CarlinkManager.btPhaseText). */
+        const val HANDING_OFF = "Handing off to Wi-Fi..."
     }
 }

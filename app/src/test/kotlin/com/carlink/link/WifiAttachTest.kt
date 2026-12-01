@@ -5,13 +5,15 @@ import com.carlink.ocbm.HelloReplay
 import com.carlink.ocbm.Ocbm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** M2 on Carlink's side: attaching over Wi-Fi to a session the adapter already runs, and looking for it while Wi-Fi mode lasts. */
 class WifiAttachTest {
     @Test
-    fun `a running session over Wi-Fi is attached to, with no wait for the phone`() {
+    fun `a session the adapter runs over Wi-Fi is attached to`() {
         assertEquals(Action.ATTACH, WifiAttach.onDecided(live = true, mode = Ocbm.PM_WIRELESS_CP, overWifi = true))
         assertEquals(Action.WAIT_FOR_PHONE, WifiAttach.onDecided(live = true, mode = Ocbm.PM_NONE, overWifi = true))
         assertEquals(Action.WAIT_FOR_PHONE, WifiAttach.onDecided(live = false, mode = Ocbm.PM_WIRELESS_CP, overWifi = true))
@@ -22,6 +24,29 @@ class WifiAttachTest {
     fun `over USB nothing changes`() {
         assertEquals(Action.AS_BEFORE, WifiAttach.onDecided(live = true, mode = Ocbm.PM_WIRELESS_CP, overWifi = false))
         assertEquals(Action.AS_BEFORE, WifiAttach.onDecided(live = true, mode = Ocbm.PM_NONE, overWifi = false))
+        listOf(WifiAttach.STARTING_LINE, HANDING_OFF, WifiAttach.WAITING_LINE).forEach {
+            assertNull("USB's line is the phone's to change, as before: $it", WifiAttach.statusOnDecided(Action.AS_BEFORE, it))
+        }
+    }
+
+    // ---- the 1 Dec bench: "Phone connected" at three attaches, with no phone in CarPlay and no picture to come ----
+
+    @Test
+    fun `an attach keeps the line the box's Bluetooth phase set, and never says the phone is connected`() {
+        assertNull("the box handed the phone its Wi-Fi: that line stays", WifiAttach.statusOnDecided(Action.ATTACH, HANDING_OFF))
+        assertEquals("only the start's placeholder gives way", WifiAttach.WAITING_LINE, WifiAttach.statusOnDecided(Action.ATTACH, WifiAttach.STARTING_LINE))
+        assertNull(WifiAttach.statusOnDecided(Action.ATTACH, WifiAttach.WAITING_LINE))
+        Action.entries.forEach { a ->
+            listOf(WifiAttach.STARTING_LINE, HANDING_OFF, WifiAttach.WAITING_LINE).forEach {
+                assertNotEquals("$a from $it", "Phone connected", WifiAttach.statusOnDecided(a, it))
+            }
+        }
+    }
+
+    @Test
+    fun `a start with no session running waits for the phone as before`() {
+        assertEquals(WifiAttach.WAITING_LINE, WifiAttach.statusOnDecided(Action.WAIT_FOR_PHONE, WifiAttach.STARTING_LINE))
+        assertNull(WifiAttach.statusOnDecided(Action.WAIT_FOR_PHONE, HANDING_OFF))
     }
 
     @Test
@@ -58,5 +83,10 @@ class WifiAttachTest {
         assertEquals(listOf(ConnectOrder.Route.WIFI), routes.filter { it == ConnectOrder.Route.WIFI || shut })
         assertTrue(chance.verdict(61_000L, wifi.wifiActive, UsbGates()).usb)
         assertTrue("USB and USB direct users: as always", chance.verdict(1_000L, wifiActive = false, gates = UsbGates()).usb)
+    }
+
+    private companion object {
+        /** The line CT_BT_PHASE WIFI_HANDOFF sets (CarlinkManager.btPhaseText): the phone has been handed the adapter's Wi-Fi. */
+        const val HANDING_OFF = "Handing off to Wi-Fi..."
     }
 }

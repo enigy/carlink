@@ -328,7 +328,7 @@ class CarlinkManager(
         private const val HELD_REBUILD = "settings being applied: a new session follows"
 
         /** Between SUBSCRIBE and the phone: the box waking its radios, or (M2, over Wi-Fi) a session it already runs. */
-        private const val STARTING_PROJECTION_STATUS = "Starting projection..."
+        private const val STARTING_PROJECTION_STATUS = WifiAttach.STARTING_LINE
 
         /** USB direct: Android said no, or never answered (the GM head unit). The bridge's own wording starts the first. */
         private const val USB_DIRECT_DENIED_STATUS = "USB permission denied — unplug and replug the adapter, or use Wi-Fi"
@@ -2148,19 +2148,23 @@ class CarlinkManager(
     }
 
     /**
-     * M2: over Wi-Fi the adapter already runs the phone's CarPlay session, its video parked (the box's live CT_PROJ_MODE
-     * right after its SUBSCRIBE replay, or the replay hold running out: [HelloReplay]). Ask for the screen (requestUI) and
-     * a keyframe, and show the phone as connected: there is no phone to wait for. Main thread, before the held key (if
-     * any) is released: the phone's first now-playing record went out before Carlink attached, so STREAMING comes at the
-     * key ([StreamingStamp.onAttached]), not at a media frame that may never come.
+     * M2: over Wi-Fi the adapter already runs a session in [mode], its video parked (the box's live CT_PROJ_MODE right after
+     * its SUBSCRIBE replay, or the replay hold running out: [HelloReplay]). Ask for the screen (requestUI) and a keyframe.
+     * The mode is no sign of a phone in it ([WifiAttach.statusOnDecided]): the phone counts as connected at its first video
+     * key ([sessionKeyed]), which the box's re-key of a running CarPlay sends at once (0.35 s after the attach on the 30 Nov
+     * truck). Main thread, before the held key (if any) is released: the phone's first now-playing record went out before
+     * Carlink attached, so STREAMING comes at the key ([StreamingStamp.onAttached]), not at a media frame that may never come.
      */
-    private fun attachToRunningSession() {
+    private fun attachToRunningSession(mode: Byte) {
         val c = client ?: return
         attachedToRunning = true
-        logInfo("[WIFI] attached to the CarPlay session the adapter already runs: asking for the screen and a keyframe", tag = Logger.Tags.ADAPTR)
+        logInfo(
+            "[WIFI] attached to the session the adapter already runs (${Ocbm.pmName(mode)}): asking for the screen and a keyframe; " +
+                "the phone counts as connected at its first video key, since the mode alone doesn't say a phone is in it",
+            tag = Logger.Tags.ADAPTR,
+        )
         c.sendCommand(Ocbm.CMD_REQUEST_UI)
         c.requestKeyframe()
-        setStatusText("Phone connected")
         if (streamingStamp.onAttached(state) == State.STREAMING) markStreaming()
     }
 
@@ -3700,11 +3704,10 @@ class CarlinkManager(
         why: String,
     ) {
         helloReplayJob?.cancel()
-        when (WifiAttach.onDecided(r.live, r.mode, transport is WifiBulkTransport)) {
-            WifiAttach.Action.ATTACH -> attachToRunningSession()
-            WifiAttach.Action.WAIT_FOR_PHONE -> if (lastStatusText == STARTING_PROJECTION_STATUS) setStatusText("Waiting for phone...")
-            WifiAttach.Action.AS_BEFORE -> Unit
-        }
+        val action = WifiAttach.onDecided(r.live, r.mode, transport is WifiBulkTransport)
+        if (action == WifiAttach.Action.ATTACH) r.mode?.let(::attachToRunningSession)
+        // Attached or not, no phone is known to be in a session yet: its first video key says "Phone connected".
+        WifiAttach.statusOnDecided(action, lastStatusText)?.let(::setStatusText)
         if (!r.live) {
             logInfo("[SESSION] the box's replayed session ended at once ($why): the last host's; its phone and video key dropped", tag = Logger.Tags.ADAPTR)
             client?.reannounceKeyed()
