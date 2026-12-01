@@ -27,31 +27,37 @@ data class PinnedPackage(
 
 object AdapterUpdates {
     /**
-     * The published package this release offers; null until one is published (U4, which needs the owner's OK). Publishing,
-     * as for the installer image: build it with enigy/ocbm tools/make_ocbm_update.sh, a --from for the SHA256SUMS of every
-     * published version from the oldest it updates, attach it and its .sha256 to a draft release, publish, then pin its tag, asset URL, size, SHA-256
-     * and the VERSION, FROM_MIN and ROOM need_kb it carries here, in a commit and an app release. Pin the installer image
-     * of the same version with it: a trial adapter it doesn't fit takes the round trip, and converts with that image.
+     * The published packages this release offers, any order; empty until one is published (U4, which needs the owner's OK).
+     * An adapter is offered the newest it can take, and a package that updates only from a newer version than the adapter
+     * runs is reached in steps, each its own update ([UpdatePlan]: the owner, 1 Dec, "two-step updates": the next release's
+     * package updates from 2.7.1 only, and older adapters take the published 2.7.1 first). Publishing, as for the installer
+     * image: build it with enigy/ocbm tools/make_ocbm_update.sh, a --from for the SHA256SUMS of every published version from
+     * the oldest it updates, attach it and its .sha256 to a draft release, publish, then pin its tag, asset URL, size,
+     * SHA-256 and the VERSION, FROM_MIN and ROOM need_kb it carries here, in a commit and an app release, beside the package
+     * that takes older adapters to its FROM_MIN. Pin the installer image of the newest version with it: a trial adapter it
+     * doesn't fit takes the round trip, and converts with that image.
      */
-    val PINNED: PinnedPackage? =
-        PinnedPackage(
-            tag = "v2.7.1",
-            url = "https://github.com/enigy/ocbm/releases/download/v2.7.1/ocbm-update-2.7.1.tgz",
-            sizeBytes = 2_240_080L,
-            sha256 = "7d2ce724fb5eff16b494ec4e00a050efe1d132211343d29df9149a0b2c0e4f8d",
-            // 2.7.1 from 1.0.1: 18 files; from 2.7.0 it places 5 (btd, carplayd and three scripts). The Mac's build of
-            // main at 7012dcf with the benched programs (2.0.0's bytes for the unchanged iap2d and iap_role_switch).
-            // ROOM trial=no: a trial adapter finishes its install first.
-            pkg =
-                UpdatePackage(
-                    version = "2.7.1",
-                    fromMin = "1.0.1",
-                    needKb = 3349,
-                    notes =
-                        "A failed Bluetooth start no longer leaves the adapter without Bluetooth until it loses power, " +
-                            "and a phone that is slow to answer connects on the first try more often. " +
-                            "From 2.6.5 or older it is also ready sooner after the adapter gets power, as 2.7.0 is.",
-                ),
+    val PINS: List<PinnedPackage> =
+        listOf(
+            PinnedPackage(
+                tag = "v2.7.1",
+                url = "https://github.com/enigy/ocbm/releases/download/v2.7.1/ocbm-update-2.7.1.tgz",
+                sizeBytes = 2_240_080L,
+                sha256 = "7d2ce724fb5eff16b494ec4e00a050efe1d132211343d29df9149a0b2c0e4f8d",
+                // 2.7.1 from 1.0.1: 18 files; from 2.7.0 it places 5 (btd, carplayd and three scripts). The Mac's build of
+                // main at 7012dcf with the benched programs (2.0.0's bytes for the unchanged iap2d and iap_role_switch).
+                // ROOM trial=no: a trial adapter finishes its install first.
+                pkg =
+                    UpdatePackage(
+                        version = "2.7.1",
+                        fromMin = "1.0.1",
+                        needKb = 3349,
+                        notes =
+                            "A failed Bluetooth start no longer leaves the adapter without Bluetooth until it loses power, " +
+                                "and a phone that is slow to answer connects on the first try more often. " +
+                                "From 2.6.5 or older it is also ready sooner after the adapter gets power, as 2.7.0 is.",
+                    ),
+            ),
         )
 
     /** Where the adapter's update script takes the package from (ocbmd UPDATE_PACKAGE). */
@@ -148,22 +154,26 @@ object UpdatePackageFile {
     }
 }
 
-/** Where [AdapterUpdateSession] gets the package: [known] says which, without downloading it; [obtain] gets it, checked. */
+/** Where [AdapterUpdateSession] gets packages: [known] says which, without downloading them; [obtain] gets one, checked. */
 interface UpdateSupplier {
-    /** The newest package this build knows of; null when there is none. Reads files: call off the main thread. */
-    fun known(): UpdatePackage?
+    /** The packages this build knows of, any order; empty when there are none. Reads files: call off the main thread. */
+    fun known(): List<UpdatePackage>
 
-    fun obtain(progress: (done: Long, total: Long) -> Unit): Result<ByteArray>
+    /** The package of [version], checked. */
+    fun obtain(
+        version: String,
+        progress: (done: Long, total: Long) -> Unit,
+    ): Result<ByteArray>
 }
 
 /**
- * The update package from the bench copy (debug builds, [bench]): the newest `ocbm-update-X.Y.Z.tgz` with its `.sha256`
+ * The update packages from the bench copies (debug builds, [bench]): each `ocbm-update-X.Y.Z.tgz` with its `.sha256`
  * beside it in `ocbm/` in the app's external files folder, where the installer image's bench copy goes; else the pinned
- * download, cached by its hash so a retry does not download it again. A release build reads no bench copy.
+ * downloads ([pins]), each cached by its hash so a retry does not download it again. A release build reads no bench copy.
  */
 class AdapterUpdateStore(
     private val context: Context,
-    private val pinned: PinnedPackage? = AdapterUpdates.PINNED,
+    private val pins: List<PinnedPackage> = AdapterUpdates.PINS,
     private val bench: Boolean = BuildConfig.DEBUG,
 ) : UpdateSupplier {
     // Created on first use, so `adb push` has a folder to land in.
@@ -174,22 +184,32 @@ class AdapterUpdateStore(
     // The bench copies read so far, by path, size and time, so a session start does not read them all again.
     private val read = HashMap<String, Pair<String, UpdatePackage?>>()
 
-    override fun known(): UpdatePackage? = newestBench()?.second ?: pinned?.pkg
+    override fun known(): List<UpdatePackage> = benchCopies().map { it.second }.ifEmpty { pins.map { it.pkg } }
 
-    override fun obtain(progress: (done: Long, total: Long) -> Unit): Result<ByteArray> =
+    override fun obtain(
+        version: String,
+        progress: (done: Long, total: Long) -> Unit,
+    ): Result<ByteArray> =
         try {
-            newestBench()?.let { (file, _) -> fromBench(file) } ?: pinned?.let { fromRelease(it, progress) }
-                ?: Result.failure(IOException("This build has no adapter update."))
+            val copies = benchCopies()
+            val pin = pins.firstOrNull { it.pkg.version == version }
+            when {
+                copies.isNotEmpty() -> copies.firstOrNull { it.second.version == version }?.let { (file, _) -> fromBench(file) }
+                pin != null -> fromRelease(pin, progress)
+                else -> null
+            } ?: Result.failure(IOException("This build has no adapter update."))
         } catch (e: IOException) {
             Result.failure(IOException("Could not get the update: ${e.message}", e))
         }
 
-    /** The bench copy with the newest version, and what it says of itself. */
-    private fun newestBench(): Pair<File, UpdatePackage>? =
+    /** The bench copies, and what each says of itself; one version once, the newest file of it. */
+    private fun benchCopies(): List<Pair<File, UpdatePackage>> =
         benchDir
             ?.listFiles { f -> f.isFile && AdapterUpdates.FILE_NAME.matches(f.name) }
             ?.mapNotNull { f -> readBench(f)?.let { f to it } }
-            ?.maxWithOrNull { a, b -> OcbmVersion.key(a.second.version).compareTo(OcbmVersion.key(b.second.version)) }
+            ?.groupBy { it.second.version }
+            ?.map { (_, same) -> same.maxBy { it.first.lastModified() } }
+            .orEmpty()
 
     private fun readBench(file: File): UpdatePackage? {
         val stamp = "${file.length()}:${file.lastModified()}"

@@ -1,6 +1,8 @@
 package com.carlink.ocbm
 
+import java.io.ByteArrayOutputStream
 import java.util.Base64
+import java.util.zip.GZIPOutputStream
 
 /**
  * Update packages as enigy/ocbm builds them. [PACKAGE_1_1_0] is the output of tools/make_ocbm_update.sh at eec9db5,
@@ -34,4 +36,31 @@ object UpdateFixtures {
 
     /** Its SHA-256, from the builder's .sha256 beside it. */
     const val PACKAGE_1_1_0_SHA256 = "fa4a4a42ee546805b3f208f6fe609ad32f9480c1bf1c22356bc3c37cf2897bdd"
+
+    /**
+     * A made-up package as [UpdatePackageFile] reads one: a gzipped ustar archive holding only VERSION, FROM_MIN and ROOM,
+     * laid out as the builder lays them (512-byte headers, the size in octal, regular files), for a version no fixture has.
+     */
+    fun packageOf(
+        version: String,
+        fromMin: String,
+        needKb: Int,
+    ): ByteArray {
+        val tar = ByteArrayOutputStream()
+        for ((name, text) in listOf("VERSION" to "$version ocbm test\n", "FROM_MIN" to "$fromMin\n", "ROOM" to "need_kb=$needKb\ntrial=no\n")) {
+            val data = text.toByteArray(Charsets.US_ASCII)
+            val header = ByteArray(BLOCK)
+            name.toByteArray(Charsets.US_ASCII).copyInto(header, 0)
+            "%011o".format(data.size).toByteArray(Charsets.US_ASCII).copyInto(header, SIZE_AT)
+            header[TYPE_AT] = '0'.code.toByte()
+            tar.write(header)
+            tar.write(data.copyOf((data.size + BLOCK - 1) / BLOCK * BLOCK))
+        }
+        tar.write(ByteArray(2 * BLOCK))
+        return ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(tar.toByteArray()) } }.toByteArray()
+    }
+
+    private const val BLOCK = 512
+    private const val SIZE_AT = 124
+    private const val TYPE_AT = 156
 }

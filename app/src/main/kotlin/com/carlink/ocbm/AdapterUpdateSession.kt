@@ -125,8 +125,10 @@ interface UpdateHost {
 /**
  * Updating the adapter in use to the newest OCBM this build knows (remote updates plan, U2). After each SUBSCRIBE it
  * reads the adapter's free flash and update state (MGMT_INFO); [offer] combines them with the one-file [install] and
- * the package ([packages]) into what Settings offers. It never prompts: an update starts only on the driver's tap,
- * confirmed ([update]), and not while the [host] has a reason against it (the car moving, a call).
+ * the packages ([packages]) into what Settings offers: the newest the adapter can take, a first step when the newest
+ * updates only from a newer version than it runs ([UpdatePlan]; the owner, 1 Dec). It never prompts: an update starts
+ * only on the driver's tap, confirmed ([update]), and not while the [host] has a reason against it (the car moving, a
+ * call). A step's commit offers the next step, which waits for its own tap and confirm.
  *
  * The package is checked, sent to the adapter (CH_FILE) and started (MGMT_UPDATE). The adapter installs it as a
  * trial and restarts; this session lasts across that restart ([reset] keeps it), and each SUBSCRIBE and each poll
@@ -164,11 +166,11 @@ class AdapterUpdateSession(
         val roomRecheckForMs: Long = 180_000,
     )
 
-    /** What MGMT_INFO said of the adapter in use. */
+    /** What MGMT_INFO said of the adapter in use, and the packages this build knows for it. */
     private data class Adapter(
         val takesUpdates: Boolean = false,
         val freeKb: Int? = null,
-        val pkg: UpdatePackage? = null,
+        val pkgs: List<UpdatePackage> = emptyList(),
     )
 
     private val adapter = MutableStateFlow(Adapter())
@@ -176,7 +178,7 @@ class AdapterUpdateSession(
     /** What Settings offers the adapter in use. */
     val offer: StateFlow<UpdateOffer> =
         combine(install, adapter) { i, a ->
-            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkg, a.freeKb, switches.canFinish) else UpdateOffer.None
+            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish) else UpdateOffer.None
         }.stateIn(scope, SharingStarted.Eagerly, UpdateOffer.None)
 
     private val phaseState = MutableStateFlow<UpdatePhase>(UpdatePhase.Idle)
@@ -203,12 +205,12 @@ class AdapterUpdateSession(
         if (!switches.enabled) return
         scope.launch(Dispatchers.IO) {
             val b = host.box() ?: return@launch
-            val pkg = packages.known()
+            val pkgs = packages.known().sortedBy { OcbmVersion.key(it.version) }
             val info = b.info()?.let(::parse)
-            adapter.value = Adapter(b.takesUpdates, freeKb(info), pkg)
+            adapter.value = Adapter(b.takesUpdates, freeKb(info), pkgs)
             logInfo(
                 "[UPDATE] adapter takes updates=${b.takesUpdates}, ${adapter.value.freeKb ?: "?"} KB free; " +
-                    "package ${pkg?.let { "${it.version} (from ${it.fromMin}, ~${it.needKb} KB)" } ?: "none"}",
+                    "package${if (pkgs.size > 1) "s" else ""} ${pkgs.joinToString { "${it.version} (from ${it.fromMin}, ~${it.needKb} KB)" }.ifEmpty { "none" }}",
                 tag = Logger.Tags.ADAPTR,
             )
             if (info != null) settle(info)
@@ -219,13 +221,18 @@ class AdapterUpdateSession(
     /** MGMT_INFO's `rootfs_free_kb`; null when it didn't say. */
     private fun freeKb(info: JSONObject?): Int? = info?.optInt("rootfs_free_kb", -1)?.takeIf { it >= 0 }
 
-    /** Less flash free than the package needs, by the last read, on a final install (or one not read yet). */
+    /**
+     * Less flash free than the package offered needs, by the last read, on a final install (or one not read yet): the
+     * package the adapter's version takes next ([UpdatePlan]), its own figure; with the version not read yet, the most any
+     * known package needs.
+     */
     private fun shortOfRoom(): Boolean {
         val a = adapter.value
-        val need = a.pkg?.needKb ?: return false
         val free = a.freeKb ?: return false
-        val mode = install.value?.mode
-        return free < need && (mode == null || mode == InstallMode.FINAL)
+        val i = install.value
+        val have = i?.version
+        val need = (if (have == null) a.pkgs.maxOfOrNull { it.needKb } else UpdatePlan.steps(have, a.pkgs).firstOrNull()?.needKb) ?: return false
+        return free < need && (i?.mode == null || i.mode == InstallMode.FINAL)
     }
 
     /**
@@ -394,7 +401,7 @@ class AdapterUpdateSession(
     /** The package for [to], checked: by its hash ([packages]), then by what it says it is. Null after a failure. */
     private fun fetch(to: String): ByteArray? {
         val bytes =
-            packages.obtain { done, total -> step(UpdatePhase.Downloading(to, done, total)) }.getOrElse {
+            packages.obtain(to) { done, total -> step(UpdatePhase.Downloading(to, done, total)) }.getOrElse {
                 fail("Couldn't get the update", it.message ?: "The download failed.")
                 return null
             }

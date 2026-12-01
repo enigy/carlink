@@ -85,16 +85,27 @@ class AdapterUpdateSessionTest {
     }
 
     private class FakeSupplier(
-        @Volatile var pkg: UpdatePackage?,
+        @Volatile var pkgs: List<UpdatePackage>,
         @Volatile var bytes: Result<ByteArray> = Result.success(UpdateFixtures.PACKAGE_1_1_0),
+        /** Each package's bytes by version, where they aren't [bytes]. */
+        private val byVersion: Map<String, ByteArray> = emptyMap(),
     ) : UpdateSupplier {
-        override fun known(): UpdatePackage? = pkg
+        /** The versions asked for, in order. */
+        val asked = CopyOnWriteArrayList<String>()
 
-        override fun obtain(progress: (done: Long, total: Long) -> Unit): Result<ByteArray> = bytes
+        override fun known(): List<UpdatePackage> = pkgs
+
+        override fun obtain(
+            version: String,
+            progress: (done: Long, total: Long) -> Unit,
+        ): Result<ByteArray> {
+            asked.add(version)
+            return byVersion[version]?.let { Result.success(it) } ?: bytes
+        }
     }
 
     private fun start(
-        supplier: UpdateSupplier = FakeSupplier(pkg),
+        supplier: UpdateSupplier = FakeSupplier(listOf(pkg)),
         enabled: Boolean = true,
         timing: AdapterUpdateSession.Timing = AdapterUpdateSession.Timing(pollMs = 20, deadlineMs = 20_000, startMs = 100),
     ): AdapterUpdateSession {
@@ -205,7 +216,7 @@ class AdapterUpdateSessionTest {
 
     @Test
     fun `a package that can't be had, sent or started fails, and the adapter is left as it was`() {
-        val supplier = FakeSupplier(pkg, Result.failure(IOException("HTTP 404 from the release")))
+        val supplier = FakeSupplier(listOf(pkg), Result.failure(IOException("HTTP 404 from the release")))
         start(supplier)
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
         session.update()
@@ -231,7 +242,7 @@ class AdapterUpdateSessionTest {
 
     @Test
     fun `a package that isn't the version offered is not sent`() {
-        start(FakeSupplier(pkg.copy(version = "1.2.0")))
+        start(FakeSupplier(listOf(pkg.copy(version = "1.2.0"))))
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
         session.update()
         waitUntil(2000) { session.phase.value is UpdatePhase.Failed }
@@ -370,6 +381,69 @@ class AdapterUpdateSessionTest {
         waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
         assertFalse("one already in flight", session.benchUpdate(UpdateFixtures.PACKAGE_1_1_0))
         assertEquals("only the first was sent", 1, box!!.pushed.size)
+    }
+
+    // ---- two-step updates (the owner, 1 Dec) ----------------------------------------------------------
+
+    /** Made-up pins: the step every older adapter takes, and the next release, which updates from it only. */
+    private val stepOne = UpdatePackage(version = "2.7.1", fromMin = "1.0.1", needKb = 387)
+    private val stepTwo = UpdatePackage(version = "2.8.0", fromMin = "2.7.1", needKb = 387)
+
+    private fun twoSteps() =
+        FakeSupplier(
+            listOf(stepTwo, stepOne),
+            byVersion = listOf(stepOne, stepTwo).associate { it.version to UpdateFixtures.packageOf(it.version, it.fromMin, it.needKb) },
+        )
+
+    @Test
+    fun `an older adapter takes the step first, and the next is offered after its commit with its own confirm, never started by itself`() {
+        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+        val supplier = twoSteps()
+        start(supplier)
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        assertEquals(UpdateOffer.InPlace(stepOne, UpdateStep(of = 2, last = stepTwo, have = "2.6.5")), session.offer.value)
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        assertEquals(listOf("2.7.1"), supplier.asked)
+        assertEquals(UpdatePackageFile.read(box!!.pushed.single().second)?.version, "2.7.1")
+
+        // The adapter restarts into 2.7.1 and commits it.
+        box = null
+        session.reset()
+        box = FakeBox().also { it.infoJson = info(update = "committed", result = "committed 2.7.1 ocbm a (from 2.6.5 ocbm b)") }
+        session.onSubscribed()
+        waitUntil(2000) { session.phase.value == UpdatePhase.Updated("2.7.1") }
+        waitUntil(2000) { updated.get() >= 1 }
+        install.value = OneFileInstall(InstallMode.FINAL, "2.7.1") // host.updated() reads the install again
+
+        // Step 2 is offered on its own, as any update: in place, with nothing sent until the driver's own Update.
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+        Thread.sleep(200) // shows that nothing goes out by itself
+        assertTrue(box!!.pushed.isEmpty() && box!!.started.isEmpty())
+        session.dismiss()
+        Thread.sleep(100)
+        assertTrue("OK on the outcome starts nothing either", box!!.pushed.isEmpty())
+        assertEquals(listOf("2.7.1"), supplier.asked)
+
+        session.update()
+        waitUntil(2000) { session.phase.value == UpdatePhase.Installing("2.8.0") }
+        assertEquals(listOf("2.7.1", "2.8.0"), supplier.asked)
+        assertEquals("2.8.0", UpdatePackageFile.read(box!!.pushed.single().second)?.version)
+    }
+
+    @Test
+    fun `a final adapter short of room for the step is read again against the step's own figure`() {
+        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+        val big = stepOne.copy(needKb = 3349)
+        box!!.infoJson = info(freeKb = 2000) // the next release alone (387 KB) would fit
+        start(
+            FakeSupplier(listOf(stepTwo, big)),
+            timing = AdapterUpdateSession.Timing(pollMs = 20, deadlineMs = 20_000, startMs = 100, roomRecheckMs = 50, roomRecheckForMs = 2_000),
+        )
+        waitUntil(2000) { session.offer.value is UpdateOffer.CannotTake }
+        assertEquals(big, session.offer.value.pkg)
+        box!!.infoJson = info(freeKb = 4000)
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(big, UpdateStep(2, stepTwo, "2.6.5")) }
     }
 
     private fun waitUntil(

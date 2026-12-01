@@ -36,48 +36,48 @@ class AdapterUpdateTest {
 
     @Test
     fun `a newer package that fits is offered in place`() {
-        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(trial(), takesUpdates = true, pkg = pkg, freeKb = 1252))
-        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(OneFileInstall(InstallMode.FINAL, "1.0.0"), true, pkg, 3900))
+        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(trial(), takesUpdates = true, pkgs = listOf(pkg), freeKb = 1252))
+        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(OneFileInstall(InstallMode.FINAL, "1.0.0"), true, listOf(pkg), 3900))
     }
 
     @Test
     fun `an adapter that did not say its free flash is offered in place, and checks for itself`() {
-        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(trial(), true, pkg, freeKb = null))
+        assertEquals(UpdateOffer.InPlace(pkg), updateOffer(trial(), true, listOf(pkg), freeKb = null))
     }
 
     @Test
     fun `nothing is offered without a package, a newer one, a known version or CAP_UPDATE`() {
-        assertEquals(UpdateOffer.None, updateOffer(trial(), true, pkg = null, freeKb = 1252))
-        assertEquals(UpdateOffer.None, updateOffer(trial("1.1.0"), true, pkg, 1252))
-        assertEquals(UpdateOffer.None, updateOffer(trial("1.2.0"), true, pkg, 1252))
-        assertEquals(UpdateOffer.None, updateOffer(trial(version = null), true, pkg, 1252))
-        assertEquals(UpdateOffer.None, updateOffer(null, true, pkg, 1252))
-        assertEquals(UpdateOffer.None, updateOffer(trial(), takesUpdates = false, pkg = pkg, freeKb = 1252))
+        assertEquals(UpdateOffer.None, updateOffer(trial(), true, pkgs = emptyList(), freeKb = 1252))
+        assertEquals(UpdateOffer.None, updateOffer(trial("1.1.0"), true, listOf(pkg), 1252))
+        assertEquals(UpdateOffer.None, updateOffer(trial("1.2.0"), true, listOf(pkg), 1252))
+        assertEquals(UpdateOffer.None, updateOffer(trial(version = null), true, listOf(pkg), 1252))
+        assertEquals(UpdateOffer.None, updateOffer(null, true, listOf(pkg), 1252))
+        assertEquals(UpdateOffer.None, updateOffer(trial(), takesUpdates = false, pkgs = listOf(pkg), freeKb = 1252))
     }
 
     @Test
     fun `a trial adapter without room finishes its install first, and is told why`() {
         // Scott, 1 Nov: the truck's trial has 964 KB free, and an update replacing btd and carplayd needs about 2.1 MB.
-        val offer = updateOffer(trial(), true, pkg, freeKb = 700)
+        val offer = updateOffer(trial(), true, listOf(pkg), freeKb = 700)
         assertEquals(UpdateOffer.FinishFirst(pkg, "It needs about 800 KB of flash, and this adapter has 700 KB free."), offer)
     }
 
     @Test
     fun `from a build that doesn't send the install confirm, a trial adapter without room can't take it, and says why`() {
-        val offer = updateOffer(trial(), true, pkg, freeKb = 700, canFinish = false)
+        val offer = updateOffer(trial(), true, listOf(pkg), freeKb = 700, canFinish = false)
         assertEquals(UpdateOffer.CannotTake(pkg, "It needs about 800 KB of flash, and this adapter has 700 KB free. $NO_FINISH"), offer)
     }
 
     @Test
     fun `an adapter older than the package's FROM_MIN can't take it, and finishing wouldn't help`() {
         val reason = "It updates OCBM 1.0.0 or newer, and this adapter runs 0.9.0."
-        assertEquals(UpdateOffer.CannotTake(pkg, reason), updateOffer(trial("0.9.0"), true, pkg, 1252))
-        assertEquals(UpdateOffer.CannotTake(pkg, reason), updateOffer(trial("0.9.0"), true, pkg, freeKb = 700))
+        assertEquals(UpdateOffer.CannotTake(pkg, reason), updateOffer(trial("0.9.0"), true, listOf(pkg), 1252))
+        assertEquals(UpdateOffer.CannotTake(pkg, reason), updateOffer(trial("0.9.0"), true, listOf(pkg), freeKb = 700))
     }
 
     @Test
     fun `a final adapter without room can't take it`() {
-        val offer = updateOffer(OneFileInstall(InstallMode.FINAL, "1.0.0"), true, pkg, freeKb = 500)
+        val offer = updateOffer(OneFileInstall(InstallMode.FINAL, "1.0.0"), true, listOf(pkg), freeKb = 500)
         assertEquals(UpdateOffer.CannotTake(pkg, "It needs about 800 KB of flash, and this adapter has 500 KB free."), offer)
     }
 
@@ -91,8 +91,75 @@ class AdapterUpdateTest {
 
     @Test
     fun `a confirmed install waits for the drive to end, fitting or not`() {
-        assertEquals(UpdateOffer.AfterThisDrive(pkg), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "1.0.0"), true, pkg, 3900))
-        assertEquals(UpdateOffer.AfterThisDrive(pkg), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "1.0.0"), true, pkg, 100))
+        assertEquals(UpdateOffer.AfterThisDrive(pkg), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "1.0.0"), true, listOf(pkg), 3900))
+        assertEquals(UpdateOffer.AfterThisDrive(pkg), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "1.0.0"), true, listOf(pkg), 100))
+    }
+
+    // ---- two-step updates (the owner, 1 Dec) ----------------------------------------------------------
+
+    /** The published 2.7.1 as this build pins it, and a test pin for the next release, which updates from 2.7.1 only. */
+    private val published = AdapterUpdates.PINS.single().pkg
+    private val next = UpdatePackage(version = "2.8.0", fromMin = "2.7.1", needKb = 1200, notes = "A made-up next release.")
+    private val pins = listOf(next, published)
+
+    @Test
+    fun `this release pins the published 2_7_1 alone, so every adapter from 1_0_1 takes it in one step`() {
+        assertEquals(listOf("2.7.1"), AdapterUpdates.PINS.map { it.pkg.version })
+        assertEquals("1.0.1", published.fromMin)
+        assertEquals(UpdateOffer.InPlace(published), updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, AdapterUpdates.PINS.map { it.pkg }, 9000))
+        assertEquals(listOf(published), UpdatePlan.steps("1.0.1", listOf(published)))
+    }
+
+    @Test
+    fun `an adapter older than the newest's FROM_MIN is offered the step before it, as step 1 of 2`() {
+        val offer = updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, pins, freeKb = 9000)
+        assertEquals(UpdateOffer.InPlace(published, UpdateStep(of = 2, last = next, have = "2.6.5")), offer)
+        assertEquals(listOf(published, next), UpdatePlan.steps("2.6.5", pins))
+        assertEquals("the order pins are listed in doesn't matter", offer, updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, pins.reversed(), 9000))
+    }
+
+    @Test
+    fun `an adapter on the step's version, or past it, is offered the newest in one step, and nothing past the newest`() {
+        assertEquals(UpdateOffer.InPlace(next), updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, pins, 9000))
+        assertEquals(UpdateOffer.InPlace(next), updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.2"), true, pins, 9000))
+        assertEquals(UpdateOffer.None, updateOffer(OneFileInstall(InstallMode.FINAL, "2.8.0"), true, pins, 9000))
+    }
+
+    @Test
+    fun `the room checked is the offered package's own figure, not the newest's`() {
+        // Step 1 (2.7.1, about 3349 KB) doesn't fit 3000 KB, though the newest (about 1200 KB) would.
+        assertEquals(
+            UpdateOffer.CannotTake(published, "It needs about 3349 KB of flash, and this adapter has 3000 KB free.", UpdateStep(2, next, "2.6.5")),
+            updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, pins, freeKb = 3000),
+        )
+        assertEquals(
+            UpdateOffer.FinishFirst(published, "It needs about 3349 KB of flash, and this adapter has 3000 KB free.", UpdateStep(2, next, "2.6.5")),
+            updateOffer(OneFileInstall(InstallMode.TRIAL, "2.6.5"), true, pins, freeKb = 3000),
+        )
+        // On 2.7.1 the newest is offered, and 3000 KB is room enough for it.
+        assertEquals(UpdateOffer.InPlace(next), updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, pins, freeKb = 3000))
+        val big = next.copy(needKb = 5000)
+        assertEquals(
+            "and the newest's own figure once it is the one offered",
+            UpdateOffer.CannotTake(big, "It needs about 5000 KB of flash, and this adapter has 3000 KB free."),
+            updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, listOf(big, published), freeKb = 3000),
+        )
+        assertEquals(
+            "a step that fits is offered though the newest wouldn't",
+            UpdateOffer.InPlace(published, UpdateStep(2, big, "2.6.5")),
+            updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, listOf(big, published), freeKb = 4000),
+        )
+    }
+
+    @Test
+    fun `an adapter older than every FROM_MIN can't take any, told the oldest it can be, and a confirmed one waits as before`() {
+        val reason = "It updates OCBM 1.0.1 or newer, and this adapter runs 1.0.0."
+        assertEquals(UpdateOffer.CannotTake(published, reason), updateOffer(OneFileInstall(InstallMode.FINAL, "1.0.0"), true, pins, 9000))
+        assertEquals(UpdateOffer.AfterThisDrive(published), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "1.0.0"), true, pins, 9000))
+        assertEquals(
+            UpdateOffer.AfterThisDrive(published, UpdateStep(2, next, "2.6.5")),
+            updateOffer(OneFileInstall(InstallMode.CONFIRMED, "2.6.5"), true, pins, 9000),
+        )
     }
 
     // ---- the adapter's result lines (enigy/ocbm f8f18c8: ocbm_update.sh and ocbm_dispatch.sh) ---------

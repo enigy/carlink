@@ -1,10 +1,14 @@
 package com.carlink.ui.components
 
+import com.carlink.ocbm.UpdateOffer
+import com.carlink.ocbm.UpdatePackage
 import com.carlink.ocbm.UpdatePhase
+import com.carlink.ocbm.UpdateStep
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The Kept panel's reason in plain words (Scott, 5 Nov), from the adapter's update_result. */
+/** The Kept panel's reason in plain words (Scott, 5 Nov), from the adapter's update_result; a two-step update's first line. */
 class UpdatePanelsTest {
     @Test
     fun `an update that never answered names both versions`() {
@@ -36,5 +40,23 @@ class UpdatePanelsTest {
             "The update failed the adapter's start-up self-test, so it put back the version it had.",
             keptText(UpdatePhase.Kept("the version it had", "its start-up self-test failed")),
         )
+    }
+
+    @Test
+    fun `an update's first of two steps says so and why, before the step's notes, and one in a single step says nothing more`() {
+        // The owner, 1 Dec: "say it is step 1 of 2 and why". Made-up packages.
+        val stepOne = UpdatePackage("2.7.1", "1.0.1", 3349, notes = "Its notes.")
+        val next = UpdatePackage("2.8.0", "2.7.1", 1200)
+        val first = UpdateOffer.InPlace(stepOne, UpdateStep(of = 2, last = next, have = "2.6.5"))
+        val why = "Step 1 of 2: OCBM 2.8.0 updates OCBM 2.7.1 or newer, and this adapter runs 2.6.5, so it takes OCBM 2.7.1 first."
+        assertEquals(why, first.step?.line(stepOne))
+        assertEquals("$why Its notes.", updateLine(first, UpdatePhase.Idle))
+        assertEquals("OCBM 2.7.1 available", updateTitle(first, UpdatePhase.Idle))
+        val short = UpdateOffer.CannotTake(stepOne, "It needs about 3349 KB of flash, and this adapter has 3000 KB free.", first.step)
+        assertEquals("$why It needs about 3349 KB of flash, and this adapter has 3000 KB free.", updateLine(short, UpdatePhase.Idle))
+        // Step 2, once the adapter runs 2.7.1, is an update like any other.
+        assertNull(UpdateOffer.InPlace(next).step)
+        assertEquals(null, updateLine(UpdateOffer.InPlace(next), UpdatePhase.Idle))
+        assertEquals("Its notes.", updateLine(UpdateOffer.InPlace(stepOne), UpdatePhase.Idle))
     }
 }

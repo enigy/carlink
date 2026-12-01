@@ -43,10 +43,65 @@ data class UpdatePackage(
     val notes: String = "",
 )
 
-/** What Settings offers the adapter in use, given the newest package this build knows. */
+/**
+ * Where a package stands when the adapter takes more than one update to reach the newest this build knows (the owner,
+ * 1 Dec: a release's package may update only from the release before it, and older adapters take that one first): it is
+ * the first of [of] steps, from [have], the version the adapter runs, to [last], the newest. Each step is its own update,
+ * offered and confirmed on its own; the next is offered once the adapter runs this one's version.
+ */
+data class UpdateStep(
+    val of: Int,
+    val last: UpdatePackage,
+    val have: String,
+) {
+    /**
+     * The first step said, and why (the owner, 1 Dec: "say it is step 1 of 2 and why"), over the offer of [pkg], the step
+     * offered, and in its question: the newest updates only from a newer version than the adapter runs.
+     */
+    fun line(pkg: UpdatePackage): String =
+        "Step 1 of $of: OCBM ${last.version} updates OCBM ${last.fromMin} or newer, and this adapter runs $have, so it takes OCBM ${pkg.version} first."
+}
+
+/** Which of this build's packages an adapter takes, in what order. */
+object UpdatePlan {
+    /**
+     * The packages an adapter on [have] takes one after another from [pkgs]: each time the newest one newer than it whose
+     * FROM_MIN it runs or passes, until none is left. Empty when none is newer, or none it can take.
+     */
+    fun steps(
+        have: String,
+        pkgs: List<UpdatePackage>,
+    ): List<UpdatePackage> {
+        val out = mutableListOf<UpdatePackage>()
+        var at = have
+        while (out.size < pkgs.size) {
+            val next = pkgs.filter { OcbmVersion.newer(it.version, at) && !OcbmVersion.newer(it.fromMin, at) }.maxByOrNull { OcbmVersion.key(it.version) } ?: break
+            out += next
+            at = next.version
+        }
+        return out
+    }
+
+    /**
+     * Of [pkgs] newer than [have], none of which it can take: the one its FROM_MIN is nearest (the lowest), whose reason
+     * says how old an adapter it takes. Null when none is newer.
+     */
+    fun nearest(
+        have: String,
+        pkgs: List<UpdatePackage>,
+    ): UpdatePackage? =
+        pkgs
+            .filter { OcbmVersion.newer(it.version, have) }
+            .minWithOrNull(compareBy<UpdatePackage> { OcbmVersion.key(it.fromMin) }.thenByDescending { OcbmVersion.key(it.version) })
+}
+
+/** What Settings offers the adapter in use, given the packages this build knows. */
 sealed interface UpdateOffer {
     /** The package offered; null for [None]. */
     val pkg: UpdatePackage?
+
+    /** Where [pkg] stands in an update of more than one step ([UpdateStep]); null for one in a single step. */
+    val step: UpdateStep? get() = null
 
     /** Nothing to offer: no package, nothing newer, an adapter without CAP_UPDATE, or a build with updates off. */
     data object None : UpdateOffer {
@@ -56,6 +111,7 @@ sealed interface UpdateOffer {
     /** The package fits: it is installed in place, as a trial that falls back to this version. */
     data class InPlace(
         override val pkg: UpdatePackage,
+        override val step: UpdateStep? = null,
     ) : UpdateOffer
 
     /**
@@ -66,43 +122,60 @@ sealed interface UpdateOffer {
     data class FinishFirst(
         override val pkg: UpdatePackage,
         val why: String,
+        override val step: UpdateStep? = null,
     ) : UpdateOffer
 
     /** The install is `confirmed`, and finishes when this drive ends: the update waits until then. */
     data class AfterThisDrive(
         override val pkg: UpdatePackage,
+        override val step: UpdateStep? = null,
     ) : UpdateOffer
 
     /** An adapter that can't take the package ([why]): too old for it, or without the room and no way to make it. */
     data class CannotTake(
         override val pkg: UpdatePackage,
         val why: String,
+        override val step: UpdateStep? = null,
     ) : UpdateOffer
 }
 
 /**
  * The offer for an adapter whose one-file [install] is known, which takes MGMT_UPDATE ([takesUpdates]) and has
  * [freeKb] of flash free (MGMT_INFO's `rootfs_free_kb`; null when it didn't say, and the adapter checks for
- * itself). A trial adapter without the room finishes its install first (Scott, 1 Nov), from a build that may
- * send the install confirm ([canFinish]); otherwise it can't take the package.
+ * itself), of the packages this build knows ([pkgs], [UpdatePlan]): the newest it can take now, a step of more than one
+ * when the newest updates only a newer version than it runs. The room is that package's own figure. A trial adapter
+ * without the room finishes its install first (Scott, 1 Nov), from a build that may send the install confirm
+ * ([canFinish]); otherwise it can't take the package.
  */
 fun updateOffer(
     install: OneFileInstall?,
     takesUpdates: Boolean,
-    pkg: UpdatePackage?,
+    pkgs: List<UpdatePackage>,
     freeKb: Int?,
     canFinish: Boolean = true,
 ): UpdateOffer {
     val have = install?.version
-    if (pkg == null || have == null) return UpdateOffer.None
-    if (!takesUpdates || !OcbmVersion.newer(pkg.version, have)) return UpdateOffer.None
+    if (have == null || !takesUpdates) return UpdateOffer.None
+    val steps = UpdatePlan.steps(have, pkgs)
+    val pkg = steps.firstOrNull() ?: return UpdatePlan.nearest(have, pkgs)?.let { tooOld(it, install) } ?: UpdateOffer.None
+    val step = if (steps.size > 1) UpdateStep(steps.size, steps.last(), have) else null
     return when {
-        install.mode == InstallMode.CONFIRMED -> UpdateOffer.AfterThisDrive(pkg)
-        OcbmVersion.newer(pkg.fromMin, have) -> UpdateOffer.CannotTake(pkg, "It updates OCBM ${pkg.fromMin} or newer, and this adapter runs $have.")
-        freeKb == null || pkg.needKb <= freeKb -> UpdateOffer.InPlace(pkg)
-        else -> noRoomOffer(pkg, install.mode, freeKb, canFinish)
+        install.mode == InstallMode.CONFIRMED -> UpdateOffer.AfterThisDrive(pkg, step)
+        freeKb == null || pkg.needKb <= freeKb -> UpdateOffer.InPlace(pkg, step)
+        else -> noRoomOffer(pkg, install.mode, freeKb, canFinish, step)
     }
 }
+
+/** The single package an adapter newer than none's FROM_MIN would take first ([UpdatePlan.nearest]): it can't take it. */
+private fun tooOld(
+    pkg: UpdatePackage,
+    install: OneFileInstall,
+): UpdateOffer =
+    if (install.mode == InstallMode.CONFIRMED) {
+        UpdateOffer.AfterThisDrive(pkg)
+    } else {
+        UpdateOffer.CannotTake(pkg, "It updates OCBM ${pkg.fromMin} or newer, and this adapter runs ${install.version}.")
+    }
 
 /** [pkg] without the room on the adapter: a trial finishes its install first, from a build that may; else it can't take it. */
 private fun noRoomOffer(
@@ -110,12 +183,13 @@ private fun noRoomOffer(
     mode: InstallMode,
     freeKb: Int,
     canFinish: Boolean,
+    step: UpdateStep?,
 ): UpdateOffer {
     val why = "It needs about ${pkg.needKb} KB of flash, and this adapter has $freeKb KB free."
     return when {
-        mode != InstallMode.TRIAL -> UpdateOffer.CannotTake(pkg, why)
-        canFinish -> UpdateOffer.FinishFirst(pkg, why)
-        else -> UpdateOffer.CannotTake(pkg, "$why $NO_FINISH")
+        mode != InstallMode.TRIAL -> UpdateOffer.CannotTake(pkg, why, step)
+        canFinish -> UpdateOffer.FinishFirst(pkg, why, step)
+        else -> UpdateOffer.CannotTake(pkg, "$why $NO_FINISH", step)
     }
 }
 
