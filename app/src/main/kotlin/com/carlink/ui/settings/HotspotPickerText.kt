@@ -9,9 +9,9 @@ import com.carlink.link.WifiLinkSetup
  * The words of the hotspot's dialog ([HotspotPickerRow], [NetworkPickerDialog], [NetworkStepDialog]; the owner, 30 Nov: "why
  * not just offer a wifi scan and pick the wifi name that the user wants?", the adapter's own scan as its source, and the
  * password in the dialog too): the panel's row, the list's entries, and what the list says, one cause in one line with what
- * to do; where the adapter can't scan beside its CarPlay Wi-Fi, Scan anyway with its cost ([SCAN_ANYWAY], [SCAN_ANYWAY_NOTE])
- * and its question, each true whether or not a phone is in CarPlay then; the network step, its fields and Send. Whatever the
- * list can't show, the typed name is still the way ([TYPE_IT]).
+ * to do; where the adapter can't scan beside its CarPlay Wi-Fi, Scan anyway with its cost beside it ([SCAN_ANYWAY],
+ * [SCAN_ANYWAY_NOTE]), true whether or not a phone is in CarPlay then, and no question after its tap; the network step, its
+ * fields and Send. Whatever the list can't show, the typed name is still the way ([TYPE_IT]).
  */
 @Suppress("TooManyFunctions") // one function per line the dialog and its row say, kept together for the owner to read
 internal object HotspotPickerText {
@@ -56,7 +56,8 @@ internal object HotspotPickerText {
 
     /**
      * The list's second action where the adapter can't scan beside its CarPlay Wi-Fi ([State.BUSY_AP]; the owner, 30 Nov:
-     * "Scan anyway: CarPlay will restart (about 20 seconds)"), and its question's answer.
+     * "Scan anyway: CarPlay will restart (about 20 seconds)"). One tap is the forced scan, nothing asked after it (the owner,
+     * 1 Dec: "we also need to remove the second 'scan anyway' prompt. Once is enough"): its cost is said beside it.
      */
     const val SCAN_ANYWAY = "Scan anyway"
 
@@ -71,16 +72,6 @@ internal object HotspotPickerText {
 
     /** Beside Scan anyway, not offered during a phone call (CarPlay mustn't restart then): the typed name stays the way. */
     const val NOT_DURING_CALL = "Not during a call."
-
-    /**
-     * The question before the forced scan, as Settings asks before each action that interrupts CarPlay (Troubleshoot's fixes),
-     * with what it does: with a phone in CarPlay ([SCAN_ANYWAY_TEXT]), with none ([SCAN_ANYWAY_TEXT_NO_PHONE]).
-     */
-    const val SCAN_ANYWAY_TITLE = "Scan anyway?"
-    const val SCAN_ANYWAY_TEXT =
-        "The adapter takes its CarPlay Wi-Fi down to scan, then brings it back. Your iPhone reconnects on its own; expect about 20 seconds without CarPlay."
-    const val SCAN_ANYWAY_TEXT_NO_PHONE =
-        "The adapter takes its CarPlay Wi-Fi down to scan, then brings it back. No iPhone is connected, so nothing is interrupted; the scan takes a few seconds."
 
     private const val NO_SESSION = "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below."
     private const val NOT_SUPPORTED = "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below."

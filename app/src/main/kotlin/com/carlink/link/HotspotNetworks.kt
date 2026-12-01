@@ -450,7 +450,7 @@ object HotspotNetworks {
         return "[WIFI] the adapter's networks, $asked: $said"
     }
 
-    /** Scan anyway's yes for the log: whether a phone was in CarPlay, so it restarts ([phoneInCarPlay]), or none, so nothing is interrupted. */
+    /** Scan anyway's tap for the log, once each: whether a phone was in CarPlay, so it restarts ([phoneInCarPlay]), or none, so nothing is interrupted. */
     fun scanAnywayLine(phoneInCarPlay: Boolean): String = "[UI_ACTION] Hotspot picker: Scan anyway (${if (phoneInCarPlay) "CarPlay restarts" else "no phone in CarPlay"})"
 
     /** A pick's log line: whether it was the network the head unit is on or the one the adapter holds, its bands and level, never its name. */

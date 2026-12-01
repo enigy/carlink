@@ -13,10 +13,10 @@ import org.junit.Test
 
 /**
  * The hotspot picker's words ([HotspotPickerText]): one plain line per cause with what to do, the typed name always the
- * way out; Scan anyway's words where the adapter is busy with its CarPlay Wi-Fi, and its question, each true with a phone
- * in CarPlay and with none; an entry's bands, signal in words, the head unit's mark, the adapter's hotspot, and why one
- * takes no tap; and after a pick, that the hotspot likely needs 2.4 GHz, an iPhone's switch the example, only where the
- * adapter heard the network on 5 GHz alone and this head unit reports no 5 GHz. Made-up names only.
+ * way out; Scan anyway's words where the adapter is busy with its CarPlay Wi-Fi, its cost beside it true with a phone in
+ * CarPlay and with none, and no question after it; an entry's bands, signal in words, the head unit's mark, the adapter's
+ * hotspot, and why one takes no tap; and after a pick, that the hotspot likely needs 2.4 GHz, an iPhone's switch the
+ * example, only where the adapter heard the network on 5 GHz alone and this head unit reports no 5 GHz. Made-up names only.
  */
 class HotspotPickerTextTest {
     private fun entry(
@@ -69,7 +69,7 @@ class HotspotPickerTextTest {
     }
 
     @Test
-    fun `busy with CarPlay's Wi-Fi - Scan anyway named where offered, its cost beside it, its question, and not during a call`() {
+    fun `busy with CarPlay's Wi-Fi - Scan anyway named where offered, its cost beside it, and not during a call`() {
         // The adapter's CarPlay Wi-Fi is up for as long as Carlink is connected with no link, phone or no phone: the line
         // says only that it's up, never that CarPlay is running.
         assertEquals(
@@ -86,19 +86,11 @@ class HotspotPickerTextTest {
         }
         assertEquals("Scan anyway", HotspotPickerText.SCAN_ANYWAY)
         assertEquals("Not during a call.", HotspotPickerText.NOT_DURING_CALL)
-        assertEquals("Scan anyway?", HotspotPickerText.SCAN_ANYWAY_TITLE)
-        // With a phone in CarPlay: it restarts, about 20 seconds without it (as built, about 14 to 20).
+        // The cost, said beside the one tap (no question after it): with a phone in CarPlay, it restarts, about 20 seconds
+        // without it (as built, about 14 to 20).
         assertEquals("CarPlay will restart: about 20 seconds without it.", HotspotPickerText.SCAN_ANYWAY_NOTE)
-        assertEquals(
-            "The adapter takes its CarPlay Wi-Fi down to scan, then brings it back. Your iPhone reconnects on its own; expect about 20 seconds without CarPlay.",
-            HotspotPickerText.SCAN_ANYWAY_TEXT,
-        )
         // With none: nothing is interrupted, the scan only takes its few seconds.
         assertEquals("No iPhone is connected, so nothing is interrupted; the scan takes a few seconds.", HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE)
-        assertEquals(
-            "The adapter takes its CarPlay Wi-Fi down to scan, then brings it back. No iPhone is connected, so nothing is interrupted; the scan takes a few seconds.",
-            HotspotPickerText.SCAN_ANYWAY_TEXT_NO_PHONE,
-        )
     }
 
     @Test

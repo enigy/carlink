@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -28,6 +29,8 @@ import com.carlink.link.HotspotNetworks.Seen
 import com.carlink.link.HotspotNetworks.State
 import com.carlink.link.HotspotNetworks.Status
 import com.carlink.link.WifiLinkSetup
+import com.carlink.logging.LogTrail
+import com.carlink.logging.logInfo
 import com.carlink.ocbm.WifiLinkProvisioning
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -44,12 +47,12 @@ import org.robolectric.annotation.GraphicsMode
  * look, the head unit's network first and the adapter's own hotspot marked; one the hotspot link can't take is dimmed with why;
  * Refresh scans, said to pause CarPlay, and an answer without a list keeps the list; the session dropped by a scan keeps it
  * too, and the outcome is asked once the session is back; OK alone where Refresh can't help. Where the adapter is busy with
- * its CarPlay Wi-Fi: Scan anyway with its cost, its question, the forced scan, never during a call. A tap moves to that
- * network (the owner, 30 Nov: the password in the popup): its exact name, bands and signal, the password, Send, the answer
- * in the dialog and OK closing; for one heard on 5 GHz alone where this head unit reports no 5 GHz, that the hotspot likely
- * needs 2.4 GHz; Back to the list as it was, Cancel; "Not listed? Type its name." and, where there is no list,
- * the name to type at once. Parked-only. The adapter is a fake source, the send a fake that writes down what it got. On the
- * truck's panel as Carlink logs it (1920x768 dp).
+ * its CarPlay Wi-Fi: Scan anyway with its cost beside it, one tap the forced scan with no question after it (one FORCE and
+ * one log line a tap), never during a call. A tap moves to that network (the owner, 30 Nov: the password in the popup): its
+ * exact name, bands and signal, the password, Send, the answer in the dialog and OK closing; for one heard on 5 GHz alone
+ * where this head unit reports no 5 GHz, that the hotspot likely needs 2.4 GHz; Back to the list as it was, Cancel; "Not
+ * listed? Type its name." and, where there is no list, the name to type at once. Parked-only. The adapter is a fake source,
+ * the send a fake that writes down what it got. On the truck's panel as Carlink logs it (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h768dp-land")
@@ -163,6 +166,21 @@ class HotspotPickerTest {
         listed: Boolean = false,
         offered: Boolean = true,
     ) = HotspotPickerText.stateLine(State.BUSY_AP, listed, scanAnyway = offered)
+
+    /** A mark in the app's own log ([LogTrail]), for [loggedSince]. */
+    private fun logMark(): String = "[TEST] HotspotPickerTest mark ${System.nanoTime()}".also { logInfo(it) }
+
+    /** How many lines ending in [line] the app logged after [mark]. */
+    private fun loggedSince(
+        mark: String,
+        line: String,
+    ): Int =
+        LogTrail
+            .snapshot()
+            .lines()
+            .dropWhile { !it.endsWith(mark) }
+            .drop(1)
+            .count { it.endsWith(line) }
 
     /** Where the row with [text] starts on the screen. */
     private fun top(text: String): Float {
@@ -572,7 +590,7 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `with no phone in CarPlay, Scan anyway says nothing is interrupted - beside it, in its question and while it scans`() {
+    fun `with no phone in CarPlay, Scan anyway says nothing is interrupted - beside it and while it scans`() {
         phoneInCarPlay = false
         val source = FakeSource(listOf(busyAp))
         show(source)
@@ -580,44 +598,62 @@ class HotspotPickerTest {
         waitForText(busyApLine())
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertDoesNotExist()
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT_NO_PHONE).assertIsDisplayed()
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT).assertDoesNotExist()
+        val mark = logMark()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
         waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = false))
         compose.onNodeWithText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = true)).assertDoesNotExist()
         assertEquals(1, source.forces)
+        assertEquals(1, loggedSince(mark, HotspotNetworks.scanAnywayLine(phoneInCarPlay = false)))
         source.forceDone.complete(heard(text(HOTSPOT, Band.GHZ_2_4, -50)))
         waitForText(HOTSPOT)
         compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
     }
 
     @Test
-    fun `Scan anyway asks first, as Settings does before CarPlay is interrupted, and Cancel sends nothing`() {
+    fun `one tap of Scan anyway is the forced scan - no question after it, the list's dialog stays, one log line`() {
+        // The owner, 1 Dec: "we also need to remove the second 'scan anyway' prompt. Once is enough". The cost is said beside it.
         val source = FakeSource(listOf(busyAp))
         show(source)
         open()
         waitForText(busyApLine())
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertIsDisplayed()
+        val mark = logMark()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT).assertIsDisplayed()
-        compose.onNodeWithText(HotspotPickerText.CANCEL).performClick()
-        waitForText(busyApLine())
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TITLE).assertDoesNotExist()
-        assertEquals(0, source.forces)
+        waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false))
+        assertEquals("FORCE on the one tap", 1, source.forces)
+        assertEquals(1, loggedSince(mark, HotspotNetworks.scanAnywayLine(phoneInCarPlay = true)))
+        // No second prompt in the list's place (its title was "Scan anyway?"): the list's dialog says the scan runs.
+        compose.onNodeWithText("Scan anyway?").assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertDoesNotExist()
         assertEquals(0, source.scans)
     }
 
     @Test
-    fun `its yes starts the forced scan - CarPlay restarting said, Refresh waits, then the list and a network's step`() {
+    fun `a second tap before the list redraws sends nothing more - one FORCE, one log line`() {
         val source = FakeSource(listOf(busyAp))
         show(source)
         open()
         waitForText(busyApLine())
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TEXT).assertIsDisplayed()
+        val mark = logMark()
+        // Two taps in one frame, as on a slow head unit: the button's click run twice before anything redraws.
+        val button = compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).fetchSemanticsNode()
+        val tap = button.config[SemanticsActions.OnClick].action!!
+        compose.runOnIdle {
+            tap()
+            tap()
+        }
+        waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false))
+        assertEquals(1, source.forces)
+        assertEquals(1, loggedSince(mark, HotspotNetworks.scanAnywayLine(phoneInCarPlay = true)))
+    }
+
+    @Test
+    fun `its tap starts the forced scan - CarPlay restarting said, Refresh waits, then the list and a network's step`() {
+        val source = FakeSource(listOf(busyAp))
+        show(source)
+        open()
+        waitForText(busyApLine())
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
         val restarting = HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false, carPlayRestarts = true)
         waitForText(restarting)
@@ -666,7 +702,7 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsNotEnabled().performClick()
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false)).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.TYPE_IT).assertIsDisplayed()
         assertEquals(0, source.forces)
         // The call over: offered again.
@@ -677,21 +713,21 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `a call that starts while the question shows closes it, and nothing is sent`() {
+    fun `a call that starts while Scan anyway is offered holds it back, and the call's end offers it again, nothing sent`() {
         val source = FakeSource(listOf(busyAp))
         show(source)
         open()
         waitForText(busyApLine())
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsEnabled()
         callActive = true
-        waitForNoText(HotspotPickerText.SCAN_ANYWAY_TITLE)
         waitForText(HotspotPickerText.NOT_DURING_CALL)
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsNotEnabled().performClick()
         assertEquals(0, source.forces)
-        // Back on the list, the question doesn't come back by itself when the call ends.
+        // The call over: offered again, and nothing starts by itself.
         callActive = false
         waitForText(HotspotPickerText.SCAN_ANYWAY_NOTE)
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsEnabled()
+        assertEquals(0, source.forces)
     }
 
     @Test
@@ -700,11 +736,8 @@ class HotspotPickerTest {
         show(source)
         open()
         waitForText(busyApLine())
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
         parked = false
-        waitForNoText(HotspotPickerText.SCAN_ANYWAY_TITLE)
-        compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
+        waitForNoText(HotspotPickerText.DIALOG_TITLE)
         compose.onNodeWithText(HotspotPickerText.CHOOSE).assertIsNotEnabled()
         assertEquals(0, source.forces)
         parked = true
@@ -722,8 +755,6 @@ class HotspotPickerTest {
         show(source)
         open()
         waitForText(busyApLine())
-        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
-        waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
         waitForText(HotspotPickerText.stateLine(State.FORCED_SCANNING, listed = false))
         available = false

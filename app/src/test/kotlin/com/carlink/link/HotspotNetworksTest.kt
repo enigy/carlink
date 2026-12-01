@@ -276,7 +276,7 @@ class HotspotNetworksTest {
             "[WIFI] Hotspot picker: 2 networks listed, the current one among them: yes (scanning, a forced scan)",
             HotspotNetworks.logLine(list, State.FORCED_SCANNING),
         )
-        // Scan anyway's yes: a restart only with a phone in CarPlay.
+        // Scan anyway's tap: a restart only with a phone in CarPlay.
         assertEquals("[UI_ACTION] Hotspot picker: Scan anyway (CarPlay restarts)", HotspotNetworks.scanAnywayLine(phoneInCarPlay = true))
         assertEquals("[UI_ACTION] Hotspot picker: Scan anyway (no phone in CarPlay)", HotspotNetworks.scanAnywayLine(phoneInCarPlay = false))
         val shown = listOf(list.toString(), reply.toString(), reply.seen.toString(), Name.Text(PHONE).toString(), Name.ofBytes(byteArrayOf(0x54, 0xE9.toByte())).toString())
