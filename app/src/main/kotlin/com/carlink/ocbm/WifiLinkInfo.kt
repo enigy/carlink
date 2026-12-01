@@ -90,6 +90,19 @@ data class WifiLinkInfo(
      */
     val channelsDiffer: Boolean get() = mode != Mode.AP && channel > 0 && apChannel > 0 && channel != apChannel
 
+    /**
+     * The adapter holds a Wi-Fi link, the hotspot's or its own Wi-Fi's, set up from this head unit or another; false with
+     * none, and for a mode or state this Carlink doesn't know. From before ADDENDUM 24 (no [mode]) only the hotspot link
+     * existed, and its state says whether it is set up.
+     */
+    val holdsLink: Boolean
+        get() =
+            when (mode) {
+                Mode.HOTSPOT, Mode.AP -> true
+                null -> state == State.JOINING || state == State.JOINED || state == State.LINKED
+                Mode.OFF, Mode.UNKNOWN -> false
+            }
+
     companion object {
         private val BANDS = setOf("2.4", "5")
 

@@ -224,6 +224,8 @@ class WifiLinkSetup(
             val status = s?.let { withContext(Dispatchers.IO) { it.wifiLink(ByteArray(0)) } }?.let(::statusOf)
             withContext(Dispatchers.IO) { store.forget() }
             log("[WIFI] the Wi-Fi link removed here; the adapter's answer: ${status ?: if (s == null) "no session" else "none"}")
+            // What the adapter said of its link before is no longer so, until its next MGMT_INFO says what it has now.
+            if (status == WifiLinkProvisioning.STATUS_OK) infoState.value = null
             onChanged()
             return when {
                 s == null -> Removed.HERE_ONLY

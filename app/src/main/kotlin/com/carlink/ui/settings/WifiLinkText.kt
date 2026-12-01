@@ -2,6 +2,7 @@ package com.carlink.ui.settings
 
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
+import com.carlink.link.LinkMode
 import com.carlink.link.LinkNetwork
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
@@ -16,6 +17,7 @@ import com.carlink.ocbm.WifiLinkInfo
  * whatever device serves it, a phone, the vehicle's own or another (the owner, 30 Nov: "Hotspot" instead of "iPhone
  * hotspot", so the user can decide what device serves it); an iPhone's place for it is an example, not the instruction.
  */
+@Suppress("TooManyFunctions") // one function per line Settings words, kept together for the owner to read
 internal object WifiLinkText {
     const val TITLE = "Adapter connection"
     const val HOTSPOT_BODY =
@@ -264,6 +266,35 @@ internal object WifiLinkText {
 
     /** The adapter answered with its Wi-Fi door shut (ECONNREFUSED): both modes' last look says it so. */
     const val DOOR_CLOSED_LOOK = "the adapter is there, but its Wi-Fi link is off: USB was used in this adapter start. ${RouteText.WIFI_BACK}"
+
+    /**
+     * Under Remove while the adapter still holds a Wi-Fi link this head unit has no key for ([strayLink]): a Remove made with
+     * no session reached only this head unit ([WifiLinkSetup.Removed.HERE_ONLY], whose line says the adapter keeps its link
+     * until it is removed while connected), or another head unit set the adapter up. Remove now reaches the adapter.
+     */
+    const val STRAY_LINK =
+        "The adapter still has a Wi-Fi link from an earlier set-up, which this head unit doesn't hold: Remove takes it off the " +
+            "adapter, and a new set-up replaces it."
+
+    /** Remove's question for that link ([STRAY_LINK]): the session that reaches the adapter is on USB, as there is no key here. */
+    const val STRAY_REMOVE_DIALOG = "The adapter forgets the Wi-Fi link it still has, and Carlink keeps using USB."
+
+    /** A session is up, its adapter's word on its Wi-Fi is [info] (null with none), and it holds a link with no key here. */
+    fun strayLink(
+        s: WifiLinkSettings,
+        info: WifiLinkInfo?,
+    ): Boolean = !s.keyStored && info?.holdsLink == true
+
+    /** Under Remove: the link set up here, of its mode, or ([stray]) the one the adapter still has with no key here. */
+    fun removeSubtitle(
+        s: WifiLinkSettings,
+        stray: Boolean,
+    ): String =
+        when {
+            stray -> STRAY_LINK
+            s.mode == LinkMode.AP -> ApLinkText.REMOVE_SUBTITLE
+            else -> REMOVE_SUBTITLE
+        }
 
     fun removedLine(r: WifiLinkSetup.Removed): String =
         when (r) {

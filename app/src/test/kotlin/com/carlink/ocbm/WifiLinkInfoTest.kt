@@ -87,6 +87,19 @@ class WifiLinkInfoTest {
     }
 
     @Test
+    fun `whether the adapter holds a link, of either mode, from this head unit or another`() {
+        val holds = { o: String -> WifiLinkInfo.parse(info(o))!!.holdsLink }
+        assertFalse("no link (the ROUND 3 CONTRACT's object)", holds("""{"mode":"off","state":"off","channel":0,"ap_channel":36}"""))
+        assertTrue(holds("""{"mode":"hotspot","state":"joining","channel":0,"ap_channel":36}"""))
+        assertTrue("a link its radio can't use is still its link", holds("""{"mode":"hotspot","state":"unsupported","channel":0,"ap_channel":36}"""))
+        assertTrue(holds("""{"mode":"ap","state":"off","ap_band":"5","ap_channel":36}"""))
+        // From before ADDENDUM 24 only the hotspot link existed: its state says whether one is set up.
+        assertTrue(holds("""{"state":"joined","channel":36,"ap_channel":36}"""))
+        assertFalse(holds("""{"state":"off","channel":0,"ap_channel":36}"""))
+        assertFalse("a mode this Carlink doesn't know is not claimed", holds("""{"mode":"mesh","state":"up"}"""))
+    }
+
+    @Test
     fun `a state this Carlink doesn't know, and bad channels, read as unknown and 0`() {
         val i = WifiLinkInfo.parse(info("""{"state":"roaming","channel":"x","ap_channel":-4}"""))!!
         assertEquals(WifiLinkInfo.State.UNKNOWN, i.state)

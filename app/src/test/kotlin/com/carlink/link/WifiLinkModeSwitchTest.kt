@@ -227,6 +227,26 @@ class WifiLinkModeSwitchTest {
     }
 
     @Test
+    fun `a Remove the adapter took forgets its word from before, one it refused keeps it, and one with no session reaches only here`() {
+        val s = store()
+        val session = FakeSession()
+        hotspotLinkSetUp(s, session)
+        val setup = setupOf(s, session)
+        val holding = WifiLinkInfo.parse("""{"wifi_link":{"mode":"hotspot","state":"joined","channel":6,"ap_channel":6}}""")!!
+        setup.onAdapterInfo(holding)
+        session.reply = { status(1) }
+        assertEquals(WifiLinkSetup.Removed.ADAPTER_KEPT, runBlocking { setup.remove() })
+        assertEquals("the adapter kept it: its word stands, and Remove stays offered", holding, setup.info.value)
+        session.reply = { status(0) }
+        assertEquals(WifiLinkSetup.Removed.REMOVED, runBlocking { setup.remove() })
+        assertNull("its link is gone: nothing claims it until its next MGMT_INFO", setup.info.value)
+        // With no session the adapter isn't reached (the emulator, 30 Nov), and its link stays until a Remove while connected.
+        hotspotLinkSetUp(s, session)
+        assertEquals(WifiLinkSetup.Removed.HERE_ONLY, runBlocking { WifiLinkSetup(s, { null }) { lines += it }.remove() })
+        assertFalse(s.current.keyStored)
+    }
+
+    @Test
     fun `the first set-up sends the band the driver picked, 5 GHz as well as 2_4, and none is picked for them`() {
         for ((pick, wire) in listOf(ApBand.GHZ_5 to WifiLinkProvisioning.BAND_5, ApBand.GHZ_2_4 to WifiLinkProvisioning.BAND_2_4)) {
             val prefs = "$PREFS-${pick.code}"

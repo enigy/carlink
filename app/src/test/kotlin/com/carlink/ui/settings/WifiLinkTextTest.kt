@@ -85,6 +85,29 @@ class WifiLinkTextTest {
     }
 
     @Test
+    fun `an adapter that still has a link with no key here is offered Remove, which now reaches it, and says so in one line`() {
+        // The emulator, 30 Nov: Remove with no session reached only this head unit, and its line promised the adapter's
+        // link would go "when it is removed while connected", with no Remove left to do it. Connected, Remove is back.
+        val joined = WifiLinkInfo(WifiLinkInfo.State.JOINED, 6, 6, mode = WifiLinkInfo.Mode.HOTSPOT)
+        val noLink = WifiLinkInfo(WifiLinkInfo.State.OFF, 0, 36, mode = WifiLinkInfo.Mode.OFF)
+        assertEquals(
+            "Removed here. The adapter keeps its Wi-Fi link until it is removed while connected.",
+            WifiLinkText.removedLine(WifiLinkSetup.Removed.HERE_ONLY),
+        )
+        assertTrue(WifiLinkText.strayLink(WifiLinkSettings(), joined))
+        assertTrue("Wi-Fi chosen again, not set up", WifiLinkText.strayLink(WifiLinkSettings(link = AdapterLink.WIFI), joined))
+        assertFalse("its link is this head unit's: the usual Remove", WifiLinkText.strayLink(wifi, joined))
+        assertFalse(WifiLinkText.strayLink(WifiLinkSettings(), noLink))
+        assertFalse("no session: nothing known of the adapter", WifiLinkText.strayLink(WifiLinkSettings(), null))
+        assertEquals(
+            "The adapter still has a Wi-Fi link from an earlier set-up, which this head unit doesn't hold: Remove takes it off the " +
+                "adapter, and a new set-up replaces it.",
+            WifiLinkText.STRAY_LINK,
+        )
+        assertEquals("The adapter forgets the Wi-Fi link it still has, and Carlink keeps using USB.", WifiLinkText.STRAY_REMOVE_DIALOG)
+    }
+
+    @Test
     fun `an adapter whose radio can't join a hotspot says so, and Send isn't offered`() {
         val unsupported = WifiLinkInfo(WifiLinkInfo.State.UNSUPPORTED, 0, 36)
         assertTrue(WifiLinkText.infoLine(unsupported).startsWith("No Wi-Fi link on this adapter's radio"))

@@ -87,6 +87,9 @@ internal fun WifiLinkGroup(
             delay(INFO_POLL_MS)
         }
     }
+    // The adapter's own link with no key here (a Remove that reached only this head unit, or another's set-up): Remove
+    // reaches it while connected, as Removed here's line says.
+    val stray = WifiLinkText.strayLink(settings, info.takeIf { live.box.adapterConnected })
     SettingsGroup {
         AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled, usbOnly = info.takeIf { live.box.adapterConnected }?.usbOnly) {
             carlinkManager.chooseLink(it)
@@ -113,15 +116,14 @@ internal fun WifiLinkGroup(
                 null -> Unit
             }
         }
-        if (settings.keyStored) {
+        if (settings.keyStored || stray) {
             GroupDivider()
-            val subtitle = if (settings.mode == LinkMode.AP) ApLinkText.REMOVE_SUBTITLE else WifiLinkText.REMOVE_SUBTITLE
-            SettingRow(title = WifiLinkText.REMOVE_TITLE, subtitle = subtitle, icon = Icons.Default.LinkOff) {
+            SettingRow(title = WifiLinkText.REMOVE_TITLE, subtitle = WifiLinkText.removeSubtitle(settings, stray), icon = Icons.Default.LinkOff) {
                 RowAction("Remove", enabled = !busy, weight = ActionWeight.CAUTION, onClick = { askRemove = true })
             }
         }
     }
-    if (askRemove) RemoveDialog(carlinkManager, settings, live.bridgeInstalled, onDone = { askRemove = false }) { outcome = it }
+    if (askRemove) RemoveDialog(carlinkManager, settings, live.bridgeInstalled, stray, onDone = { askRemove = false }) { outcome = it }
 }
 
 /**
@@ -397,11 +399,14 @@ internal fun SetupCodeDialog(
     }
 }
 
+/** Remove's question: the link set up here, or ([stray]) the one the adapter still has with no key here. */
+@Suppress("LongParameterList") // the manager, what is removed, and the dialog's two ends
 @Composable
 private fun RemoveDialog(
     carlinkManager: CarlinkManager,
     settings: WifiLinkSettings,
     bridgeInstalled: Boolean,
+    stray: Boolean,
     onDone: () -> Unit,
     onOutcome: (String) -> Unit,
 ) {
@@ -409,10 +414,10 @@ private fun RemoveDialog(
     CarlinkDialog(
         title = WifiLinkText.REMOVE_DIALOG_TITLE,
         text =
-            if (settings.mode == LinkMode.AP) {
-                ApLinkText.removeDialogText(settings, bridgeInstalled)
-            } else {
-                WifiLinkText.removeDialogText(settings.ssid, bridgeInstalled)
+            when {
+                stray -> WifiLinkText.STRAY_REMOVE_DIALOG
+                settings.mode == LinkMode.AP -> ApLinkText.removeDialogText(settings, bridgeInstalled)
+                else -> WifiLinkText.removeDialogText(settings.ssid, bridgeInstalled)
             },
         confirmLabel = "Remove",
         weight = DialogWeight.CAUTION,
