@@ -17,6 +17,7 @@ import com.carlink.link.WifiLinkSettings
  * ([fix]), the connecting screen's line while Wi-Fi is waited for ([statusLine]), the not-set-up lines, the hotspot's set-up
  * sentence and the list's pointer to About.
  */
+@Suppress("TooManyFunctions") // one function per line Settings words, kept together for the owner to read
 internal object RouteText {
     const val OVER_WIFI = "Connected over Wi-Fi"
     const val OVER_USB_BRIDGE = "Connected over USB (bridge)"
@@ -69,6 +70,12 @@ internal object RouteText {
         val words: String,
     ) {
         NOT_SET_UP("Wi-Fi isn't set up on this head unit yet"),
+
+        /**
+         * Wi-Fi chosen again after a USB road, its set-up kept here while the adapter has none (the owner, 1 Dec, A3): Carlink
+         * sends it to the adapter by itself over the next session that can carry it, one on USB.
+         */
+        REMEMBERED("Carlink sets Wi-Fi up again at the next connection"),
         KEY_UNREADABLE("this head unit can no longer read its Wi-Fi key"),
         NO_WIFI("this head unit wasn't on Wi-Fi"),
         NOT_ON_HOTSPOT("this head unit wasn't on the hotspot"),
@@ -117,6 +124,7 @@ internal object RouteText {
         return when {
             session.route == ConnectOrder.Route.WIFI -> null
             s.keyUnreadable -> Why.KEY_UNREADABLE
+            s.remembered -> Why.REMEMBERED
             !s.setUp -> Why.NOT_SET_UP
             else -> skipWhy(session.wifiSkipped, s.linkedMode)
         }
@@ -152,7 +160,7 @@ internal object RouteText {
             Why.NO_WIFI, Why.NOT_ON_HOTSPOT, Why.NOT_ON_ADAPTER_WIFI -> if (mode == LinkMode.AP) JOIN_ADAPTER_WIFI_FIRST else JOIN_HOTSPOT_FIRST
             Why.KEY_REFUSED -> if (mode == LinkMode.AP) "Tap Set up again." else "Send the hotspot again."
             Why.NOT_FOUND, Why.DOOR_CLOSED, Why.NO_ANSWER, Why.KEY_NOT_NOW -> WIFI_BACK
-            Why.NOT_SET_UP, Why.KEY_UNREADABLE, Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> null
+            Why.NOT_SET_UP, Why.KEY_UNREADABLE, Why.REMEMBERED, Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> null
         }
 
     /**
@@ -206,7 +214,7 @@ internal object RouteText {
      * its Wi-Fi link is off while USB is in use ([usbOnly]), and what gets Wi-Fi back (for Wi-Fi set up during this session,
      * by whether the head unit is off the link's network: [offLink]).
      * With Wi-Fi not set up here, or its key unreadable, that comes first, with the step to take below
-     * ([LinkModeText.notSetUpLine]).
+     * ([LinkModeText.notSetUpLine]); with its set-up kept here for the adapter (A3), that Carlink sends it again ([rememberedLine]).
      */
     fun rowLine(
         s: WifiLinkSettings,
@@ -219,6 +227,7 @@ internal object RouteText {
         val why = why(s, session, bridgeInstalled) ?: return "$road."
         return when (why) {
             Why.NOT_SET_UP, Why.KEY_UNREADABLE -> notReadyLine(why, road.lowercaseFirst(), s.modeChoice)
+            Why.REMEMBERED -> rememberedLine(road.lowercaseFirst())
             Why.NEXT_WIFI -> "$road — ${why.words}. ${nextWifi(s.linkedMode, offLink)}"
             Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
             else -> "$road — ${why.words}" + after(why, s.linkedMode, usbOnly).ifEmpty { "." }
@@ -239,6 +248,12 @@ internal object RouteText {
         road: String,
         picked: LinkMode?,
     ): String = "${why.words.replaceFirstChar { it.uppercaseChar() }} — $road. ${LinkModeText.notSetUpLine(picked)}"
+
+    /**
+     * The Adapter connection row with Wi-Fi chosen and its set-up kept here, not on the adapter (A3): that Carlink sends it
+     * again by itself, then the road meanwhile ([road]: [USING_USB] with no session). Nothing for the driver to do.
+     */
+    fun rememberedLine(road: String = USING_USB): String = "${Why.REMEMBERED.words} — $road."
 
     /** Adapter Config's line in the list: the road, short ("connected over USB (bridge)"), without the Wi-Fi link's mode. */
     fun summaryWords(session: SessionRoute): String = connected(session.copy(mode = null)).lowercaseFirst()

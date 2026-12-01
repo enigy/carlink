@@ -29,6 +29,18 @@ class LinkChangeTest {
     }
 
     @Test
+    fun `the link removed for USB with its set-up kept, that set-up taken again, or dropped, each change how Carlink connects`() {
+        // The owner, 1 Dec (A3).
+        val usb = hotspot.copy(link = AdapterLink.USB_BRIDGE, pskKept = true)
+        val kept = usb.copy(remembered = true)
+        assertEquals("the Wi-Fi link was removed from the adapter for USB, its set-up kept here", LinkChange.of(usb, kept))
+        val back = kept.copy(link = AdapterLink.WIFI)
+        assertEquals("Adapter connection is now Wi-Fi", LinkChange.of(kept, back))
+        assertEquals("the Wi-Fi link was set up again as it was", LinkChange.of(back, back.copy(remembered = false)))
+        assertEquals("the Wi-Fi link was removed", LinkChange.of(back, WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT)))
+    }
+
+    @Test
     fun `an address kept, or the driver's pick of a mode or a band, connects the same and starts nothing`() {
         assertNull(LinkChange.of(hotspot, hotspot))
         assertNull(LinkChange.of(hotspot, hotspot.copy(lastHost = "192.0.2.1")))

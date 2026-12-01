@@ -67,7 +67,9 @@ private const val INFO_POLL_MS = 3_000L
  * set-up replaces it on both sides. Offered whether or not an adapter is connected (addendum 1: a driver with no bridge
  * has no session to read the capability from); the adapter's capability is checked once there is a session. Typing,
  * set-ups and the password are for parked. A driver who never chose Wi-Fi sees the choice and its line, as before, and
- * nothing else.
+ * nothing else. A USB road chosen keeps the set-up here while the adapter's link is removed, and Wi-Fi chosen again sends
+ * it back by itself (the owner, 1 Dec, A3; [WifiLinkSetup.followRoad]), which one line under the set-up says
+ * ([WifiLinkText.RESTORED]).
  */
 @Composable
 internal fun WifiLinkGroup(
@@ -78,7 +80,10 @@ internal fun WifiLinkGroup(
     val linkedOver by carlinkManager.linkedOver.collectAsState()
     val busy by carlinkManager.wifiSetup.busy.collectAsState()
     val info by carlinkManager.wifiSetup.info.collectAsState()
+    val restored by carlinkManager.wifiSetup.restored.collectAsState()
     var outcome by remember { mutableStateOf<String?>(null) }
+    // The kept set-up sent again by Carlink itself, Wi-Fi chosen again (A3): its one line, as a set-up's outcome shows.
+    val shown = WifiLinkText.setUpOutcome(outcome, restored, settings)
     var askRemove by remember { mutableStateOf(false) }
     val polling = live.box.adapterConnected && settings.wifiChosen
     LaunchedEffect(polling) {
@@ -107,11 +112,11 @@ internal fun WifiLinkGroup(
             when (settings.modeChoice) {
                 LinkMode.HOTSPOT -> {
                     GroupDivider()
-                    HotspotSetUp(carlinkManager, live, settings, busy, outcome) { outcome = it }
+                    HotspotSetUp(carlinkManager, live, settings, busy, shown) { outcome = it }
                 }
                 LinkMode.AP -> {
                     GroupDivider()
-                    AdapterWifiSetUp(carlinkManager, live, settings, busy, outcome) { outcome = it }
+                    AdapterWifiSetUp(carlinkManager, live, settings, busy, shown) { outcome = it }
                 }
                 null -> Unit
             }
@@ -143,7 +148,8 @@ internal fun AdapterConnectionRow(
     offLink: Boolean = false,
     onSelect: (AdapterLink) -> Unit,
 ) {
-    val notSetUp = settings.wifiChosen && !settings.setUp
+    // A set-up kept for the adapter (A3) isn't one to take: Carlink sends it again by itself.
+    val notSetUp = settings.wifiChosen && !settings.setUp && !settings.remembered
     ChoiceSetting(
         title = WifiLinkText.TITLE,
         options = AdapterLink.entries,
@@ -419,6 +425,7 @@ private fun RemoveDialog(
         text =
             when {
                 stray -> WifiLinkText.STRAY_REMOVE_DIALOG
+                settings.remembered -> WifiLinkText.REMEMBERED_REMOVE
                 settings.mode == LinkMode.AP -> ApLinkText.removeDialogText(settings, bridgeInstalled)
                 else -> WifiLinkText.removeDialogText(settings.ssid, bridgeInstalled)
             },

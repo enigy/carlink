@@ -64,6 +64,7 @@ import com.carlink.ledger.LastExit
 import com.carlink.link.AdapterLink
 import com.carlink.link.AdapterNetworkRequest
 import com.carlink.link.AdapterScan
+import com.carlink.link.AdapterUnit
 import com.carlink.link.ApBand
 import com.carlink.link.BridgePanel
 import com.carlink.link.ConnectOrder
@@ -2838,7 +2839,19 @@ class CarlinkManager(
             val was = before
             before = after
             if (was != after && !released) scope.launch { connectWatch.linkChanged(was, after) }
+            // A road chosen during a session: the adapter's link follows it over that session, when it can carry it.
+            if (was.link != after.link) followWifiRoad()
         }
+    }
+
+    /**
+     * The adapter's Wi-Fi link follows the road chosen (the owner, 1 Dec, A3; [WifiLinkSetup.followRoad]): with USB chosen it
+     * is removed from the adapter and its set-up kept here, and with Wi-Fi chosen again the kept set-up goes back to that
+     * adapter by itself. Off the caller's thread: MGMT_INFO's hearer runs on whichever asked for it.
+     */
+    private fun followWifiRoad() {
+        if (released || client?.helloAcked != true) return
+        scope.launch(Dispatchers.IO) { wifiSetup.followRoad() }
     }
 
     /**
@@ -3284,10 +3297,14 @@ class CarlinkManager(
         scope.launch(Dispatchers.IO) { pollBoxInfo() }
     }
 
-    /** Every MGMT_INFO, whoever asked: the adapter's name, followed when it changes, for Settings and the pairing screen. */
+    /**
+     * Every MGMT_INFO, whoever asked: the adapter's name, followed when it changes, for Settings and the pairing screen; its
+     * `wifi_link` and which adapter it is, for the Wi-Fi link, whose link then follows the road chosen ([followWifiRoad]).
+     */
     private fun noteAdapterInfo(json: String) {
         val info = runCatching { JSONObject(json) }.getOrNull() ?: return
-        wifiSetup.onAdapterInfo(WifiLinkInfo.from(info))
+        wifiSetup.onAdapterInfo(WifiLinkInfo.from(info), AdapterUnit.from(info))
+        followWifiRoad()
         preloadNote.line(info.optString("preload"))?.let { logInfo(it, tag = Logger.Tags.ADAPTR) }
         val name = info.optString("name").takeIf { it.isNotBlank() } ?: return
         val was = ocbmAdapterName

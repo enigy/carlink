@@ -33,10 +33,33 @@ internal object WifiLinkText {
     const val REMOVE_DIALOG_TITLE = "Remove the Wi-Fi link?"
 
     /**
+     * Under Remove, and Remove's question, while the adapter has no link and the set-up is kept here for Wi-Fi chosen again
+     * (the owner, 1 Dec, A3): what Remove then forgets.
+     */
+    const val REMEMBERED_REMOVE = "Carlink forgets the Wi-Fi set-up it keeps for when Wi-Fi is chosen again."
+
+    /**
+     * After Carlink sent the kept set-up to the adapter again by itself, with Wi-Fi chosen again (A3), and the adapter took it:
+     * the one line that says so, then what moves the session, which stays on USB, to Wi-Fi.
+     */
+    const val RESTORED = "Wi-Fi set up again as it was. ${RouteText.STAYS_ON_USB}"
+
+    /**
+     * The line under the mode's set-up: the outcome of the driver's last set-up or Remove ([outcome]), else, once Carlink
+     * sent the kept set-up again by itself in this session ([restored]) and it stands, [RESTORED].
+     */
+    fun setUpOutcome(
+        outcome: String?,
+        restored: Boolean,
+        s: WifiLinkSettings,
+    ): String? = outcome ?: RESTORED.takeIf { restored && s.setUp }
+
+    /**
      * Under the choice: with a session up, the road it uses and why that isn't the one chosen ([RouteText.rowLine], the
      * session's own road, not the setting's; [usbOnly]: the adapter's own word that its Wi-Fi link is off while USB is in
      * use; [offLink]: the head unit is off the link's network); with none, how Carlink will reach the adapter, and with Wi-Fi
-     * chosen but not set up on this head unit, that it uses USB meanwhile and the step to take below.
+     * chosen but not set up on this head unit, that it uses USB meanwhile and the step to take below, or, its set-up kept here
+     * while the adapter has none (A3), that Carlink sets it up again by itself.
      */
     fun connectionLine(
         s: WifiLinkSettings,
@@ -50,6 +73,7 @@ internal object WifiLinkText {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
             s.link == AdapterLink.USB_BRIDGE -> "The bridge app isn't installed: Carlink asks Android for the adapter itself."
+            s.remembered -> RouteText.rememberedLine()
             !s.setUp -> RouteText.notSetUpLine(s, unreadable = s.keyUnreadable)
             s.hotspotLink -> "Over the hotspot \"${s.ssid}\"."
             s.apName.isNotEmpty() -> "This head unit joins the adapter's Wi-Fi, \"${s.apName}\"."
@@ -279,13 +303,17 @@ internal object WifiLinkText {
         info: WifiLinkInfo?,
     ): Boolean = !s.keyStored && info?.holdsLink == true
 
-    /** Under Remove: the link set up here, of its mode, or ([stray]) the one the adapter still has with no key here. */
+    /**
+     * Under Remove: the link set up here, of its mode, the set-up kept here while the adapter has none (A3), or ([stray]) the
+     * one the adapter still has with no key here.
+     */
     fun removeSubtitle(
         s: WifiLinkSettings,
         stray: Boolean,
     ): String =
         when {
             stray -> STRAY_LINK
+            s.remembered -> REMEMBERED_REMOVE
             s.mode == LinkMode.AP -> ApLinkText.REMOVE_SUBTITLE
             else -> REMOVE_SUBTITLE
         }

@@ -26,7 +26,8 @@ import javax.crypto.spec.SecretKeySpec
  * the other mode replaces its link (hotspot -> ap, ap -> hotspot: the contract's "Mode changes", no other bytes).
  *
  * v1: the phone hotspot's password is hashed here, on the head unit, into the WPA key ([wpaPsk]), and that hash is all
- * the adapter gets: the password itself is sent nowhere and kept nowhere. psk = the WPA key as 64 lower-case hex digits;
+ * the adapter gets, and all the head unit keeps (sealed, to send the set-up again: [keptBody]): the password itself is sent
+ * nowhere and kept nowhere. psk = the WPA key as 64 lower-case hex digits;
  * Carlink always names a hotspot (the box's empty-SSID form is not used). v2's answer carries the adapter's own Wi-Fi
  * password, which only ever goes to the head unit: never logged ([ApNetwork] hides it), kept only sealed. The verb with
  * no body clears the adapter's link.
@@ -182,7 +183,23 @@ object WifiLinkProvisioning {
     ): ByteArray {
         require(key.size == OcbwLink.KEY_LEN) { "a 32-byte link key" }
         problem(ssid, passphrase)?.let { throw IllegalArgumentException(it) }
-        return hotspotBody(key, ssid.toByteArray(Charsets.UTF_8), wpaPsk(passphrase, ssid).toByteArray(Charsets.US_ASCII))
+        return keptBody(key, ssid, wpaPsk(passphrase, ssid))
+    }
+
+    /**
+     * v1 from what a set-up kept ([com.carlink.link.WifiLinkStore]: the hotspot's name and the WPA key its [body] sent, as 64
+     * hex digits), byte for byte the request that set it up: how Carlink sends a kept set-up again (the owner, 1 Dec, A3).
+     * Throws for a name or key that request could never have carried.
+     */
+    fun keptBody(
+        key: ByteArray,
+        ssid: String,
+        psk: String,
+    ): ByteArray {
+        require(psk.length == RAW_PSK_LEN && psk.all { it in '0'..'9' || it in 'a'..'f' }) { "a WPA key of 64 lower-case hex digits" }
+        val name = ssid.toByteArray(Charsets.UTF_8)
+        require(name.isNotEmpty()) { "a hotspot's name" }
+        return hotspotBody(key, name, psk.toByteArray(Charsets.US_ASCII))
     }
 
     /**

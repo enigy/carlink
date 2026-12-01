@@ -16,7 +16,7 @@ object LinkChange {
         before: WifiLinkSettings,
         after: WifiLinkSettings,
     ): String? =
-        when {
+        keptChange(before, after) ?: when {
             before.keyStored && !after.keyStored -> "the Wi-Fi link was removed"
             before.setUp && !after.setUp -> "this head unit can no longer read its Wi-Fi link key"
             before.link != after.link -> "Adapter connection is now ${after.link.label}"
@@ -24,6 +24,20 @@ object LinkChange {
             // Both set up here (the cases above take the rest): the other mode's set-up was taken.
             before.linkedMode != after.linkedMode -> "the Wi-Fi link moved to ${after.linkedMode?.label}"
             LinkNetwork.name(before) != LinkNetwork.name(after) -> "the Wi-Fi link's network changed"
+            else -> null
+        }
+
+    /**
+     * A set-up kept here while USB is chosen (the owner, 1 Dec, A3): the adapter's link removed and its set-up kept, or that
+     * set-up taken by the adapter again; null for any other change.
+     */
+    private fun keptChange(
+        before: WifiLinkSettings,
+        after: WifiLinkSettings,
+    ): String? =
+        when {
+            !before.remembered && after.remembered -> "the Wi-Fi link was removed from the adapter for USB, its set-up kept here"
+            before.remembered && after.setUp && after.mode == before.mode && after.ssid == before.ssid -> "the Wi-Fi link was set up again as it was"
             else -> null
         }
 }

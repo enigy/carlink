@@ -24,9 +24,15 @@ import kotlinx.coroutines.withContext
  * unit's (the old mode's network, address and request go with it). A refusal or no answer changes nothing on either side.
  *
  * It takes whatever session Carlink has with the adapter ([Session]), however that session reached it: USB (the bridge or
- * direct), the Wi-Fi link itself, or the adapter's set-up network ([SetupOverNetwork]). Nothing here knows USB. The key
- * and the network's password are kept only sealed, and only once the adapter has taken the key ([WifiLinkStore]).
+ * direct), the Wi-Fi link itself, or the adapter's set-up network ([SetupOverNetwork]). Nothing here knows USB. The key,
+ * the network's password and the hotspot's WPA key are kept only sealed, and only once the adapter has taken the key
+ * ([WifiLinkStore]).
+ *
+ * A USB road chosen doesn't cost the set-up ([followRoad], the owner, 1 Dec, A3): the link is removed from the adapter while
+ * USB is chosen, so it goes back to its own CarPlay Wi-Fi rather than sit on a hotspot for nothing, and the set-up is kept
+ * here; once Wi-Fi is chosen again it goes back to that adapter by itself, with no dialog.
  */
+@Suppress("TooManyFunctions") // each mode's request and its keeping, Remove, and the kept set-up's road (A3): one step each
 class WifiLinkSetup(
     private val store: WifiLinkStore,
     /** The live session with the adapter, or null with none. */
@@ -100,14 +106,42 @@ class WifiLinkSetup(
      */
     val info: StateFlow<WifiLinkInfo?> = infoState.asStateFlow()
 
-    /** Every MGMT_INFO the session hears ([com.carlink.CarlinkManager]): its `wifi_link`, or null without one. */
-    fun onAdapterInfo(info: WifiLinkInfo?) {
+    /** This session's adapter, by MGMT_INFO's identifiers ([AdapterUnit]); null until one says, and with no session. */
+    @Volatile private var sessionUnit: AdapterUnit? = null
+
+    /** The road the kept set-up was last followed for in this session ([followRoad]: one try per session and choice). */
+    private var triedFor: AdapterLink? = null
+
+    private val restoredState = MutableStateFlow(false)
+
+    /**
+     * In this session Carlink sent the kept set-up to the adapter again by itself and the adapter took it ([followRoad]):
+     * Settings says so in one line. False again at the session's end, and after a set-up or Remove of the driver's.
+     */
+    val restored: StateFlow<Boolean> = restoredState.asStateFlow()
+
+    /**
+     * Every MGMT_INFO the session hears ([com.carlink.CarlinkManager]): its `wifi_link`, or null without one, and the adapter
+     * it came from ([unit], null when it gave no identifier). A session over the Wi-Fi link, which only an adapter holding this
+     * head unit's key can open, names the adapter the set-up is for.
+     */
+    fun onAdapterInfo(
+        info: WifiLinkInfo?,
+        unit: AdapterUnit? = null,
+    ) {
         infoState.value = info
+        if (unit == null) return
+        sessionUnit = unit
+        val s = store.current
+        if (s.setUp && s.unit != unit && session()?.overWifi == true) store.noteUnit(unit)
     }
 
-    /** The session ended: what the adapter said is no longer known. */
+    /** The session ended: what the adapter said is no longer known, and the next session's adapter may be another. */
     fun sessionEnded() {
         infoState.value = null
+        sessionUnit = null
+        restoredState.value = false
+        synchronized(this) { triedFor = null }
     }
 
     /**
@@ -150,9 +184,10 @@ class WifiLinkSetup(
         overWifi: Boolean,
     ): Sent {
         val before = store.current.linkedMode
-        if (withContext(Dispatchers.IO) { store.setUpAp(key, band, network) }) {
+        if (withContext(Dispatchers.IO) { store.setUpAp(key, band, network, sessionUnit) }) {
             // Settings shows the band the adapter took ([WifiLinkSettings.band]) until it says so itself, not the one before.
             infoState.value = null
+            restoredState.value = false
             modeChangeLine(before, LinkMode.AP)?.let(log)
             onChanged()
             return if (overWifi) Sent.SENT_RECONNECTING else Sent.SENT
@@ -179,11 +214,14 @@ class WifiLinkSetup(
                 log("[WIFI] the link key can't be read now (the KeyStore failed): nothing sent")
                 return Sent.KEY_STORE
             }
-            val status = withContext(Dispatchers.IO) { s.wifiLink(WifiLinkProvisioning.body(key, ssid, password)) }?.let(::statusOf)
+            // The WPA key once, for the request and for what is kept to send it again (A3); the password itself goes nowhere.
+            WifiLinkProvisioning.problem(ssid, password)?.let { throw IllegalArgumentException(it) }
+            val psk = withContext(Dispatchers.IO) { WifiLinkProvisioning.wpaPsk(password, ssid) }
+            val status = withContext(Dispatchers.IO) { s.wifiLink(WifiLinkProvisioning.keptBody(key, ssid, psk)) }?.let(::statusOf)
             log("[WIFI] the adapter's answer to the hotspot and link key: ${answerWords(status, overWifi)}")
             return when (status) {
                 null -> Sent.NO_ANSWER
-                WifiLinkProvisioning.STATUS_OK -> keep(key, ssid, overWifi)
+                WifiLinkProvisioning.STATUS_OK -> keep(key, ssid, psk, overWifi)
                 WifiLinkProvisioning.STATUS_MODE_UNSUPPORTED -> Sent.MODE_NOT_SUPPORTED
                 else -> Sent.REFUSED
             }
@@ -192,14 +230,17 @@ class WifiLinkSetup(
         }
     }
 
-    /** The adapter took them: keep the key (sealed) and the hotspot's name, or say the KeyStore couldn't. */
+    /** The adapter took them: keep the key and the WPA key (sealed) and the hotspot's name, or say the KeyStore couldn't. */
     private suspend fun keep(
         key: ByteArray,
         ssid: String,
+        psk: String,
         overWifi: Boolean,
     ): Sent {
         val before = store.current.linkedMode
-        if (withContext(Dispatchers.IO) { store.setUp(key, ssid) }) {
+        if (withContext(Dispatchers.IO) { store.setUp(key, ssid, psk, sessionUnit) }) {
+            if (!store.current.pskKept) log("[WIFI] the hotspot's WPA key couldn't be kept here (${store.lastSealFailure}): a USB road chosen later costs this set-up")
+            restoredState.value = false
             modeChangeLine(before, LinkMode.HOTSPOT)?.let(log)
             onChanged()
             return if (overWifi) Sent.SENT_RECONNECTING else Sent.SENT
@@ -216,19 +257,25 @@ class WifiLinkSetup(
             else -> null
         }
 
-    /** Remove the link: on the adapter when a session is up (over either road), and here in any case. */
+    /**
+     * Remove the link: on the adapter when a session is up (over either road), and here in any case. A set-up kept while USB
+     * is chosen goes too; its adapter has no link from this head unit already, so with no session that is all of it.
+     */
     suspend fun remove(): Removed {
         if (!sendingState.compareAndSet(false, true)) return Removed.ADAPTER_KEPT
         try {
+            val kept = store.current.remembered
             val s = session()?.takeIf { it.takesWifiLink }
             val status = s?.let { withContext(Dispatchers.IO) { it.wifiLink(ByteArray(0)) } }?.let(::statusOf)
             withContext(Dispatchers.IO) { store.forget() }
-            log("[WIFI] the Wi-Fi link removed here; the adapter's answer: ${status ?: if (s == null) "no session" else "none"}")
+            restoredState.value = false
+            val what = if (kept) "the set-up kept while USB was chosen" else "the Wi-Fi link"
+            log("[WIFI] $what removed here; the adapter's answer: ${status ?: if (s == null) "no session" else "none"}")
             // What the adapter said of its link before is no longer so, until its next MGMT_INFO says what it has now.
             if (status == WifiLinkProvisioning.STATUS_OK) infoState.value = null
             onChanged()
             return when {
-                s == null -> Removed.HERE_ONLY
+                s == null -> if (kept) Removed.REMOVED else Removed.HERE_ONLY
                 status == WifiLinkProvisioning.STATUS_OK -> Removed.REMOVED
                 else -> Removed.ADAPTER_KEPT
             }
@@ -237,10 +284,196 @@ class WifiLinkSetup(
         }
     }
 
+    /** What [followRoad] did. */
+    enum class Followed {
+        /** Nothing to do for the road chosen, or not over this session (tried already for this choice, or it can't). */
+        NOTHING,
+
+        /** Not yet: no session that can carry it, the adapter not named yet, or no answer or no key just now; tried again later. */
+        WAITING,
+
+        /** USB chosen: the adapter took the removal of its link, and the set-up is kept here. */
+        REMOVED,
+
+        /** Wi-Fi chosen again: the adapter took the kept set-up, and the link is set up as it was. */
+        RESENT,
+
+        /** The kept set-up can't go to this adapter (refused, no Wi-Fi link in its firmware, another adapter): forgotten. */
+        DROPPED,
+    }
+
+    /**
+     * The adapter's link follows the road chosen (the owner, 1 Dec, A3), at most once per session and choice. With a USB road
+     * chosen, a set-up kept whole here ([WifiLinkSettings.resendable]) is removed from the adapter it is for, over a session on
+     * USB: one over the Wi-Fi link stays on its road, and the next connection carries it. With Wi-Fi chosen again, the kept
+     * set-up goes back to that adapter by itself, with no dialog, over the session there is: the adapter has no link, so it is
+     * one on USB. Another adapter is neither sent the set-up nor has its link removed; one that refuses the set-up or has no
+     * Wi-Fi link drops it, and Settings asks for a set-up as before. [com.carlink.CarlinkManager] calls it at each MGMT_INFO,
+     * which names the adapter, and at each change of the road. Blocking calls run on the IO dispatcher.
+     */
+    suspend fun followRoad(): Followed {
+        val s = store.current
+        val due = due(s) ?: return Followed.NOTHING
+        // The removal waits for USB: over the Wi-Fi link it would cut the very session, which stays on its road.
+        val session = session()?.takeUnless { due == Due.REMOVAL && it.overWifi }
+        val unit = sessionUnit
+        if (session == null || unit == null) return Followed.WAITING
+        if (!claim(s.link)) return Followed.NOTHING
+        try {
+            return if (due == Due.REMOVAL) removeForUsb(s, session, unit) else sendAgain(s, session, unit)
+        } finally {
+            sendingState.value = false
+        }
+    }
+
+    /** What the road chosen asks of the adapter's link ([followRoad]). */
+    private enum class Due { REMOVAL, SET_UP_AGAIN }
+
+    /** With USB chosen, the removal of a set-up kept whole here; with Wi-Fi chosen, a kept set-up sent again; null for nothing. */
+    private fun due(s: WifiLinkSettings): Due? =
+        when {
+            !s.wifiChosen && s.setUp && s.resendable -> Due.REMOVAL
+            s.wifiChosen && s.remembered -> Due.SET_UP_AGAIN
+            else -> null
+        }
+
+    /** One try for the road [link] in this session, and no other send at once; false when either is taken already. */
+    @Synchronized
+    private fun claim(link: AdapterLink): Boolean {
+        if (triedFor == link || !sendingState.compareAndSet(false, true)) return false
+        triedFor = link
+        return true
+    }
+
+    /** USB chosen: the adapter it is for takes the removal of its link, and the set-up stays kept here. */
+    private suspend fun removeForUsb(
+        s: WifiLinkSettings,
+        session: Session,
+        unit: AdapterUnit,
+    ): Followed {
+        if (!session.takesWifiLink) return Followed.NOTHING
+        if (s.unit?.sameAs(unit) != true) {
+            log("[WIFI] USB chosen: this adapter isn't known to be the one the Wi-Fi link was set up on, so its own is left as it is")
+            return Followed.NOTHING
+        }
+        // The AP link's band to send again: the one the adapter runs and has kept, read before its word goes with the link.
+        val band = s.band?.let { keptBand(it, infoState.value) }
+        val status = withContext(Dispatchers.IO) { session.wifiLink(ByteArray(0)) }?.let(::statusOf)
+        if (status != WifiLinkProvisioning.STATUS_OK) {
+            log("[WIFI] USB chosen: the adapter's answer to removing its Wi-Fi link: ${status ?: "none"}; it keeps the link until the next connection")
+            return Followed.WAITING
+        }
+        withContext(Dispatchers.IO) { store.rememberForUsb(band) }
+        infoState.value = null
+        log("[WIFI] USB chosen: the adapter's Wi-Fi link removed (its answer 0), its ${s.mode?.code} set-up kept here to send again when Wi-Fi is chosen")
+        return Followed.REMOVED
+    }
+
+    /** Wi-Fi chosen again: the kept set-up goes back to the adapter it was removed from, or is dropped when it can't. */
+    private suspend fun sendAgain(
+        s: WifiLinkSettings,
+        session: Session,
+        unit: AdapterUnit,
+    ): Followed {
+        cannotSendAgain(s, session, unit)?.let { return drop(it) }
+        val body =
+            when (val r = withContext(Dispatchers.IO) { keptRequest(s) }) {
+                is Request.Body -> r.bytes
+                is Request.Drop -> return drop(r.why)
+                Request.NotNow -> return notNow()
+            }
+        val answer = withContext(Dispatchers.IO) { session.wifiLink(body) }?.let(WifiLinkProvisioning::answer)
+        log("[WIFI] Wi-Fi chosen: the adapter's answer to its ${s.mode?.code} set-up sent again: ${answerWords(answer?.status, session.overWifi)}")
+        return when (answer?.status) {
+            null -> Followed.WAITING
+            WifiLinkProvisioning.STATUS_OK -> {
+                withContext(Dispatchers.IO) { store.restored(answer.network) }
+                infoState.value = null
+                restoredState.value = true
+                onChanged()
+                Followed.RESENT
+            }
+            else -> drop("the adapter refused it")
+        }
+    }
+
+    /** Why the kept set-up can't go to the adapter of [session] ([unit]) at all; null when it can. */
+    private fun cannotSendAgain(
+        s: WifiLinkSettings,
+        session: Session,
+        unit: AdapterUnit,
+    ): String? =
+        when {
+            !session.takesWifiLink -> "this adapter's firmware has no Wi-Fi link"
+            s.unit?.sameAs(unit) != true -> "this isn't the adapter its link was removed from"
+            s.mode == LinkMode.HOTSPOT && infoState.value?.state == WifiLinkInfo.State.UNSUPPORTED -> "this adapter's radio can't join a hotspot"
+            else -> null
+        }
+
+    /** The request that sends a kept set-up again ([keptRequest]), or why there is none: for good, or not now. */
+    private sealed interface Request {
+        class Body(
+            val bytes: ByteArray,
+        ) : Request
+
+        class Drop(
+            val why: String,
+        ) : Request
+
+        data object NotNow : Request
+    }
+
+    /** The kept set-up's request, from the key and the hotspot's name and WPA key, or the AP link's band. Blocking: the KeyStore. */
+    private fun keptRequest(s: WifiLinkSettings): Request {
+        val key =
+            when (val o = store.openKey()) {
+                is LinkKeySealer.Opened.Key -> o.bytes
+                LinkKeySealer.Opened.Gone -> return Request.Drop("this head unit can no longer read its key")
+                LinkKeySealer.Opened.Unavailable -> return Request.NotNow
+            }
+        return when (s.mode) {
+            LinkMode.HOTSPOT ->
+                when (val p = store.psk()) {
+                    is LinkKeySealer.Opened.Key -> Request.Body(WifiLinkProvisioning.keptBody(key, s.ssid, p.bytes.toString(Charsets.US_ASCII)))
+                    LinkKeySealer.Opened.Gone -> Request.Drop("this head unit can no longer read the hotspot's key")
+                    LinkKeySealer.Opened.Unavailable -> Request.NotNow
+                }
+            LinkMode.AP -> s.band?.let { Request.Body(WifiLinkProvisioning.apBody(key, it.wire)) } ?: Request.Drop("no band is kept")
+            null -> Request.Drop("no mode is kept")
+        }
+    }
+
+    /** The kept set-up can't go to this adapter: forgotten, the road kept, and Settings asks for a set-up as before. */
+    private suspend fun drop(why: String): Followed {
+        withContext(Dispatchers.IO) { store.dropRemembered() }
+        log("[WIFI] Wi-Fi chosen: the set-up kept here isn't sent again ($why); it is forgotten, and Settings asks for a set-up")
+        return Followed.DROPPED
+    }
+
+    /** The KeyStore can't open what is kept just now: kept as it is, for the next connection. */
+    private fun notNow(): Followed {
+        log("[WIFI] Wi-Fi chosen: the set-up kept here can't be read now (the KeyStore failed): nothing sent, tried again at the next connection")
+        return Followed.WAITING
+    }
+
     /** An MGMT_ACK's status byte; null for a reply that isn't MGMT_WIFI_LINK's answer. */
     private fun statusOf(reply: ByteArray): Int? = WifiLinkProvisioning.answer(reply)?.status
 
-    private companion object {
+    internal companion object {
+        /**
+         * The AP link's band to send again ([followRoad]): the one the adapter runs by its MGMT_INFO ([info]), else the one it
+         * took at the set-up ([taken]). A band still on its trial isn't proven, so the one before it is kept: sent again with
+         * no link to try it against, a band no Wi-Fi host reaches would stay.
+         */
+        fun keptBand(
+            taken: ApBand,
+            info: WifiLinkInfo?,
+        ): ApBand {
+            if (info?.mode != WifiLinkInfo.Mode.AP) return taken
+            val running = ApBand.ofCode(info.apBand) ?: return taken
+            return if (info.bandPending) running.other else running
+        }
+
         /** An answer's status for the log line: the byte, what a non-zero one means, and the road it came over. */
         fun answerWords(
             status: Int?,

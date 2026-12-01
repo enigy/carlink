@@ -98,7 +98,10 @@ enum class ApBand(
  * picked next, whether a link key is held, and the address the adapter answered on last, which is tried first. On the AP
  * link: the band the adapter took at its set-up, the one the driver picked next, and the adapter's network name (its
  * password is kept only sealed, [WifiLinkStore.apPassword]). On the hotspot link: the hotspot the adapter was told to join
- * (its name only: the password is hashed and sent, never kept).
+ * (its name, and the WPA key hashed from its password and sent, kept only sealed: the password itself is never kept).
+ *
+ * A USB road chosen doesn't cost the set-up (the owner, 1 Dec, A3): the link is removed from the adapter, and its set-up is
+ * kept here ([remembered]) and sent to that adapter again ([unit]) when Wi-Fi is chosen ([WifiLinkSetup.followRoad]).
  */
 data class WifiLinkSettings(
     val link: AdapterLink = AdapterLink.DEFAULT,
@@ -133,9 +136,35 @@ data class WifiLinkSettings(
      * mode, and by Remove.
      */
     val pickedBand: ApBand? = null,
+    /**
+     * The hotspot's WPA key, as its set-up sent it (the hash, never the password), is kept here sealed, so the set-up can go
+     * to the adapter again ([resendable]); false on the AP link, and for a hotspot set up before 1 Dec, which kept none.
+     */
+    val pskKept: Boolean = false,
+    /**
+     * The adapter's link was removed while a USB road is chosen, and its set-up is kept here to send again once Wi-Fi is chosen
+     * (the owner, 1 Dec, A3). Meanwhile the adapter holds no link from this head unit: [setUp] is false.
+     */
+    val remembered: Boolean = false,
+    /** The adapter the set-up is for, as far as Carlink knows it ([AdapterUnit]); null when it doesn't. */
+    val unit: AdapterUnit? = null,
 ) {
-    /** The adapter took a key this head unit can still read, for its own Wi-Fi or a hotspot. */
-    val setUp: Boolean get() = keyStored && !keyUnreadable && (mode == LinkMode.AP || ssid.isNotEmpty())
+    /** The adapter took a key this head unit can still read, for its own Wi-Fi or a hotspot, and holds it now. */
+    val setUp: Boolean get() = keyStored && !keyUnreadable && !remembered && (mode == LinkMode.AP || ssid.isNotEmpty())
+
+    /**
+     * What is kept here is the whole set-up, so it can be sent again as it was: the key, and the hotspot's name and WPA key,
+     * or the AP link's band. A hotspot set up before 1 Dec kept no WPA key, and a new set-up is the way for it.
+     */
+    val resendable: Boolean
+        get() =
+            keyStored &&
+                !keyUnreadable &&
+                when (mode) {
+                    LinkMode.HOTSPOT -> ssid.isNotEmpty() && pskKept
+                    LinkMode.AP -> band != null
+                    null -> false
+                }
 
     /** The mode of the link that is set up; null with none. A set-up that names a hotspot and no mode is the hotspot link. */
     val linkedMode: LinkMode?
@@ -206,7 +235,7 @@ interface LinkKeySealer {
  * key and the adapter's Wi-Fi password are kept only sealed ([LinkKeySealer]), never in plain preferences, and are opened
  * only when Carlink connects or sends the key ([linkKey]) and when Settings shows the password ([apPassword]).
  */
-@Suppress("TooManyFunctions") // one writer per kept setting (road, the band's and the mode's picks, each mode's set-up, address, Remove), and the Keystore's reads
+@Suppress("TooManyFunctions") // one writer per kept setting (road, picks, each mode's set-up, address, a set-up kept for USB, Remove), and the Keystore's reads
 class WifiLinkStore internal constructor(
     context: Context,
     private val sealer: LinkKeySealer,
@@ -234,6 +263,9 @@ class WifiLinkStore internal constructor(
                     apPasswordKept = prefs.contains(KEY_AP_PASSWORD_SEALED),
                     pickedMode = LinkMode.fromCode(prefs.getString(KEY_PICKED_MODE, null)),
                     pickedBand = ApBand.ofCode(prefs.getString(KEY_PICKED_BAND, null)),
+                    pskKept = prefs.contains(KEY_PSK_SEALED),
+                    remembered = prefs.getBoolean(KEY_REMEMBERED, false) && prefs.contains(KEY_SEALED),
+                    unit = AdapterUnit.decode(prefs.getString(KEY_UNIT, null)),
                 )
             },
         )
@@ -308,32 +340,40 @@ class WifiLinkStore internal constructor(
         }
 
     /**
-     * The adapter took [key] and the hotspot [ssid] (the hotspot link): keep both (the key sealed). The last address and
-     * anything of the AP link (its network's name and password, its band) are forgotten, so nothing of a link the adapter no
-     * longer has is tried again or shown; the driver's picks of a mode and a band give way to this set-up. False, with nothing
-     * kept, when the Keystore couldn't seal it.
+     * The adapter took [key] and the hotspot [ssid] (the hotspot link), with [psk], the WPA key the request carried (64 hex
+     * digits; null when not to be kept): keep them, the key and the WPA key sealed, and [unit], the adapter that took them
+     * (null when not known). The last address and anything of the AP link (its network's name and password, its band) are
+     * forgotten, so nothing of a link the adapter no longer has is tried again or shown; the driver's picks of a mode and a
+     * band give way to this set-up, and a set-up kept while USB was chosen is replaced by it. False, with nothing kept, when
+     * the Keystore couldn't seal the key; a WPA key it couldn't seal is left out (the link stands, but can't be sent again).
      */
     @Synchronized
     fun setUp(
         key: ByteArray,
         ssid: String,
+        psk: String? = null,
+        unit: AdapterUnit? = null,
     ): Boolean {
         require(key.size == OcbwLink.KEY_LEN) { "a 32-byte link key" }
         val sealed = sealer.sealOrNull(key) { lastSealFailure = it } ?: return false
-        prefs
-            .edit()
-            .putString(KEY_SEALED, sealed)
-            .putString(KEY_SSID, ssid)
-            .putString(KEY_MODE, LinkMode.HOTSPOT.code)
-            .remove(KEY_BAND)
-            .remove(KEY_AP_NAME)
-            .remove(KEY_AP_PASSWORD_SEALED)
-            .remove(KEY_UNREADABLE)
-            .remove(KEY_LAST_HOST)
-            .remove(KEY_LAST_PORT)
-            .remove(KEY_PICKED_MODE)
-            .remove(KEY_PICKED_BAND)
-            .apply()
+        val sealedPsk = psk?.let { sealer.sealOrNull(it.toByteArray(Charsets.US_ASCII)) { why -> lastSealFailure = why } }
+        val edit =
+            prefs
+                .edit()
+                .putString(KEY_SEALED, sealed)
+                .putString(KEY_SSID, ssid)
+                .putString(KEY_MODE, LinkMode.HOTSPOT.code)
+                .remove(KEY_BAND)
+                .remove(KEY_AP_NAME)
+                .remove(KEY_AP_PASSWORD_SEALED)
+                .remove(KEY_UNREADABLE)
+                .remove(KEY_LAST_HOST)
+                .remove(KEY_LAST_PORT)
+                .remove(KEY_PICKED_MODE)
+                .remove(KEY_PICKED_BAND)
+                .remove(KEY_REMEMBERED)
+        if (sealedPsk != null) edit.putString(KEY_PSK_SEALED, sealedPsk) else edit.remove(KEY_PSK_SEALED)
+        edit.putOrRemove(KEY_UNIT, unit?.encode()).apply()
         state.value =
             state.value.copy(
                 ssid = ssid,
@@ -347,21 +387,26 @@ class WifiLinkStore internal constructor(
                 apPasswordKept = false,
                 pickedMode = null,
                 pickedBand = null,
+                pskKept = sealedPsk != null,
+                remembered = false,
+                unit = unit,
             )
         return true
     }
 
     /**
      * The adapter took [key] for the AP link on [band], and named its own Wi-Fi [network] (null when its answer didn't):
-     * keep the key and the network's password sealed, its name and the band plain. The last address and any hotspot are
-     * forgotten; the driver's picks of a mode and a band give way to this set-up. False, with nothing kept, when the Keystore
-     * couldn't seal either.
+     * keep the key and the network's password sealed, its name and the band plain, and [unit], the adapter that took them
+     * (null when not known). The last address and any hotspot (its WPA key too) are forgotten; the driver's picks of a mode
+     * and a band give way to this set-up, and a set-up kept while USB was chosen is replaced by it. False, with nothing kept,
+     * when the Keystore couldn't seal either.
      */
     @Synchronized
     fun setUpAp(
         key: ByteArray,
         band: ApBand,
         network: ApNetwork?,
+        unit: AdapterUnit? = null,
     ): Boolean {
         require(key.size == OcbwLink.KEY_LEN) { "a 32-byte link key" }
         val sealedKey = sealer.sealOrNull(key) { lastSealFailure = it } ?: return false
@@ -373,11 +418,14 @@ class WifiLinkStore internal constructor(
                 .putString(KEY_MODE, LinkMode.AP.code)
                 .putString(KEY_BAND, band.code)
                 .remove(KEY_SSID)
+                .remove(KEY_PSK_SEALED)
                 .remove(KEY_UNREADABLE)
                 .remove(KEY_LAST_HOST)
                 .remove(KEY_LAST_PORT)
                 .remove(KEY_PICKED_MODE)
                 .remove(KEY_PICKED_BAND)
+                .remove(KEY_REMEMBERED)
+                .putOrRemove(KEY_UNIT, unit?.encode())
         if (network != null && sealedPassword != null) {
             edit.putString(KEY_AP_NAME, network.ssid).putString(KEY_AP_PASSWORD_SEALED, sealedPassword)
         } else {
@@ -397,8 +445,92 @@ class WifiLinkStore internal constructor(
                 apPasswordKept = sealedPassword != null,
                 pickedMode = null,
                 pickedBand = null,
+                pskKept = false,
+                remembered = false,
+                unit = unit,
             )
         return true
+    }
+
+    /**
+     * The hotspot's WPA key the set-up kept ([WifiLinkSettings.pskKept]), opened to send the set-up again, or why not: none
+     * kept, or not readable for good ([LinkKeySealer.Opened.Gone]), or the KeyStore failing for now. Blocking. Never logged.
+     */
+    fun psk(): LinkKeySealer.Opened {
+        val sealed = prefs.getString(KEY_PSK_SEALED, null) ?: return LinkKeySealer.Opened.Gone
+        return runCatching { sealer.open(sealed) }.getOrElse { LinkKeySealer.Opened.Unavailable }
+    }
+
+    /**
+     * A session over the Wi-Fi link, which only an adapter holding this head unit's key can open, came from [unit]: the
+     * set-up is that adapter's (a set-up over the adapter's set-up network, or from before 1 Dec, didn't know it).
+     */
+    @Synchronized
+    fun noteUnit(unit: AdapterUnit) {
+        if (unit == state.value.unit) return
+        prefs.edit().putString(KEY_UNIT, unit.encode()).apply()
+        state.value = state.value.copy(unit = unit)
+    }
+
+    /**
+     * With a USB road chosen, the adapter took the removal of its link (the owner, 1 Dec, A3): its set-up stays kept here
+     * ([WifiLinkSettings.remembered]), to send again once Wi-Fi is chosen; on the AP link with [band], the band to send
+     * then (the one the adapter ran). The last address is forgotten.
+     */
+    @Synchronized
+    fun rememberForUsb(band: ApBand? = null) {
+        val edit =
+            prefs
+                .edit()
+                .putBoolean(KEY_REMEMBERED, true)
+                .remove(KEY_LAST_HOST)
+                .remove(KEY_LAST_PORT)
+        val ap = state.value.mode == LinkMode.AP
+        if (ap && band != null) edit.putString(KEY_BAND, band.code)
+        edit.apply()
+        state.value =
+            state.value.copy(
+                remembered = true,
+                lastHost = null,
+                lastPort = OcbwLink.PORT,
+                band = if (ap && band != null) band else state.value.band,
+            )
+    }
+
+    /**
+     * The adapter took the kept set-up again ([remembered] no more): set up as before. On the AP link its answer names its
+     * own Wi-Fi again ([network], null when it didn't), kept as a set-up keeps it; one whose password couldn't be sealed
+     * leaves the one kept before.
+     */
+    @Synchronized
+    fun restored(network: ApNetwork? = null) {
+        val edit = prefs.edit().remove(KEY_REMEMBERED)
+        var now = state.value.copy(remembered = false)
+        if (now.mode == LinkMode.AP && network != null) {
+            sealer.sealOrNull(network.password.toByteArray(Charsets.US_ASCII)) { lastSealFailure = it }?.let { sealed ->
+                edit.putString(KEY_AP_NAME, network.ssid).putString(KEY_AP_PASSWORD_SEALED, sealed)
+                now = now.copy(apName = network.ssid, apPasswordKept = true)
+            }
+        }
+        edit.apply()
+        state.value = now
+    }
+
+    /**
+     * The kept set-up can't go to the adapter again (refused, an adapter without the link, another adapter, a key this head
+     * unit can no longer read): it is forgotten as Remove forgets a link, but the road chosen stays, and its mode (and band)
+     * are the driver's picks, so Settings asks for that set-up as for a new one.
+     */
+    @Synchronized
+    fun dropRemembered() {
+        val was = state.value
+        val mode = was.pickedMode ?: was.mode
+        val band = was.pickedBand ?: was.band?.takeIf { was.mode == LinkMode.AP }
+        val edit = clearLink()
+        edit.putOrRemove(KEY_PICKED_MODE, mode?.code)
+        edit.putOrRemove(KEY_PICKED_BAND, band?.code)
+        edit.apply()
+        state.value = WifiLinkSettings(link = was.link, pickedMode = mode, pickedBand = band)
     }
 
     /**
@@ -431,10 +563,23 @@ class WifiLinkStore internal constructor(
 
     /**
      * Remove: the key, the mode, the band and the driver's picks of either, the adapter's network and password (or the
-     * hotspot) and the address go, and the connection is USB bridge again, the default.
+     * hotspot and its WPA key), a set-up kept while USB is chosen and the adapter it was for, and the address go. With Wi-Fi
+     * chosen the connection is USB bridge again, the default; a USB road chosen stays (a set-up kept while it is chosen is
+     * removed on it).
      */
     @Synchronized
     fun forget() {
+        val link = state.value.link.takeIf { it != AdapterLink.WIFI } ?: AdapterLink.DEFAULT
+        clearLink()
+            .remove(KEY_PICKED_MODE)
+            .remove(KEY_PICKED_BAND)
+            .putString(KEY_LINK, link.code)
+            .apply()
+        state.value = WifiLinkSettings(link = link)
+    }
+
+    /** An edit that removes everything of the link but the road and the driver's picks: Remove's and a dropped kept set-up's. */
+    private fun clearLink(): SharedPreferences.Editor =
         prefs
             .edit()
             .remove(KEY_SEALED)
@@ -446,12 +591,9 @@ class WifiLinkStore internal constructor(
             .remove(KEY_BAND)
             .remove(KEY_AP_NAME)
             .remove(KEY_AP_PASSWORD_SEALED)
-            .remove(KEY_PICKED_MODE)
-            .remove(KEY_PICKED_BAND)
-            .putString(KEY_LINK, AdapterLink.DEFAULT.code)
-            .apply()
-        state.value = WifiLinkSettings(link = AdapterLink.DEFAULT)
-    }
+            .remove(KEY_PSK_SEALED)
+            .remove(KEY_REMEMBERED)
+            .remove(KEY_UNIT)
 
     companion object {
         // PERSISTENCE CONTRACT: renaming any of these loses the link or the choice.
@@ -471,6 +613,15 @@ class WifiLinkStore internal constructor(
         /** The driver's band for the next AP set-up (28 Nov); [KEY_BAND] is the band the adapter took at the last one. */
         private const val KEY_PICKED_BAND = "picked_band"
 
+        /** The hotspot's WPA key as its set-up sent it, sealed (1 Dec, A3): the hash, never the password. */
+        private const val KEY_PSK_SEALED = "hotspot_psk_sealed_v1"
+
+        /** The adapter's link was removed while USB is chosen; the set-up above is kept to send again (1 Dec, A3). */
+        private const val KEY_REMEMBERED = "remembered_for_usb"
+
+        /** The adapter the set-up is for: [AdapterUnit.encode]'s hashes, never a serial or an address. */
+        private const val KEY_UNIT = "adapter_unit"
+
         @Volatile private var instance: WifiLinkStore? = null
 
         fun get(context: Context): WifiLinkStore =
@@ -479,6 +630,12 @@ class WifiLinkStore internal constructor(
             }
     }
 }
+
+/** [value] under [key], or the key removed for null. */
+private fun SharedPreferences.Editor.putOrRemove(
+    key: String,
+    value: String?,
+): SharedPreferences.Editor = if (value == null) remove(key) else putString(key, value)
 
 /**
  * [plain] sealed, or null when the Keystore couldn't, the reason handed to [failed] for the log. Its own failures are

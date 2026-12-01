@@ -80,6 +80,8 @@ data class SessionRoute(
                     settings.link == AdapterLink.USB_DIRECT -> "USB direct chosen"
                     settings.link == AdapterLink.USB_BRIDGE && route == ConnectOrder.Route.USB_BRIDGE -> return null
                     settings.link == AdapterLink.USB_BRIDGE -> "USB bridge chosen, no bridge installed"
+                    // A USB road chosen before (A3): the adapter has no link, and this session carries the set-up kept here.
+                    settings.remembered -> "Wi-Fi chosen, its set-up kept here to send again over this session"
                     else -> "Wi-Fi chosen, ${skipWords(skipped, settings.linkedMode)}"
                 }
             return "[WIFI] this session: $road ($why)"

@@ -26,7 +26,8 @@ internal object LinkModeText {
                 LinkMode.HOTSPOT ->
                     "The adapter and this head unit both join a hotspot, so the head unit keeps its internet: a phone's, the " +
                         "vehicle's own, or another device's. Turn the hotspot on, and join it in the car's Wi-Fi settings." +
-                        (if (s.hotspotLink) "" else " ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH}") +
+                        // A set-up kept for the adapter (A3) goes to it again by Carlink itself: nothing to send by hand.
+                        (if (s.hotspotLink || s.remembered) "" else " ${RouteText.HOTSPOT_JOIN_NOT_ENOUGH}") +
                         " $HOTSPOT_EXAMPLE"
                 LinkMode.AP ->
                     "This head unit joins the adapter's own Wi-Fi, the one your iPhone uses for CarPlay. No hotspot needed, but the " +

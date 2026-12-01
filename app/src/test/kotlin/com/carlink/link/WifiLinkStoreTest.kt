@@ -261,6 +261,127 @@ class WifiLinkStoreTest {
         assertFalse(store().current.keyStored)
     }
 
+    // ---- A USB road doesn't cost the set-up (the owner, 1 Dec, A3) ----
+
+    private val unit = AdapterUnit.of(mapOf("serial" to "EXAMPLE-SERIAL-1", "wifi_mac" to "02:ab:cd:00:00:01"))!!
+    private val psk = "be4cbfcacec4b51114dc535b98afb2ca9a6e97c2d6f29af8d82e2f5769b06cac"
+
+    private fun prefsText() =
+        context
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .all
+            .values
+            .map { it.toString() }
+
+    @Test
+    fun `the hotspot's WPA key the set-up sent is kept only sealed, with the adapter it went to, so it can be sent again`() {
+        val key = OcbwLink.random32()
+        store().apply {
+            setLink(AdapterLink.WIFI)
+            assertTrue(setUp(key, "example-hotspot", psk, unit))
+        }
+        val again = store()
+        assertTrue(again.current.pskKept)
+        assertTrue(again.current.resendable)
+        assertEquals(unit, again.current.unit)
+        assertEquals(psk, (again.psk() as LinkKeySealer.Opened.Key).bytes.toString(Charsets.US_ASCII))
+        assertFalse("never in plain preferences", prefsText().any { it.contains(psk) })
+        assertFalse("nor the adapter's identifiers", prefsText().any { it.contains("EXAMPLE-SERIAL-1") || it.contains("02:ab:cd") })
+        // A hotspot set up before 1 Dec kept no WPA key: it can't be sent again as it was.
+        assertTrue(store().setUp(key, "example-hotspot"))
+        assertFalse(store().current.pskKept)
+        assertFalse(store().current.resendable)
+        assertEquals(LinkKeySealer.Opened.Gone, store().psk())
+        // The AP link sends no WPA key, and its band is all it needs besides the key.
+        assertTrue(store().setUpAp(key, ApBand.GHZ_2_4, network, unit))
+        assertFalse(store().current.pskKept)
+        assertTrue(store().current.resendable)
+    }
+
+    @Test
+    fun `a set-up kept for USB survives a restart, sets nothing up meanwhile, and is set up again as it was`() {
+        val key = OcbwLink.random32()
+        val s = store()
+        s.setLink(AdapterLink.WIFI)
+        s.setUp(key, "example-hotspot", psk, unit)
+        s.rememberAddress("192.0.2.10", OcbwLink.PORT)
+        s.setLink(AdapterLink.USB_BRIDGE)
+        assertTrue("the adapter still holds it until a session removes it", s.current.setUp)
+        s.rememberForUsb()
+        val kept = store().current
+        assertTrue(kept.remembered)
+        assertFalse("the adapter has no link meanwhile", kept.setUp)
+        assertTrue("still something to remove here", kept.keyStored)
+        assertEquals(LinkMode.HOTSPOT, kept.modeChoice)
+        assertNull("an old address isn't tried for a link sent anew", kept.lastHost)
+        assertEquals("example-hotspot", kept.ssid)
+        assertArrayEquals(key, store().linkKey())
+        store().apply {
+            setLink(AdapterLink.WIFI)
+            restored()
+        }
+        val now = store().current
+        assertFalse(now.remembered)
+        assertTrue(now.wifiActive)
+        assertTrue(now.hotspotLink)
+        assertEquals(psk, (store().psk() as LinkKeySealer.Opened.Key).bytes.toString(Charsets.US_ASCII))
+    }
+
+    @Test
+    fun `the AP link kept for USB keeps the band to send again, and its answer names the network again`() {
+        val s = store()
+        s.setLink(AdapterLink.WIFI)
+        s.setUpAp(OcbwLink.random32(), ApBand.GHZ_5, network, unit)
+        s.setLink(AdapterLink.USB_DIRECT)
+        s.rememberForUsb(ApBand.GHZ_2_4)
+        assertEquals("the band the adapter ran, sent again", ApBand.GHZ_2_4, store().current.band)
+        assertTrue(store().current.resendable)
+        store().restored(ApNetwork("CarLink-0001", "other-pass"))
+        assertEquals("CarLink-0001", store().current.apName)
+        assertEquals("other-pass", store().apPassword())
+        assertTrue(store().current.apLink)
+    }
+
+    @Test
+    fun `a kept set-up that can't be sent again is forgotten, the road and its mode and band kept for a new set-up`() {
+        val s = store()
+        s.setLink(AdapterLink.WIFI)
+        s.setUpAp(OcbwLink.random32(), ApBand.GHZ_2_4, network, unit)
+        s.rememberForUsb(ApBand.GHZ_2_4)
+        s.dropRemembered()
+        val now = store().current
+        assertEquals(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP, pickedBand = ApBand.GHZ_2_4), now)
+        assertFalse(now.setUp)
+        assertNull(store().linkKey())
+        assertNull(store().apPassword())
+        val left = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys
+        assertEquals("nothing of the link is left but the road and the picks", setOf("link", "picked_mode", "picked_band"), left)
+    }
+
+    @Test
+    fun `Remove forgets a kept set-up too, and leaves a USB road as it is`() {
+        val s = store()
+        s.setLink(AdapterLink.WIFI)
+        s.setUp(OcbwLink.random32(), "example-hotspot", psk, unit)
+        s.setLink(AdapterLink.USB_DIRECT)
+        s.rememberForUsb()
+        s.forget()
+        assertEquals(WifiLinkSettings(link = AdapterLink.USB_DIRECT), store().current)
+        assertEquals(LinkKeySealer.Opened.Gone, store().psk())
+        assertEquals(setOf("link"), context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys)
+    }
+
+    @Test
+    fun `a session over the Wi-Fi link names the adapter the set-up is for, and a new set-up replaces it`() {
+        val s = store()
+        s.setUp(OcbwLink.random32(), "example-hotspot", psk)
+        assertNull("a set-up over the set-up network didn't know it", s.current.unit)
+        s.noteUnit(unit)
+        assertEquals(unit, store().current.unit)
+        s.setUpAp(s.linkKey()!!, ApBand.GHZ_2_4, null)
+        assertNull("a set-up that didn't know its adapter keeps none", store().current.unit)
+    }
+
     private companion object {
         const val PREFS = "wifi_link_store_test"
     }

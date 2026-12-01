@@ -288,4 +288,28 @@ class WifiLinkTextTest {
             WifiLinkText.APOSTROPHE_NOTE,
         )
     }
+
+    @Test
+    fun `a set-up kept while USB was chosen says Carlink sets it up again by itself, and what Remove then forgets`() {
+        // The owner, 1 Dec (A3): the adapter's link removed for USB, the set-up kept here, Wi-Fi chosen again.
+        val kept = wifi.copy(mode = LinkMode.HOTSPOT, pskKept = true, remembered = true)
+        assertEquals("Carlink sets Wi-Fi up again at the next connection — using USB.", WifiLinkText.connectionLine(kept, null))
+        assertEquals(
+            "Carlink sets Wi-Fi up again at the next connection — connected over USB (bridge).",
+            WifiLinkText.connectionLine(kept, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP)),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — Carlink sets Wi-Fi up again at the next connection",
+            RouteText.cardLine(kept, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP), bridgeInstalled = true),
+        )
+        assertFalse("nothing to send by hand", LinkModeText.modeLine(kept).contains(RouteText.HOTSPOT_JOIN_NOT_ENOUGH))
+        // On USB: the road's own line, and under Remove what it forgets.
+        assertEquals("Through the Carlink USB bridge app.", WifiLinkText.connectionLine(kept.copy(link = AdapterLink.USB_BRIDGE), null))
+        val forgets = "Carlink forgets the Wi-Fi set-up it keeps for when Wi-Fi is chosen again."
+        assertEquals(forgets, WifiLinkText.REMEMBERED_REMOVE)
+        assertEquals(forgets, WifiLinkText.removeSubtitle(kept.copy(link = AdapterLink.USB_BRIDGE), stray = false))
+        assertEquals(forgets, WifiLinkText.removeSubtitle(ap.copy(remembered = true, band = null), stray = false))
+        // Sent again and taken: the one line, then the approved words for the session on USB.
+        assertEquals("Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi.", WifiLinkText.RESTORED)
+    }
 }

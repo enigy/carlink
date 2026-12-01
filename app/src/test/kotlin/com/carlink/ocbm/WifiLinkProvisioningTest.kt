@@ -46,6 +46,22 @@ class WifiLinkProvisioningTest {
         assertFalse("the password itself is never in the request", String(sent, Charsets.ISO_8859_1).contains("example-pass"))
     }
 
+    @Test
+    fun `v1 sent again from what a set-up kept is byte for byte the request that set it up, and needs a whole WPA key`() {
+        // The owner, 1 Dec (A3): the name and the WPA key a set-up sent are what is kept, never the password.
+        val psk = WifiLinkProvisioning.wpaPsk("example-pass", "example-hotspot")
+        assertArrayEquals(WifiLinkProvisioning.body(key, "example-hotspot", "example-pass"), WifiLinkProvisioning.keptBody(key, "example-hotspot", psk))
+        assertArrayEquals(
+            "an iPhone's apostrophe, in UTF-8 as sent",
+            WifiLinkProvisioning.body(key, "Sam’s iPhone", "correct horse 9!"),
+            WifiLinkProvisioning.keptBody(key, "Sam’s iPhone", WifiLinkProvisioning.wpaPsk("correct horse 9!", "Sam’s iPhone")),
+        )
+        for (bad in listOf(psk.take(63), psk.uppercase(), "example-pass")) {
+            assertTrue(bad, runCatching { WifiLinkProvisioning.keptBody(key, "example-hotspot", bad) }.isFailure)
+        }
+        assertTrue("no name, no request", runCatching { WifiLinkProvisioning.keptBody(key, "", psk) }.isFailure)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `v1's layout refuses a name longer than a Wi-Fi network's`() {
         WifiLinkProvisioning.hotspotBody(key, ByteArray(33), ByteArray(64))
