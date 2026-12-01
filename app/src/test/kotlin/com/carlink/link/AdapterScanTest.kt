@@ -12,8 +12,8 @@ import org.junit.Test
 
 /**
  * The hotspot picker's source, the adapter's own station over MGMT_WIFI_SCAN ([AdapterScan]): nothing asked with no session,
- * and nothing sent to firmware without CAP_WIFI_SCAN; LAST when the list opens, FRESH only when asked, FORCE only for Scan
- * anyway and never while a call is on or the vehicle isn't known to be parked; while the adapter says SCANNING, LAST about
+ * and nothing sent to firmware without CAP_WIFI_SCAN; LAST when the list opens, FRESH only when asked, FORCE only for
+ * Refresh's scan anyway and never while a call is on or the vehicle isn't known to be parked; while the adapter says SCANNING, LAST about
  * once a second until the outcome, longer for a forced scan; a FORCE within 10 s of the last list answered with it at once;
  * a session that ends mid-scan is the link lost, a scan that never ends a failed one; no answer, or one not whole, no
  * answer; and the log in statuses and counts, never a name. The session is a fake fed the protocol doc's bytes (enigy/ocbm
@@ -151,7 +151,7 @@ class AdapterScanTest {
         }
 
     @Test
-    fun `Scan anyway's FORCE is answered SCANNING at once, LAST is asked until its outcome, and the log says it was forced`() =
+    fun `Refresh's FORCE is answered SCANNING at once, LAST is asked until its outcome, and the log says it was forced`() =
         runBlocking {
             val adapter = FakeSession(takesScan = true, answers = listOf(hex(SCANNING), hex(SCANNING), hex(EXAMPLE)))
             var scanning = 0
@@ -180,7 +180,7 @@ class AdapterScanTest {
     @Test
     fun `a FORCE within 10 s of the last scan's list is answered with that list at once, nothing restarted and nothing more asked`() =
         runBlocking {
-            // As built (enigy/ocbm c55b93d): FORCE takes FRESH's reuse, so a second Scan anyway restarts nothing.
+            // As built (enigy/ocbm c55b93d): FORCE takes FRESH's reuse, so a second forced Refresh restarts nothing.
             val recent = FakeSession(takesScan = true, answers = listOf(hex(EXAMPLE)))
             var scanning = 0
             val r = scanOver { recent }.force { scanning++ } as Reply.Answer

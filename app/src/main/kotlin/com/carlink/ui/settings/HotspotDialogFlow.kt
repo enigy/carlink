@@ -18,7 +18,7 @@ internal object HotspotDialogFlow {
     enum class Start { LIST, TYPED }
 
     sealed interface Step {
-        /** The networks the adapter hears: Refresh and Scan anyway are here. */
+        /** The networks the adapter hears: Refresh is here, which scans anyway where the adapter is busy. */
         data object List : Step
 
         /**

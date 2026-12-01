@@ -12,11 +12,11 @@ import com.carlink.ocbm.toHex
  * shows none. The adapter joins the name it is sent byte for byte and its WPA key is hashed over those bytes
  * ([WifiLinkProvisioning.wpaPsk]), so a picked name goes as the network has it, apostrophes and spaces included. Offered only
  * what the hotspot link can take: a UTF-8 name ([WifiLinkProvisioning.body] sends text; MGMT_WIFI_LINK takes only UTF-8),
- * with a password ([Security]). Where the adapter can't scan beside its CarPlay Wi-Fi with no link stored ([Status.BUSY_AP]:
- * a new owner's first set-up, that Wi-Fi up for as long as Carlink is connected, phone or no phone), the driver may have it
- * scan anyway, which restarts a phone's CarPlay and with none interrupts nothing ([ScanAnyway]; the owner, 30 Nov). Plain
- * Kotlin, so every rule is tested; no [toString] here shows a name, so none reaches a log by accident (no network name in
- * any log line).
+ * with a password ([Security]). Where the adapter is busy, as where it can't scan beside its CarPlay Wi-Fi with no link
+ * stored ([Status.BUSY_AP]: a new owner's first set-up, that Wi-Fi up for as long as Carlink is connected, phone or no
+ * phone), Refresh has it scan anyway, which restarts a phone's CarPlay there and with none interrupts nothing
+ * ([HotspotRefresh], [ScanAnyway]; the owner, 30 Nov and 1 Dec). Plain Kotlin, so every rule is tested; no [toString] here
+ * shows a name, so none reaches a log by accident (no network name in any log line).
  */
 object HotspotNetworks {
     /** A network's name as the adapter gives it. */
@@ -150,10 +150,13 @@ object HotspotNetworks {
     /** The log's word for the adapter's BUSY_AP, in its answer and in what the list says. */
     private const val BUSY_AP_CODE = "busy: CarPlay's Wi-Fi holds the radio, no hotspot set up"
 
-    /** What [Source.last], [Source.scan] or [Source.force] came to. */
+    /** What [Source.last], [Source.scan] or [Source.force] came to, or Refresh's forced scans ([HotspotRefresh]). */
     sealed interface Reply {
         /** The adapter says its scan runs: its outcome is asked for again. */
         val scanning: Boolean get() = this is Answer && status == Status.SCANNING
+
+        /** The adapter's scan couldn't run now: plain BUSY, or BUSY_AP. Refresh scans anyway ([HotspotRefresh]). */
+        val busy: Boolean get() = this is Answer && (status == Status.BUSY || status == Status.BUSY_AP)
 
         /** The adapter's answer: its [status], and the list it gave, [seen], heard [ageSeconds] ago at the oldest (null: no list). */
         class Answer(
@@ -187,9 +190,18 @@ object HotspotNetworks {
 
         /**
          * A forced scan Carlink didn't send, since it restarts a phone's CarPlay ([why]: a phone call is on, or the vehicle
-         * isn't known to be parked). The adapter's word is unchanged: still busy with CarPlay's Wi-Fi.
+         * isn't known to be parked). The adapter's word is unchanged: still busy.
          */
         data class Withheld(
+            val why: String,
+        ) : Reply
+
+        /**
+         * Refresh's forced scan never ran ([why], for the log): the adapter answered plain BUSY past
+         * [HotspotRefresh.Timing.boundMs], or refused FORCE outright (BUSY_AP to it, or FAILED before any SCANNING: firmware
+         * without FORCE). Not asked again by itself: the list says to reset the connection.
+         */
+        data class StillBusy(
             val why: String,
         ) : Reply
     }
@@ -197,11 +209,12 @@ object HotspotNetworks {
     /**
      * Whether the list, opened on [first] (LAST's answer), has the adapter scan once by itself (FRESH). The emulator of
      * 30 Nov: on an adapter with no link, the first open said "The adapter hears no Wi-Fi networks", and only Refresh brought
-     * out BUSY_AP and Scan anyway. Before any FRESH since it started, the adapter answers LAST with status 0 and no list
-     * (age 0xFFFF, no entry: enigy/ocbm's scan.rs, the outcome of a FRESH that never ran), and BUSY, BUSY_AP and NO_RADIO
-     * come only through LAST after a FRESH. So with no list and a status a FRESH could change (0, BUSY, FAILED), one FRESH:
-     * in the BUSY_AP state it restarts nothing and ends in 5 (Scan anyway then); elsewhere it is the scan the list needs.
-     * Nothing with a list, nor where a FRESH can't help (BUSY_AP, NO_RADIO), nor for no session or no answer; never FORCE.
+     * out BUSY_AP. Before any FRESH since it started, the adapter answers LAST with status 0 and no list (age 0xFFFF, no
+     * entry: enigy/ocbm's scan.rs, the outcome of a FRESH that never ran), and BUSY, BUSY_AP and NO_RADIO come only through
+     * LAST after a FRESH. So with no list and a status a FRESH could change (0, BUSY, FAILED), one FRESH: in the BUSY_AP
+     * state it restarts nothing and ends in 5 (Refresh then scans anyway); elsewhere it is the scan the list needs. Nothing
+     * with a list, nor where a FRESH can't help (BUSY_AP, NO_RADIO), nor for no session or no answer; never FORCE: a busy
+     * answer as the list opens waits for the driver's Refresh (the owner, 1 Dec: no CarPlay restart just for opening it).
      */
     fun freshOnOpen(first: Reply): Boolean = first is Reply.Answer && !first.hasList && first.status in FRESH_ON_OPEN
 
@@ -231,11 +244,11 @@ object HotspotNetworks {
         suspend fun scan(onScanning: () -> Unit = {}): Reply
 
         /**
-         * A forced scan (FORCE), only on the driver's Scan anyway where the adapter said [Status.BUSY_AP]: it takes CarPlay's
-         * Wi-Fi down, scans and brings it back, so a phone in CarPlay drops and reconnects, and with none nothing is
-         * interrupted; within 10 s of the last scan's list the adapter answers that list at once and restarts nothing. Its
-         * outcome as [scan]'s, waited for longer. Never sent during a phone call or while the vehicle isn't known to be parked
-         * ([Reply.Withheld]).
+         * A forced scan (FORCE), only from the driver's Refresh where the adapter said it was busy ([HotspotRefresh]): in the
+         * BUSY_AP state it takes CarPlay's Wi-Fi down, scans and brings it back, so a phone in CarPlay drops and reconnects,
+         * and with none nothing is interrupted; anywhere else it is FRESH. Within 10 s of the last scan's list the adapter
+         * answers that list at once and restarts nothing. Its outcome as [scan]'s, waited for longer. Never sent during a
+         * phone call or while the vehicle isn't known to be parked ([Reply.Withheld]).
          */
         suspend fun force(onScanning: () -> Unit = {}): Reply
     }
@@ -311,16 +324,21 @@ object HotspotNetworks {
             else -> (dbm - WEAKEST_DBM) * (SIGNAL_LEVELS - 1) / (STRONGEST_DBM - WEAKEST_DBM)
         }
 
-    /** What Refresh does in a [State]: no button; shown, waiting; LAST (the outcome of a scan already asked for); FRESH, a scan. */
+    /**
+     * What Refresh does in a [State]: no button; shown, waiting; LAST (the outcome of a scan already asked for); FRESH, a
+     * scan, forced by itself should the adapter answer busy; FORCE, the scan forced at once, the list's last answer busy
+     * ([HotspotRefresh]).
+     */
     enum class Refresh {
         NONE,
         WAIT,
         LAST,
         FRESH,
+        FORCE,
         ;
 
         /** Tapping it asks the adapter something (with a session that can be asked). */
-        val asks: Boolean get() = this == LAST || this == FRESH
+        val asks: Boolean get() = this == LAST || this == FRESH || this == FORCE
     }
 
     /** What the list says, one cause each ([code]: the log's word), and what Refresh does then ([refresh]). */
@@ -331,18 +349,29 @@ object HotspotNetworks {
         ASKING("asking", Refresh.WAIT),
         SCANNING("scanning", Refresh.WAIT),
 
-        /** The driver's forced scan under way: CarPlay's Wi-Fi is down for it, and a phone that was in CarPlay reconnects after. */
+        /**
+         * Refresh's forced scan under way, asked again while the adapter answers plain BUSY: in the BUSY_AP state CarPlay's
+         * Wi-Fi is down for it, and a phone that was in CarPlay reconnects after.
+         */
         FORCED_SCANNING("scanning, a forced scan", Refresh.WAIT),
         NO_SESSION("no session", Refresh.LAST),
         NOT_SUPPORTED("not supported", Refresh.NONE),
         NO_RADIO("no radio", Refresh.NONE),
-        BUSY("busy", Refresh.FRESH),
+
+        /** The adapter's scan can't run just now ([Status.BUSY]): Refresh scans anyway ([ScanAnyway]). */
+        BUSY("busy", Refresh.FORCE),
 
         /**
-         * The adapter can't scan beside its CarPlay Wi-Fi with no link stored ([Status.BUSY_AP]): Scan anyway is offered
-         * ([ScanAnyway]). No Refresh: a FRESH ends here again for as long as Carlink is connected, phone or no phone.
+         * The adapter can't scan beside its CarPlay Wi-Fi with no link stored ([Status.BUSY_AP]): a FRESH ends here again
+         * for as long as Carlink is connected, phone or no phone, so Refresh scans anyway ([ScanAnyway]).
          */
-        BUSY_AP(BUSY_AP_CODE, Refresh.NONE),
+        BUSY_AP(BUSY_AP_CODE, Refresh.FORCE),
+
+        /**
+         * Refresh's forced scan never ran ([Reply.StillBusy]): busy past its bound, or FORCE refused. No Refresh: the line
+         * says to reset the connection and open the list again.
+         */
+        STILL_BUSY("still busy, no forced scan ran", Refresh.NONE),
         SCAN_FAILED("scan failed", Refresh.FRESH),
         NO_ANSWER("no answer", Refresh.FRESH),
         LINK_LOST("link lost", Refresh.LAST),
@@ -352,9 +381,9 @@ object HotspotNetworks {
 
         companion object {
             /**
-             * What the list says: a scan under way ([scanning]; the driver's forced one, [forced]); no answer yet ([reply]
+             * What the list says: a scan under way ([scanning]; Refresh's forced one, [forced]); no answer yet ([reply]
              * null); else the last reply, and for the adapter's OK whether its list has entries ([listed]). A forced scan
-             * Carlink withheld leaves the adapter's word as it was: busy with CarPlay's Wi-Fi.
+             * Carlink withheld leaves the adapter's word as it was: busy (the list keeps the answer before it).
              */
             fun of(
                 reply: Reply?,
@@ -371,7 +400,8 @@ object HotspotNetworks {
                             Reply.NotSupported -> NOT_SUPPORTED
                             Reply.NoAnswer -> NO_ANSWER
                             Reply.LinkLost -> LINK_LOST
-                            is Reply.Withheld -> BUSY_AP
+                            is Reply.Withheld -> BUSY
+                            is Reply.StillBusy -> STILL_BUSY
                             is Reply.Answer -> of(reply.status, listed, forced)
                         }
                 }
@@ -393,10 +423,11 @@ object HotspotNetworks {
     }
 
     /**
-     * The list's Scan anyway (the owner, 30 Nov: "Scan anyway: CarPlay will restart (about 20 seconds)"), the forced scan, in
-     * the [State.BUSY_AP] state only: not offered; offered, its cost said beside it (with a phone in CarPlay, about 20
-     * seconds without it; with none, nothing interrupted); or not during a phone call, where CarPlay mustn't restart (the
-     * typed name stays the way). The list itself shows only parked.
+     * Refresh's scan anyway, the forced scan (the owner, 30 Nov: "Scan anyway: CarPlay will restart (about 20 seconds)";
+     * 1 Dec: Refresh overrides the busy adapter, no button of its own), where Refresh forces it ([Refresh.FORCE]: the list's
+     * last answer busy): not offered; offered, its cost said under Refresh (with a phone in CarPlay, about 20 seconds
+     * without it; with none, nothing interrupted); or not during a phone call, where CarPlay mustn't restart: Refresh waits
+     * (the typed name stays the way). The list itself shows only parked.
      */
     enum class ScanAnyway {
         NOT_OFFERED,
@@ -412,7 +443,7 @@ object HotspotNetworks {
                 callActive: Boolean,
             ): ScanAnyway =
                 when {
-                    state != State.BUSY_AP || !available -> NOT_OFFERED
+                    state.refresh != Refresh.FORCE || !available -> NOT_OFFERED
                     callActive -> NOT_DURING_CALL
                     else -> OFFERED
                 }
@@ -446,12 +477,19 @@ object HotspotNetworks {
                 Reply.NoAnswer -> "no answer Carlink could read"
                 Reply.LinkLost -> "the session ended during the scan"
                 is Reply.Withheld -> "not sent, ${reply.why}"
+                is Reply.StillBusy -> "still busy, ${reply.why}"
             }
         return "[WIFI] the adapter's networks, $asked: $said"
     }
 
-    /** Scan anyway's tap for the log, once each: whether a phone was in CarPlay, so it restarts ([phoneInCarPlay]), or none, so nothing is interrupted. */
-    fun scanAnywayLine(phoneInCarPlay: Boolean): String = "[UI_ACTION] Hotspot picker: Scan anyway (${if (phoneInCarPlay) "CarPlay restarts" else "no phone in CarPlay"})"
+    /**
+     * Refresh's forced scan for the log, once each, as its first FORCE goes (Scan anyway's line until 1 Dec): whether a phone
+     * was in CarPlay, so it restarts ([phoneInCarPlay]), or none, so nothing is interrupted.
+     */
+    fun forcedLine(phoneInCarPlay: Boolean): String = "[UI_ACTION] Hotspot picker: Refresh forced the scan (${if (phoneInCarPlay) "CarPlay restarts" else "no phone in CarPlay"})"
+
+    /** Refresh's forced scan that never ran ([Reply.StillBusy]), for the log: why. */
+    fun stillBusyLine(r: Reply.StillBusy): String = "[WIFI] Hotspot picker: still busy, no forced scan ran: ${r.why}"
 
     /** A pick's log line: whether it was the network the head unit is on or the one the adapter holds, its bands and level, never its name. */
     fun pickLine(e: Entry): String =

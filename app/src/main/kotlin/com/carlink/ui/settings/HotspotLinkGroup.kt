@@ -126,9 +126,9 @@ private fun sessionSend(
 /**
  * The hotspot's row ([HotspotPickerRow]) over the live session: the adapter's own scan ([CarlinkManager.hotspotScan]) while
  * that adapter lists networks (the dialog opens at the list; at the name to type otherwise), and whether a phone call is on,
- * so Scan anyway, which restarts a phone's CarPlay, waits: the call pane's state at once (a call ringing in), beside Settings'
- * poll ([SettingsLiveState.callActive]), which also sees a call's audio. Whether a phone is in CarPlay
- * ([SettingsLiveState.phoneInCarPlay]) sets what Scan anyway says it costs.
+ * so Refresh's scan anyway, which restarts a phone's CarPlay, waits: the call pane's state at once (a call ringing in),
+ * beside Settings' poll ([SettingsLiveState.callActive]), which also sees a call's audio. Whether a phone is in CarPlay
+ * ([SettingsLiveState.phoneInCarPlay]) sets what Refresh says scanning anyway costs.
  */
 @Suppress("LongParameterList") // the manager and Settings' state, then the row's words, its gate, the head unit's network and the dialog's
 @Composable

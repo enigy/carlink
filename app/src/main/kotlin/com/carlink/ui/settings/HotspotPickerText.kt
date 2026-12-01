@@ -1,6 +1,8 @@
 package com.carlink.ui.settings
 
 import com.carlink.link.HotspotNetworks
+import com.carlink.link.HotspotNetworks.Refresh
+import com.carlink.link.HotspotNetworks.ScanAnyway
 import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
 import com.carlink.link.WifiLinkSetup
@@ -9,9 +11,10 @@ import com.carlink.link.WifiLinkSetup
  * The words of the hotspot's dialog ([HotspotPickerRow], [NetworkPickerDialog], [NetworkStepDialog]; the owner, 30 Nov: "why
  * not just offer a wifi scan and pick the wifi name that the user wants?", the adapter's own scan as its source, and the
  * password in the dialog too): the panel's row, the list's entries, and what the list says, one cause in one line with what
- * to do; where the adapter can't scan beside its CarPlay Wi-Fi, Scan anyway with its cost beside it ([SCAN_ANYWAY],
- * [SCAN_ANYWAY_NOTE]), true whether or not a phone is in CarPlay then, and no question after its tap; the network step, its
- * fields and Send. Whatever the list can't show, the typed name is still the way ([TYPE_IT]).
+ * to do; under Refresh, what it does ([refreshNote]): where the adapter is busy it scans anyway, its cost said there
+ * ([REFRESH_ANYWAY]), true whether or not a phone is in CarPlay then, and no question after its tap; the line where the
+ * adapter stays busy all the same; the network step, its fields and Send. Whatever the list can't show, the typed name is
+ * still the way ([TYPE_IT]).
  */
 @Suppress("TooManyFunctions") // one function per line the dialog and its row say, kept together for the owner to read
 internal object HotspotPickerText {
@@ -22,8 +25,8 @@ internal object HotspotPickerText {
     const val CANCEL = "Cancel"
 
     /**
-     * The one answer where Refresh can't help (an adapter that can't list networks, or can't scan beside its CarPlay Wi-Fi
-     * for as long as Carlink is connected, Scan anyway beside it), and the answer to a send.
+     * The one answer where Refresh can't help (an adapter that can't list networks, or one still busy after Refresh's
+     * forced scan), and the answer to a send.
      */
     const val OK = "OK"
 
@@ -55,22 +58,23 @@ internal object HotspotPickerText {
     const val NOT_TEXT = "Its name isn't UTF-8 text, so Carlink can't send it."
 
     /**
-     * The list's second action where the adapter can't scan beside its CarPlay Wi-Fi ([State.BUSY_AP]; the owner, 30 Nov:
-     * "Scan anyway: CarPlay will restart (about 20 seconds)"). One tap is the forced scan, nothing asked after it (the owner,
-     * 1 Dec: "we also need to remove the second 'scan anyway' prompt. Once is enough"): its cost is said beside it.
+     * Under Refresh where the list's last answer was busy ([State.BUSY_AP] or [State.BUSY]; the owner, 1 Dec: "Can we just
+     * make the Refresh button override the 'busy' adapter?"), with a phone in CarPlay, said before the tap: Refresh scans
+     * anyway, one tap and nothing asked after it, and what it costs (enigy/ocbm c55b93d, as built: about 14 s without
+     * CarPlay after a short scan, about 20 s after a long one). Scan anyway's own button and its words went on 1 Dec.
      */
-    const val SCAN_ANYWAY = "Scan anyway"
+    const val REFRESH_ANYWAY = "Refresh scans anyway: CarPlay restarts, about 20 seconds without it."
 
     /**
-     * Beside Scan anyway, said before the tap, with a phone in CarPlay: what it costs (enigy/ocbm c55b93d, as built: about
-     * 14 s without CarPlay after a short scan, about 20 s after a long one).
+     * The same with no phone in CarPlay: the adapter's CarPlay Wi-Fi is up all the same, and its going down interrupts
+     * nothing (Scan anyway's line for it until 1 Dec, after the same start).
      */
-    const val SCAN_ANYWAY_NOTE = "CarPlay will restart: about 20 seconds without it."
+    const val REFRESH_ANYWAY_NO_PHONE = "Refresh scans anyway: no iPhone is connected, so nothing is interrupted; the scan takes a few seconds."
 
-    /** Beside Scan anyway with no phone in CarPlay: the adapter's CarPlay Wi-Fi is up all the same, and its going down interrupts nothing. */
-    const val SCAN_ANYWAY_NOTE_NO_PHONE = "No iPhone is connected, so nothing is interrupted; the scan takes a few seconds."
-
-    /** Beside Scan anyway, not offered during a phone call (CarPlay mustn't restart then): the typed name stays the way. */
+    /**
+     * Under Refresh where it would scan anyway, during a phone call (CarPlay mustn't restart then): Refresh waits, the typed
+     * name stays the way. Scan anyway's line until 1 Dec; as a row's disabled action says "While parked." elsewhere.
+     */
     const val NOT_DURING_CALL = "Not during a call."
 
     private const val NO_SESSION = "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below."
@@ -80,6 +84,9 @@ internal object HotspotPickerText {
     private const val FORCED_SCANNING = "The adapter is scanning for Wi-Fi networks; CarPlay is restarting, back in about 20 seconds."
     private const val FORCED_SCANNING_NO_PHONE = "The adapter is scanning for Wi-Fi networks; it takes a few seconds."
     private const val BUSY_AP = "The adapter can't scan while its CarPlay Wi-Fi is up and no hotspot is set up yet"
+
+    /** Refresh's forced scan never ran (the owner's words, 1 Dec): what gets the list back, or the typed name. */
+    private const val STILL_BUSY = "The adapter is still busy. Tap Reset connection, then open this list again, or type the hotspot's name below."
     private const val NONE_HEARD = "The adapter hears no Wi-Fi networks. Turn the hotspot on and tap Refresh, or type its name below."
     private const val HEARD_BEFORE = "the list shows what it heard before."
     private const val TYPE_INSTEAD = "or type the hotspot's name below."
@@ -90,16 +97,14 @@ internal object HotspotPickerText {
 
     /**
      * What the list says ([HotspotNetworks.State.of]), with what to do. [listed]: entries show under it (an answer that
-     * brought no list leaves the one before); [ageSeconds]: how old the adapter said its list was; [scanAnyway]: Scan anyway
-     * is offered beside it ([HotspotNetworks.ScanAnyway.OFFERED]), so the line names it (not during a call);
-     * [carPlayRestarts]: a phone was in CarPlay when the forced scan under way was asked for, so CarPlay is restarting (with
-     * none, the scan only takes its few seconds).
+     * brought no list leaves the one before); [ageSeconds]: how old the adapter said its list was; [carPlayRestarts]: a phone
+     * was in CarPlay when the forced scan under way was asked for, so CarPlay is restarting (with none, the scan only takes
+     * its few seconds). Where the adapter is busy, what Refresh does then is said under Refresh ([refreshNote]).
      */
     fun stateLine(
         state: State,
         listed: Boolean,
         ageSeconds: Int? = null,
-        scanAnyway: Boolean = false,
         carPlayRestarts: Boolean = true,
     ): String =
         when (state) {
@@ -109,13 +114,7 @@ internal object HotspotPickerText {
             State.NO_SESSION -> NO_SESSION
             State.NOT_SUPPORTED -> NOT_SUPPORTED
             State.NO_RADIO -> NO_RADIO
-            State.BUSY ->
-                either(
-                    listed,
-                    "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD",
-                    "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment.",
-                )
-            State.BUSY_AP -> busyApLine(listed, scanAnyway)
+            State.BUSY, State.BUSY_AP, State.STILL_BUSY -> busyLine(state, listed)
             State.SCAN_FAILED ->
                 either(
                     listed,
@@ -157,18 +156,43 @@ internal object HotspotPickerText {
     }
 
     /**
-     * [State.BUSY_AP]'s line: why the adapter can't scan, then Scan anyway or the typed name ([scanAnyway] false: only the
-     * typed name, as during a call); with a list from before ([listed]), that it shows what the adapter heard then. No
-     * Refresh: with no link stored, every scan meets that Wi-Fi for as long as Carlink is connected, phone or no phone.
+     * The busy states' lines: the adapter busy just now ([State.BUSY]), or with its CarPlay Wi-Fi and no hotspot set up
+     * ([State.BUSY_AP]), each with what Refresh does said under it ([refreshNote]); and still busy after Refresh's forced
+     * scan ([State.STILL_BUSY]), the owner's line as it is, a list from before or none. With a list from before
+     * ([listed]), that it shows what the adapter heard then.
      */
-    private fun busyApLine(
+    private fun busyLine(
+        state: State,
         listed: Boolean,
-        scanAnyway: Boolean,
     ): String =
+        when (state) {
+            State.BUSY ->
+                either(
+                    listed,
+                    "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD",
+                    "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment.",
+                )
+            State.BUSY_AP -> either(listed, "$BUSY_AP. Type the hotspot's name below.", "$BUSY_AP: $HEARD_BEFORE")
+            else -> STILL_BUSY
+        }
+
+    /**
+     * What Refresh does, said under it before the tap: where the list's last answer was busy ([ScanAnyway.OFFERED]) it
+     * scans anyway, CarPlay restarting with a phone in it ([phoneInCarPlay]) and with none nothing interrupted; during a
+     * phone call it waits ([ScanAnyway.NOT_DURING_CALL]); else, while it would scan ([canRefresh], [Refresh.FRESH]), that
+     * CarPlay may pause; null where it says nothing (no Refresh, a scan under way, the outcome of one asked for).
+     */
+    fun refreshNote(
+        state: State,
+        canRefresh: Boolean,
+        scanAnyway: ScanAnyway,
+        phoneInCarPlay: Boolean,
+    ): String? =
         when {
-            listed -> "$BUSY_AP: $HEARD_BEFORE"
-            scanAnyway -> "$BUSY_AP. Scan anyway, $TYPE_INSTEAD"
-            else -> "$BUSY_AP. Type the hotspot's name below."
+            scanAnyway == ScanAnyway.NOT_DURING_CALL -> NOT_DURING_CALL
+            scanAnyway == ScanAnyway.OFFERED -> if (phoneInCarPlay) REFRESH_ANYWAY else REFRESH_ANYWAY_NO_PHONE
+            canRefresh && state.refresh == Refresh.FRESH -> REFRESH_NOTE
+            else -> null
         }
 
     /** [State.LISTED]'s line, with how old the adapter's list is when that is a minute or more ([ago]). */

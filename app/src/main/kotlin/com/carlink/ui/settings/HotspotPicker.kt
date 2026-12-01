@@ -1,9 +1,6 @@
 package com.carlink.ui.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
@@ -24,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -35,11 +31,13 @@ import com.carlink.link.HotspotNetworks
 import com.carlink.link.HotspotNetworks.Refresh
 import com.carlink.link.HotspotNetworks.Reply
 import com.carlink.link.HotspotNetworks.ScanAnyway
+import com.carlink.link.HotspotRefresh
 import com.carlink.logging.logInfo
 import com.carlink.ocbm.WifiLinkProvisioning
 import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.OnSettingsHidden
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /*
@@ -56,14 +54,16 @@ import kotlinx.coroutines.launch
  * adapter's answer shows there, what happens next or why not, and OK closes. "Not listed? Type its name." leads to the same
  * step with the name to type, which is also where the dialog opens where the adapter can't list networks (its firmware, or no
  * session: the set-up over its set-up Wi-Fi). What the list can't show it says in one line with what to do. A session that
- * goes away mid-scan keeps the list on screen, and its outcome is asked for once the session is back. Where the adapter can't
- * scan beside its CarPlay Wi-Fi with no link stored (a new owner's first set-up; the owner, 30 Nov: "Scan anyway: CarPlay will
- * restart (about 20 seconds)"), Scan anyway is offered with its cost beside it, and its one tap has the adapter take CarPlay's
- * Wi-Fi down, scan, and bring it back (FORCE), no question after it (the owner, 1 Dec: "we also need to remove the second
- * 'scan anyway' prompt. Once is enough"): never during a phone call. With no link that Wi-Fi is up for as long as Carlink is
- * connected, phone or no phone (enigy/ocbm c55b93d, as built), so Refresh can't help there and none is offered; and its cost
- * is said as it is then: a phone in CarPlay restarts (about 20 seconds without it), with none nothing is interrupted. The
- * dialog is parked-only. No name and no password in a log line.
+ * goes away mid-scan keeps the list on screen, and its outcome is asked for once the session is back. Where the adapter is
+ * busy, as where it can't scan beside its CarPlay Wi-Fi with no link stored (a new owner's first set-up; with no link that
+ * Wi-Fi is up for as long as Carlink is connected, phone or no phone, enigy/ocbm c55b93d as built), Refresh scans anyway
+ * (the owner, 1 Dec: "I would rather supersede the existing connection and interrupt CarPlay than cause confusion to the user
+ * on why it's busy. Can we just make the Refresh button override the 'busy' adapter?"): its one tap has the adapter take
+ * CarPlay's Wi-Fi down, scan, and bring it back (FORCE), asked again by itself while the adapter stays busy for a moment
+ * ([HotspotRefresh]), no question after it, its cost said under Refresh before the tap: a phone in CarPlay restarts (about 20
+ * seconds without it), with none nothing is interrupted. A Refresh that meets a busy adapter forces the scan the same way.
+ * Never during a phone call, and never as the list opens: a busy answer then waits for the driver's Refresh. Scan anyway's
+ * own button went on 1 Dec. The dialog is parked-only. No name and no password in a log line.
  */
 
 /** A network the hotspot link can't take, dimmed in the list. */
@@ -71,9 +71,10 @@ private const val NOT_OFFERED_ALPHA = 0.5f
 
 /**
  * The list's side of the dialog: where its networks come from ([source], the adapter's own scan), whether that adapter can be
- * asked now ([available]: a session whose adapter has CAP_WIFI_SCAN), a phone call on ([callActive]: Scan anyway, which
- * restarts a phone's CarPlay, isn't offered), a phone in CarPlay now ([phoneInCarPlay]: what Scan anyway costs), and the
- * network the head unit is on ([on], marked and first; [com.carlink.link.HeadUnitWifi.currentSsid]).
+ * asked now ([available]: a session whose adapter has CAP_WIFI_SCAN), a phone call on ([callActive]: Refresh's scan anyway,
+ * which restarts a phone's CarPlay, waits), a phone in CarPlay now ([phoneInCarPlay]: what scanning anyway costs), the
+ * network the head unit is on ([on], marked and first; [com.carlink.link.HeadUnitWifi.currentSsid]), and how Refresh asks a
+ * busy adapter again ([forcing]: about once a second for 10 s; short in tests).
  */
 internal class HotspotListSide(
     val source: HotspotNetworks.Source,
@@ -81,6 +82,7 @@ internal class HotspotListSide(
     val callActive: Boolean,
     val phoneInCarPlay: Boolean,
     val on: String?,
+    val forcing: HotspotRefresh.Timing = HotspotRefresh.Timing(),
 ) {
     override fun toString(): String = "HotspotListSide(available=$available, callActive=$callActive, phoneInCarPlay=$phoneInCarPlay)"
 }
@@ -160,8 +162,8 @@ internal fun HotspotPickerRow(
 
 /**
  * What the list shows, kept for the dialog's life: Back to the list finds it as it was, nothing asked again. [reply] the
- * adapter's last answer, [heard] the last one with a list, and a scan under way ([scanning]; the driver's forced one,
- * [forced], CarPlay restarting meanwhile where a phone was in it, [restarts]).
+ * adapter's last answer, [heard] the last one with a list, and a scan under way ([scanning]; Refresh's forced one, [forced],
+ * CarPlay restarting meanwhile where a phone was in it, [restarts]).
  */
 @Stable
 private class ListState {
@@ -171,9 +173,15 @@ private class ListState {
     var forced by mutableStateOf(false)
     var restarts by mutableStateOf(true)
 
-    /** An answer: shown, a list with it kept (an answer without one leaves the one before), the scan's wait over. */
+    /** Refresh's ask under way, on the dialog's scope: one a tap. Nothing draws it, so it isn't state. */
+    var refreshing: Job? = null
+
+    /**
+     * An answer: shown, a list with it kept (an answer without one leaves the one before), the scan's wait over. A forced
+     * scan Carlink withheld ([Reply.Withheld]: a call came first) leaves the adapter's word as it was.
+     */
     fun take(r: Reply) {
-        reply = r
+        if (r !is Reply.Withheld) reply = r
         if (r is Reply.Answer && r.showsList) heard = r
         scanning = false
         if (r != Reply.LinkLost) forced = false
@@ -186,8 +194,9 @@ private class ListState {
  * password live here, across the steps: Back finds the list as it was and a name as typed; the password goes to the send and
  * is cleared, and with each network picked and each Back. The list asks the adapter only from a
  * [HotspotDialogFlow.Start.LIST] start ([list] null: there is none, the set-up over the adapter's set-up Wi-Fi): LAST at
- * once (and one FRESH when it has no list), Refresh's FRESH, Scan anyway's FORCE, and LAST once a dropped session is back;
- * all on this dialog's scope, whatever step shows.
+ * once (and one FRESH when it has no list), Refresh's FRESH or FORCE ([HotspotRefresh]), and LAST once a dropped session is
+ * back; all on this dialog's scope, whatever step shows, Refresh's asks reading the list's side as it is then ([list] now:
+ * a call that starts, a phone that leaves).
  */
 @Composable
 internal fun HotspotDialog(
@@ -205,20 +214,25 @@ internal fun HotspotDialog(
     var typed by remember { mutableStateOf(entry.nameRule(entry.kept)) }
     var password by remember { mutableStateOf("") }
     val state = remember { ListState() }
+    // The list's side as it is now, for Refresh's asks, which outlive the step that started them.
+    val liveSide by rememberUpdatedState(list)
     if (opened == HotspotDialogFlow.Start.LIST && list != null) ListUpkeep(state, list)
     val go: (HotspotDialogFlow.Step?) -> Unit = { next ->
         password = ""
         if (next == null) onClose() else step = next
     }
     when (val s = step) {
-        HotspotDialogFlow.Step.List ->
-            ListStep(state, list ?: return, scope, onClose = onClose, onTypeIt = {
+        HotspotDialogFlow.Step.List -> {
+            val side = list ?: return
+            val onRefresh: (Refresh) -> Unit = { kind -> state.refresh(kind, scope) { liveSide ?: side } }
+            ListStep(state, side, onRefresh, onClose = onClose, onTypeIt = {
                 logInfo("[UI_ACTION] Hotspot picker: not listed, its name to type", tag = "UI")
                 go(HotspotDialogFlow.typeIt())
             }) { e ->
                 logInfo(HotspotNetworks.pickLine(e), tag = "UI")
                 HotspotDialogFlow.pick(e)?.let(go)
             }
+        }
         is HotspotDialogFlow.Step.Network, is HotspotDialogFlow.Step.Sending -> {
             // One call site for both, so the step's own state (the eye, its focus) holds while the answer is awaited.
             val network = (s as? HotspotDialogFlow.Step.Sending)?.network ?: s as HotspotDialogFlow.Step.Network
@@ -259,18 +273,16 @@ private fun ListUpkeep(
 }
 
 /**
- * The list while it shows ([NetworkPickerDialog]). Scan anyway's tap sends FORCE at once, nothing asked after it (its cost is
- * said beside it, before the tap: [ScanAnywayRow]); its outcome awaited on the dialog's [scope], CarPlay restarting meanwhile
- * where a phone was in it ([HotspotListSide.phoneInCarPlay] at the tap: the phone's leaving as the AP goes down doesn't change
- * the line). Refresh sends FRESH, or LAST after a dropped session. One log line each time what the list shows changes: counts
- * and the state.
+ * The list while it shows ([NetworkPickerDialog]), Refresh's tap given to [onRefresh] with what it does as the list shows it
+ * ([HotspotNetworks.State.refresh]). Where Refresh would scan anyway, it waits during a phone call, "Not during a call."
+ * under it. One log line each time what the list shows changes: counts and the state.
  */
-@Suppress("LongParameterList") // the list's state, its side and scope, and the list's three ways out
+@Suppress("LongParameterList") // the list's state, its side and Refresh, and the list's three ways out
 @Composable
 private fun ListStep(
     state: ListState,
     list: HotspotListSide,
-    scope: CoroutineScope,
+    onRefresh: (Refresh) -> Unit,
     onClose: () -> Unit,
     onTypeIt: () -> Unit,
     onPick: (HotspotNetworks.Entry) -> Unit,
@@ -280,30 +292,60 @@ private fun ListStep(
     val scanAnyway = ScanAnyway.of(shown, list.available, list.callActive)
     val line = HotspotNetworks.logLine(entries, shown).takeIf { shown != HotspotNetworks.State.ASKING }
     LaunchedEffect(line) { line?.let { logInfo(it, tag = "UI") } }
-    val fresh = shown.refresh == Refresh.FRESH
-    val view = PickerView(shown, entries, state.heard?.ageSeconds, list.available && shown.refresh.asks, scanAnyway, list.phoneInCarPlay, state.restarts)
-    val onScanAnyway = {
-        // One FORCE and one log line per tap: a second tap before the list redraws (a slow frame) finds the scan under way.
-        if (!state.scanning) {
-            logInfo(HotspotNetworks.scanAnywayLine(list.phoneInCarPlay), tag = "UI")
-            state.forced = true
-            state.restarts = list.phoneInCarPlay
-            state.scanning = true
-            scope.launch { state.take(list.source.force { state.scanning = true }) }
+    val canRefresh = list.available && shown.refresh.asks && scanAnyway != ScanAnyway.NOT_DURING_CALL
+    val view = PickerView(shown, entries, state.heard?.ageSeconds, canRefresh, scanAnyway, list.phoneInCarPlay, state.restarts)
+    NetworkPickerDialog(view, onPick, onClose, onTypeIt = onTypeIt) { onRefresh(shown.refresh) }
+}
+
+/**
+ * Refresh's tap ([kind]: what it does as the list showed it), on the dialog's [scope], so a step shown meanwhile doesn't cut
+ * it: LAST after a dropped session; else [HotspotRefresh], a FRESH that forces the scan by itself should the adapter answer
+ * busy, or ([Refresh.FORCE]: the list's last answer busy) the FORCE at once, asked again while the adapter stays busy for a
+ * moment. Its first FORCE logs once ([HotspotNetworks.forcedLine]) and the list says the forced scan runs from then, CarPlay
+ * restarting where a phone was in it as it went (the phone's leaving as the AP goes down doesn't change the line). [live]:
+ * the list's side as it is now, a call or a phone that came or went since the tap. One ask a tap: a second tap before the
+ * list redraws (a slow frame) finds the first under way, and sends and logs nothing.
+ */
+private fun ListState.refresh(
+    kind: Refresh,
+    scope: CoroutineScope,
+    live: () -> HotspotListSide,
+) {
+    if (!kind.asks || refreshing?.isActive == true) return
+    val side = live()
+    val what =
+        when (kind) {
+            Refresh.LAST -> "its last look"
+            Refresh.FORCE -> "the adapter busy, so a forced scan"
+            else -> "a scan by the adapter"
         }
+    logInfo("[UI_ACTION] Hotspot picker: Refresh ($what)", tag = "UI")
+    if (kind == Refresh.LAST) {
+        reply = null
+        refreshing = scope.launch { take(side.source.last { scanning = true }) }
+        return
     }
-    NetworkPickerDialog(view, onPick, onClose, onScanAnyway = onScanAnyway, onTypeIt = onTypeIt) {
-        logInfo("[UI_ACTION] Hotspot picker: Refresh (${if (fresh) "a scan by the adapter" else "its last look"})", tag = "UI")
-        if (fresh) state.scanning = true else state.reply = null
-        scope.launch { state.take(if (fresh) list.source.scan { state.scanning = true } else list.source.last { state.scanning = true }) }
-    }
+    scanning = true
+    val asks = HotspotRefresh(side.source, side.forcing) { logInfo(it, tag = "UI") }
+    refreshing =
+        scope.launch {
+            val r =
+                asks.refresh(kind == Refresh.FORCE, callActive = { live().callActive }, onScanning = { scanning = true }) {
+                    val phone = live().phoneInCarPlay
+                    logInfo(HotspotNetworks.forcedLine(phone), tag = "UI")
+                    forced = true
+                    restarts = phone
+                    scanning = true
+                }
+            take(r)
+        }
 }
 
 /**
  * The list's first answer as it opens: LAST, and with no list at all one scan of the adapter's own ([HotspotNetworks.freshOnOpen]),
- * so the first open shows the list, or the adapter's real word (BUSY_AP, Scan anyway beside it), never "hears no networks"
- * for an adapter that hasn't looked. Not while [callActive]: a scan pauses CarPlay for its seconds, and Refresh stays the
- * driver's own. [onScanning] as the adapter scans. Never FORCE.
+ * so the first open shows the list, or the adapter's real word (busy: Refresh scans anyway, said under it), never "hears no
+ * networks" for an adapter that hasn't looked. Not while [callActive]: a scan pauses CarPlay for its seconds, and Refresh
+ * stays the driver's own. [onScanning] as the adapter scans. Never FORCE: no CarPlay restart just for opening the list.
  */
 private suspend fun HotspotNetworks.Source.opening(
     callActive: () -> Boolean,
@@ -317,10 +359,10 @@ private suspend fun HotspotNetworks.Source.opening(
 }
 
 /**
- * What the list shows: its [state] and [entries], how old the adapter's list is ([ageSeconds]), whether Refresh is live,
- * Scan anyway ([scanAnyway]: offered, not during a call, or not offered) and what it costs now ([phoneInCarPlay]: a phone is
- * in CarPlay, which it restarts), and whether the forced scan under way restarts CarPlay ([carPlayRestarts]: a phone was in
- * CarPlay when it was asked for).
+ * What the list shows: its [state] and [entries], how old the adapter's list is ([ageSeconds]), whether Refresh is live
+ * ([canRefresh]), whether it scans anyway ([scanAnyway]: offered, not during a call, or not where the adapter isn't busy)
+ * and what that costs now ([phoneInCarPlay]: a phone is in CarPlay, which it restarts), and whether the forced scan under
+ * way restarts CarPlay ([carPlayRestarts]: a phone was in CarPlay when it was asked for).
  */
 internal data class PickerView(
     val state: HotspotNetworks.State,
@@ -335,31 +377,23 @@ internal data class PickerView(
 /**
  * The list as a dialog ([CarlinkDialog]): what it says over the networks ([view], in order), a row each to tap; one the
  * hotspot link can't take is dimmed, says why, and takes no tap. Under them, "Not listed? Type its name." ([onTypeIt]), the
- * way for a hotspot the list doesn't show. Cancel and Refresh ([onRefresh]), with the note that a scan may pause CarPlay; OK
- * alone where Refresh can't help (no station, firmware without the scan, or the adapter's CarPlay Wi-Fi up with no link
- * stored), there with Scan anyway ([onScanAnyway]: the forced scan, at once) and its cost beside it ([ScanAnywayRow]).
+ * way for a hotspot the list doesn't show. Cancel and Refresh ([onRefresh]), with what Refresh does said under the line
+ * ([HotspotPickerText.refreshNote]): a scan that may pause CarPlay, or where the adapter is busy a scan anyway and what it
+ * costs (during a call Refresh waits, and says why); OK alone where Refresh can't help (no station, firmware without the
+ * scan, or the adapter still busy after Refresh's forced scan).
  */
-@Suppress("LongParameterList") // what the list shows, then its five ways on
 @Composable
 internal fun NetworkPickerDialog(
     view: PickerView,
     onPick: (HotspotNetworks.Entry) -> Unit,
     onClose: () -> Unit,
-    onScanAnyway: () -> Unit,
     onTypeIt: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val refreshShown = view.state.refresh != Refresh.NONE
     CarlinkDialog(
         title = HotspotPickerText.DIALOG_TITLE,
-        text =
-            HotspotPickerText.stateLine(
-                view.state,
-                view.entries.isNotEmpty(),
-                view.ageSeconds,
-                scanAnyway = view.scanAnyway == ScanAnyway.OFFERED,
-                carPlayRestarts = view.carPlayRestarts,
-            ),
+        text = HotspotPickerText.stateLine(view.state, view.entries.isNotEmpty(), view.ageSeconds, carPlayRestarts = view.carPlayRestarts),
         confirmLabel = if (refreshShown) HotspotPickerText.REFRESH else HotspotPickerText.OK,
         onConfirm = if (refreshShown) onRefresh else onClose,
         onDismiss = onClose,
@@ -367,15 +401,13 @@ internal fun NetworkPickerDialog(
         dismissLabel = if (refreshShown) HotspotPickerText.CANCEL else null,
         confirmEnabled = !refreshShown || view.canRefresh,
     ) {
-        when {
-            view.scanAnyway != ScanAnyway.NOT_OFFERED -> ScanAnywayRow(view.scanAnyway, view.phoneInCarPlay, onScanAnyway)
-            view.canRefresh && view.state.refresh == Refresh.FRESH ->
-                Text(
-                    HotspotPickerText.REFRESH_NOTE,
-                    style = SettingsStyle.RowSubtitle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
+        HotspotPickerText.refreshNote(view.state, view.canRefresh, view.scanAnyway, view.phoneInCarPlay)?.let {
+            Text(
+                it,
+                style = SettingsStyle.RowSubtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp),
+            )
         }
         SettingsGroup(modifier = Modifier.padding(top = 24.dp)) {
             view.entries.forEach { e ->
@@ -388,39 +420,6 @@ internal fun NetworkPickerDialog(
                 modifier = Modifier.clickable(role = Role.Button, onClick = onTypeIt),
             )
         }
-    }
-}
-
-/**
- * Scan anyway, with what it costs beside it, read before the tap: with a phone in CarPlay ([phoneInCarPlay]), CarPlay
- * restarts ([HotspotPickerText.SCAN_ANYWAY_NOTE]); with none, nothing is interrupted
- * ([HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE]). The one place the cost is said: the tap starts the forced scan, nothing
- * asked after it (the owner, 1 Dec: "Once is enough"). During a phone call the button waits, and the line says why
- * ([HotspotPickerText.NOT_DURING_CALL]): as a row's disabled action says "While parked." elsewhere in Settings.
- */
-@Composable
-private fun ScanAnywayRow(
-    scanAnyway: ScanAnyway,
-    phoneInCarPlay: Boolean,
-    onScanAnyway: () -> Unit,
-) {
-    val offered = scanAnyway == ScanAnyway.OFFERED
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        Text(
-            when {
-                !offered -> HotspotPickerText.NOT_DURING_CALL
-                phoneInCarPlay -> HotspotPickerText.SCAN_ANYWAY_NOTE
-                else -> HotspotPickerText.SCAN_ANYWAY_NOTE_NO_PHONE
-            },
-            style = SettingsStyle.RowSubtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        RowAction(HotspotPickerText.SCAN_ANYWAY, onClick = onScanAnyway, enabled = offered)
     }
 }
 

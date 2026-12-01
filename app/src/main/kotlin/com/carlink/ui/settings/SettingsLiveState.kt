@@ -117,12 +117,13 @@ internal class SettingsLiveState(
     /** The live session's adapter lists the Wi-Fi networks it hears, for the hotspot picker; null with no session to ask. */
     var hotspotScanSupported by mutableStateOf<Boolean?>(null)
 
-    /** A phone call is on ([CarlinkManager.phoneCallActive]): the hotspot picker's Scan anyway, which restarts a phone's CarPlay, waits. */
+    /** A phone call is on ([CarlinkManager.phoneCallActive]): the hotspot picker's scan anyway, which restarts a phone's CarPlay, waits. */
     var callActive by mutableStateOf(false)
 
     /**
-     * A phone is in CarPlay on the adapter ([CarlinkManager.phoneInCarPlay]): the hotspot picker's Scan anyway says CarPlay
-     * restarts, and with none that nothing is interrupted. True until the first poll: saying CarPlay restarts is the safe side.
+     * A phone is in CarPlay on the adapter ([CarlinkManager.phoneInCarPlay]): the hotspot picker's Refresh says scanning
+     * anyway restarts CarPlay, and with none that nothing is interrupted. True until the first poll: saying CarPlay restarts
+     * is the safe side.
      */
     var phoneInCarPlay by mutableStateOf(true)
 

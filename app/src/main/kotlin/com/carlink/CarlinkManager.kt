@@ -1009,14 +1009,14 @@ class CarlinkManager(
 
     /**
      * A phone call is on: iOS reports one, ringing, dialling, connecting, active or held (the call pane's state, the
-     * `[CALL_STATE]` records), or the call's audio is up (the display-off logic's `call=`). The hotspot picker's Scan
-     * anyway, which restarts a phone's CarPlay, waits for it to end.
+     * `[CALL_STATE]` records), or the call's audio is up (the display-off logic's `call=`). The hotspot picker's scan
+     * anyway (Refresh's forced scan), which restarts a phone's CarPlay, waits for it to end.
      */
     val phoneCallActive: Boolean get() = callActive() || callPresentationState.value != CallRoster.Presentation.None
 
     /**
      * A phone is in CarPlay on the adapter, or on its way in: the adapter names a projection (CT_PROJ_MODE) or says a phone
-     * is on it (SEV_PHONE_PRESENT). The hotspot picker's Scan anyway restarts that phone's CarPlay. With none it interrupts
+     * is on it (SEV_PHONE_PRESENT). The hotspot picker's scan anyway restarts that phone's CarPlay. With none it interrupts
      * nothing: with no link stored, the adapter's CarPlay Wi-Fi is up for as long as Carlink is connected, phone or no phone
      * (enigy/ocbm c55b93d), and only goes down and back for the scan.
      */
@@ -1024,8 +1024,8 @@ class CarlinkManager(
 
     /**
      * Why the hotspot picker's forced scan (MGMT_WIFI_SCAN FORCE), which takes CarPlay's Wi-Fi down and so restarts a phone's
-     * CarPlay, mustn't go to the adapter now; null when it may. The picker offers it only parked and with no call; this is
-     * asked again as it is sent ([AdapterScan.force]).
+     * CarPlay, mustn't go to the adapter now; null when it may. The picker's Refresh forces a scan only parked and with no
+     * call; this is asked again as each FORCE is sent ([AdapterScan.force]), Refresh's asks again while busy included.
      */
     private fun forcedScanWithheld(): String? =
         when {
