@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NetworkWifi
 import androidx.compose.material.icons.filled.SignalWifiConnectedNoInternet4
 import androidx.compose.material.icons.filled.Wifi
@@ -48,7 +47,6 @@ import com.carlink.link.WifiLinkSetup
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
 import com.carlink.ui.components.CarlinkDialog
-import com.carlink.ui.components.DialogWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -84,7 +82,6 @@ internal fun WifiLinkGroup(
     var outcome by remember { mutableStateOf<String?>(null) }
     // The kept set-up sent again by Carlink itself, Wi-Fi chosen again (A3): its one line, as a set-up's outcome shows.
     val shown = WifiLinkText.setUpOutcome(outcome, restored, settings)
-    var askRemove by remember { mutableStateOf(false) }
     val polling = live.box.adapterConnected && settings.wifiChosen
     LaunchedEffect(polling) {
         while (polling) {
@@ -121,14 +118,8 @@ internal fun WifiLinkGroup(
                 null -> Unit
             }
         }
-        if (settings.keyStored || stray) {
-            GroupDivider()
-            SettingRow(title = WifiLinkText.REMOVE_TITLE, subtitle = WifiLinkText.removeSubtitle(settings, stray), icon = Icons.Default.LinkOff) {
-                RowAction("Remove", enabled = !busy, weight = ActionWeight.CAUTION, onClick = { askRemove = true })
-            }
-        }
+        RemoveSection(carlinkManager, settings, stray, busy, live.bridgeInstalled) { outcome = null }
     }
-    if (askRemove) RemoveDialog(carlinkManager, settings, live.bridgeInstalled, stray, onDone = { askRemove = false }) { outcome = it }
 }
 
 /**
@@ -406,42 +397,6 @@ internal fun SetupCodeDialog(
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
         )
     }
-}
-
-/** Remove's question: the link set up here, or ([stray]) the one the adapter still has with no key here. */
-@Suppress("LongParameterList") // the manager, what is removed, and the dialog's two ends
-@Composable
-private fun RemoveDialog(
-    carlinkManager: CarlinkManager,
-    settings: WifiLinkSettings,
-    bridgeInstalled: Boolean,
-    stray: Boolean,
-    onDone: () -> Unit,
-    onOutcome: (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    CarlinkDialog(
-        title = WifiLinkText.REMOVE_DIALOG_TITLE,
-        text =
-            when {
-                stray -> WifiLinkText.STRAY_REMOVE_DIALOG
-                settings.remembered -> WifiLinkText.REMEMBERED_REMOVE
-                settings.mode == LinkMode.AP -> ApLinkText.removeDialogText(settings, bridgeInstalled)
-                else -> WifiLinkText.removeDialogText(settings.ssid, bridgeInstalled)
-            },
-        confirmLabel = "Remove",
-        weight = DialogWeight.CAUTION,
-        icon = Icons.Default.LinkOff,
-        onConfirm = {
-            onDone()
-            scope.launch {
-                val removed = carlinkManager.wifiSetup.remove()
-                onOutcome(WifiLinkText.removedLine(removed))
-                logInfo("[UI_ACTION] Wi-Fi link removed: $removed", tag = "UI")
-            }
-        },
-        onDismiss = onDone,
-    )
 }
 
 @Composable

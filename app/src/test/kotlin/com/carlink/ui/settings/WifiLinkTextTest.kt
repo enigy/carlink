@@ -290,6 +290,20 @@ class WifiLinkTextTest {
     }
 
     @Test
+    fun `there is something to remove only with a link held here, set up or kept for USB, or one the adapter has with no key here`() {
+        // The owner, 1 Dec (A4): with none of these Remove is greyed out.
+        assertFalse(WifiLinkText.removable(WifiLinkSettings(link = AdapterLink.WIFI), stray = false))
+        assertFalse(WifiLinkText.removable(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), stray = false))
+        assertTrue(WifiLinkText.removable(wifi, stray = false))
+        assertTrue("a key this head unit can't read is still held here", WifiLinkText.removable(wifi.copy(keyUnreadable = true), stray = false))
+        assertTrue(WifiLinkText.removable(ap.copy(link = AdapterLink.USB_BRIDGE, remembered = true), stray = false))
+        assertTrue(WifiLinkText.removable(WifiLinkSettings(), stray = true))
+        // Greyed out, it says what Remove does in the mode chosen.
+        assertEquals(ApLinkText.REMOVE_SUBTITLE, WifiLinkText.removeSubtitle(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), stray = false))
+        assertEquals(WifiLinkText.REMOVE_SUBTITLE, WifiLinkText.removeSubtitle(WifiLinkSettings(link = AdapterLink.WIFI), stray = false))
+    }
+
+    @Test
     fun `a set-up kept while USB was chosen says Carlink sets it up again by itself, and what Remove then forgets`() {
         // The owner, 1 Dec (A3): the adapter's link removed for USB, the set-up kept here, Wi-Fi chosen again.
         val kept = wifi.copy(mode = LinkMode.HOTSPOT, pskKept = true, remembered = true)

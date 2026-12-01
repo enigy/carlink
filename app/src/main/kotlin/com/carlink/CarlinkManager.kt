@@ -957,6 +957,12 @@ class CarlinkManager(
         if (link == AdapterLink.WIFI) beginWifiChance(WifiChance.Trigger.CHOSEN)
     }
 
+    /**
+     * Settings' Remove of the Wi-Fi link ([WifiLinkSetup.remove]), on this manager's scope: the question closing, or Settings
+     * closing with the session a Remove over Wi-Fi ends, can't cut it before it forgets (the owner, 1 Dec, A4).
+     */
+    suspend fun removeWifiLink(): WifiLinkSetup.Removed = detached("the Wi-Fi link's removal") { wifiSetup.remove() }
+
     /** Android's own USB prompt, for USB direct. */
     private val directUsbPermission by lazy { DirectUsbPermission(context) }
 

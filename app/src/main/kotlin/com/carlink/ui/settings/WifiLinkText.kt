@@ -29,6 +29,7 @@ internal object WifiLinkText {
     const val BRIDGE_MISSING = "Without the USB bridge, the cluster and HUD show no turn icons."
     const val KEY_UNREADABLE = "This head unit can no longer read its Wi-Fi key. Send the hotspot again."
     const val REMOVE_TITLE = "Remove the Wi-Fi link"
+    const val REMOVE_ACTION = "Remove"
     const val REMOVE_SUBTITLE = "The adapter stops joining the hotspot, and Carlink uses USB."
     const val REMOVE_DIALOG_TITLE = "Remove the Wi-Fi link?"
 
@@ -304,8 +305,17 @@ internal object WifiLinkText {
     ): Boolean = !s.keyStored && info?.holdsLink == true
 
     /**
+     * There is something for Remove to remove (the owner, 1 Dec, A4): a link this head unit holds, set up or kept for USB
+     * (a key here, readable or not), or ([stray]) one the adapter still has with no key here. Without, Remove is greyed out.
+     */
+    fun removable(
+        s: WifiLinkSettings,
+        stray: Boolean,
+    ): Boolean = s.keyStored || stray
+
+    /**
      * Under Remove: the link set up here, of its mode, the set-up kept here while the adapter has none (A3), or ([stray]) the
-     * one the adapter still has with no key here.
+     * one the adapter still has with no key here; with nothing to remove, what Remove does in the mode chosen.
      */
     fun removeSubtitle(
         s: WifiLinkSettings,
@@ -314,7 +324,7 @@ internal object WifiLinkText {
         when {
             stray -> STRAY_LINK
             s.remembered -> REMEMBERED_REMOVE
-            s.mode == LinkMode.AP -> ApLinkText.REMOVE_SUBTITLE
+            (s.mode ?: s.modeChoice) == LinkMode.AP -> ApLinkText.REMOVE_SUBTITLE
             else -> REMOVE_SUBTITLE
         }
 
