@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +43,10 @@ import kotlinx.coroutines.launch
  * wants?", and then "why not scan using the Adapter itself? We don't need to ask for any additional permissions and we have
  * more control over it"), in the hotspot link's set-up only ([HotspotSetUp]; the adapter's own Wi-Fi is named by the
  * adapter). Choose opens the Wi-Fi networks the adapter's station hears ([HotspotNetworks.Source], MGMT_WIFI_SCAN): at once
- * what it knows (LAST), and a scan only on Refresh (FRESH), since that takes its one radio off CarPlay's channel for a few
- * seconds. The network the head unit is on comes first, when Android already lets Carlink read its name; nothing is asked of
+ * what it knows (LAST), and a scan (FRESH) on Refresh, since that takes its one radio off CarPlay's channel for a few
+ * seconds, or once by itself when LAST has no list at all, as on an adapter that hasn't scanned since it started (the
+ * emulator, 30 Nov: "hears no Wi-Fi networks" until a Refresh; [HotspotNetworks.freshOnOpen]), not during a call. The
+ * network the head unit is on comes first, when Android already lets Carlink read its name; nothing is asked of
  * Android for the list. A tap puts the network's name in the name field exactly as the network has it. What the list can't
  * show it says in one line with what to do, and the typed name stays the way: the set-up never waits on the list. A
  * session that goes away mid-scan keeps the list on screen, and its outcome is asked for once the session is back. Where
@@ -121,8 +124,9 @@ internal data class PickerView(
 )
 
 /**
- * The list while it shows: LAST at once, and while the adapter scans, its outcome; Refresh, FRESH and its outcome (LAST
- * after a dropped session); Scan anyway, once its question is answered yes, FORCE and its outcome, CarPlay restarting
+ * The list while it shows: LAST at once, and while the adapter scans, its outcome; with no list at all, one FRESH of its own
+ * and its outcome ([opening]); Refresh, FRESH and its outcome (LAST after a dropped session); Scan anyway, once its
+ * question is answered yes, FORCE and its outcome, CarPlay restarting
  * meanwhile when a phone was in it ([phoneInCarPlay] at the yes: the phone's leaving as the AP goes down doesn't change the
  * line). An answer without a list leaves the one before on screen. Back on the adapter after the session went away, LAST
  * again. Closing the list stops the asking (a forced scan under way goes on, and CarPlay comes back by itself).
@@ -157,7 +161,8 @@ private fun NetworkPicker(
     val entries = remember(heard, on) { heard?.let { HotspotNetworks.entries(it.seen, on) }.orEmpty() }
     val state = HotspotNetworks.State.of(reply, scanning, listed = entries.isNotEmpty(), forced)
     val scanAnyway = ScanAnyway.of(state, available, callActive)
-    LaunchedEffect(source) { take(source.last { scanning = true }) }
+    val callNow by rememberUpdatedState(callActive)
+    LaunchedEffect(source) { take(source.opening({ callNow }) { scanning = true }) }
     // Back on the adapter after the session went away (a scan can drop a Wi-Fi link): the scan's outcome is asked for.
     LaunchedEffect(available) {
         if (!available || state.refresh != Refresh.LAST) return@LaunchedEffect
@@ -187,6 +192,23 @@ private fun NetworkPicker(
             scope.launch { take(if (fresh) source.scan { scanning = true } else source.last { scanning = true }) }
         }
     }
+}
+
+/**
+ * The list's first answer as it opens: LAST, and with no list at all one scan of the adapter's own ([HotspotNetworks.freshOnOpen]),
+ * so the first open shows the list, or the adapter's real word (BUSY_AP, Scan anyway beside it), never "hears no networks"
+ * for an adapter that hasn't looked. Not while [callActive]: a scan pauses CarPlay for its seconds, and Refresh stays the
+ * driver's own. [onScanning] as the adapter scans. Never FORCE.
+ */
+private suspend fun HotspotNetworks.Source.opening(
+    callActive: () -> Boolean,
+    onScanning: () -> Unit,
+): Reply {
+    val first = last(onScanning)
+    if (!HotspotNetworks.freshOnOpen(first) || callActive()) return first
+    logInfo(HotspotNetworks.SCAN_ON_OPEN_LINE, tag = "UI")
+    onScanning()
+    return scan(onScanning)
 }
 
 /**

@@ -194,6 +194,19 @@ object HotspotNetworks {
         ) : Reply
     }
 
+    /**
+     * Whether the list, opened on [first] (LAST's answer), has the adapter scan once by itself (FRESH). The emulator of
+     * 30 Nov: on an adapter with no link, the first open said "The adapter hears no Wi-Fi networks", and only Refresh brought
+     * out BUSY_AP and Scan anyway. Before any FRESH since it started, the adapter answers LAST with status 0 and no list
+     * (age 0xFFFF, no entry: enigy/ocbm's scan.rs, the outcome of a FRESH that never ran), and BUSY, BUSY_AP and NO_RADIO
+     * come only through LAST after a FRESH. So with no list and a status a FRESH could change (0, BUSY, FAILED), one FRESH:
+     * in the BUSY_AP state it restarts nothing and ends in 5 (Scan anyway then); elsewhere it is the scan the list needs.
+     * Nothing with a list, nor where a FRESH can't help (BUSY_AP, NO_RADIO), nor for no session or no answer; never FORCE.
+     */
+    fun freshOnOpen(first: Reply): Boolean = first is Reply.Answer && !first.hasList && first.status in FRESH_ON_OPEN
+
+    private val FRESH_ON_OPEN = setOf(Status.OK, Status.BUSY, Status.FAILED)
+
     /** The adapter's answer ([WifiScan.answer]) as the list takes it; a hidden name (none should come) left out. */
     fun replyOf(a: WifiScan.Answer): Reply.Answer =
         Reply.Answer(
@@ -405,6 +418,9 @@ object HotspotNetworks {
                 }
         }
     }
+
+    /** The log's line as the list opens with no list and has the adapter scan by itself ([freshOnOpen]). */
+    const val SCAN_ON_OPEN_LINE = "[WIFI] Hotspot picker: no list yet, so a scan by the adapter as the list opens"
 
     /** The list's log line, each time it changes: counts and the state, never a name. */
     fun logLine(

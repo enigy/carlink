@@ -83,6 +83,9 @@ class HotspotPickerTest {
     /** The adapter's answer where CarPlay's access point holds the radio and no link is stored. */
     private val busyAp = Reply.Answer(Status.BUSY_AP, emptyList(), null)
 
+    /** LAST from an adapter that hasn't scanned since it started: 0 and no list (age 0xFFFF). */
+    private val neverScanned = Reply.Answer(Status.OK, emptyList(), null)
+
     private fun heard(vararg seen: Seen) = Reply.Answer(Status.OK, seen.toList(), 3)
 
     private fun text(
@@ -244,6 +247,55 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
         assertEquals(0, source.forces)
         assertEquals(0, source.scans)
+    }
+
+    @Test
+    fun `an adapter that hasn't scanned yet - the first open has it scan once, which leads straight to Scan anyway, never FORCE`() {
+        // The emulator, 30 Nov: a no-link adapter's first LAST (0, no list) read as "hears no Wi-Fi networks"; only Refresh
+        // brought out BUSY_AP and Scan anyway. Now the open's own FRESH does, with nothing of "hears no networks" on the way.
+        val source = FakeSource(listOf(neverScanned))
+        show(source)
+        open()
+        waitForText(HotspotPickerText.stateLine(State.SCANNING, listed = false))
+        assertEquals("one FRESH, by itself", 1, source.scans)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.NONE_HEARD, listed = false)).assertDoesNotExist()
+        source.scanDone.complete(busyAp)
+        waitForText(busyApLine())
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_NOTE).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsEnabled()
+        compose.onNodeWithText(HotspotPickerText.OK).assertIsEnabled()
+        assertEquals("nothing forced by opening the list", 0, source.forces)
+        assertEquals(1, source.lastsAsked)
+        assertEquals(1, source.scans)
+    }
+
+    @Test
+    fun `where the adapter can scan, the open's own scan brings the list, and a reopen asks again only if there is still none`() {
+        val source = FakeSource(listOf(neverScanned, heard(text(HOTSPOT, Band.GHZ_2_4, -50))))
+        show(source)
+        open()
+        waitForText(HotspotPickerText.stateLine(State.SCANNING, listed = false))
+        source.scanDone.complete(heard(text(HOTSPOT, Band.GHZ_2_4, -50)))
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).performClick()
+        // The adapter keeps its list now: the next open shows it, no scan.
+        open()
+        waitForText(HOTSPOT)
+        assertEquals(1, source.scans)
+        assertEquals(0, source.forces)
+    }
+
+    @Test
+    fun `during a call the open doesn't scan by itself - a scan pauses CarPlay, and Refresh stays the driver's`() {
+        callActive = true
+        val source = FakeSource(listOf(neverScanned))
+        show(source)
+        open()
+        waitForText(HotspotPickerText.stateLine(State.NONE_HEARD, listed = false))
+        compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsEnabled()
+        assertEquals(0, source.scans)
+        assertEquals(0, source.forces)
     }
 
     @Test

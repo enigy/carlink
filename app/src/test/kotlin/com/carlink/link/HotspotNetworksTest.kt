@@ -206,6 +206,31 @@ class HotspotNetworksTest {
     }
 
     @Test
+    fun `the list opened on no list at all has the adapter scan once by itself, never FORCE, and only where a FRESH can help`() {
+        // An adapter that hasn't scanned since it started, link or no link: LAST says 0 with no list (age 0xFFFF, no entry),
+        // byte for byte as enigy/ocbm's scan.rs answers it then (the outcome of a FRESH that never ran).
+        val neverScanned = HotspotNetworks.replyOf(WifiScan.answer(hex("82 0f 00 ff ff 00"))!!)
+        assertEquals(Status.OK, neverScanned.status)
+        assertFalse(neverScanned.hasList)
+        assertTrue(HotspotNetworks.freshOnOpen(neverScanned))
+        // A FRESH before that couldn't run, or failed, with no list left: one more is harmless, and may list.
+        assertTrue(HotspotNetworks.freshOnOpen(Reply.Answer(Status.BUSY, emptyList(), null)))
+        assertTrue(HotspotNetworks.freshOnOpen(Reply.Answer(Status.FAILED, emptyList(), null)))
+        // A list, even one that heard nothing, is the adapter's look: Refresh is the driver's.
+        assertFalse(HotspotNetworks.freshOnOpen(Reply.Answer(Status.OK, emptyList(), 5)))
+        assertFalse(HotspotNetworks.freshOnOpen(Reply.Answer(Status.OK, listOf(seen(CAR, setOf(Band.GHZ_2_4), -60)), 3)))
+        assertFalse("a list from before the busy word", HotspotNetworks.freshOnOpen(Reply.Answer(Status.BUSY, listOf(seen(CAR, setOf(Band.GHZ_2_4), -60)), 70)))
+        // Where a FRESH can't help: BUSY_AP already (Scan anyway beside it), no station, a scan under way.
+        assertFalse(HotspotNetworks.freshOnOpen(Reply.Answer(Status.BUSY_AP, emptyList(), null)))
+        assertFalse(HotspotNetworks.freshOnOpen(Reply.Answer(Status.NO_RADIO, emptyList(), null)))
+        assertFalse(HotspotNetworks.freshOnOpen(Reply.Answer(Status.SCANNING, emptyList(), null)))
+        for (r in listOf(Reply.NoSession, Reply.NotSupported, Reply.NoAnswer, Reply.LinkLost, Reply.Withheld("a phone call is on"))) {
+            assertFalse(r.toString(), HotspotNetworks.freshOnOpen(r))
+        }
+        assertEquals("[WIFI] Hotspot picker: no list yet, so a scan by the adapter as the list opens", HotspotNetworks.SCAN_ON_OPEN_LINE)
+    }
+
+    @Test
     fun `Scan anyway only where the adapter is busy with CarPlay's Wi-Fi, with a session, and never during a call`() {
         assertEquals(ScanAnyway.OFFERED, ScanAnyway.of(State.BUSY_AP, available = true, callActive = false))
         assertEquals(ScanAnyway.NOT_DURING_CALL, ScanAnyway.of(State.BUSY_AP, available = true, callActive = true))
