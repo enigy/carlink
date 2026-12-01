@@ -108,21 +108,9 @@ internal object WifiLinkText {
         "An apostrophe is written the way the hotspot's name has it (\u2019 or ') when this head unit is on the hotspot or " +
             "sees it, otherwise the way an iPhone's name has it (\u2019)."
 
-    /** The Send row's line before a send: what stands in the way, or that it is ready. */
-    fun readyLine(
-        blocked: WifiLinkSetup.Sent?,
-        parked: Boolean,
-        problem: String?,
-    ): String =
-        when {
-            blocked != null -> sentLine(blocked, "")
-            !parked -> "While parked."
-            problem != null -> problem
-            else -> "Ready to send."
-        }
-
     /**
-     * The Send row's line after a send. [leftAp]: the adapter's own Wi-Fi the head unit joined for the AP link this send
+     * The line after a send: the hotspot dialog's answer, and under the panel's row while it stands; for what stands in a
+     * send's way, the row's line ([HotspotPickerText.summaryLine]). [leftAp]: the adapter's own Wi-Fi the head unit joined for the AP link this send
      * replaced (its name, or empty when the adapter never named it), null for no such switch; the car's Wi-Fi settings
      * should forget it, or the head unit may join it rather than the hotspot, where the adapter no longer listens. Taken
      * over a session on USB, that the session stays there and what gets Wi-Fi back: Reset connection, after joining the

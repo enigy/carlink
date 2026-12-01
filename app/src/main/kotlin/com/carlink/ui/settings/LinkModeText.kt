@@ -27,8 +27,8 @@ internal object LinkModeText {
             if (fiveGhz) "" else " $HOTSPOT_NO_5GHZ"
 
     /**
-     * Where Android reports no 5 GHz on this head unit: the end of [hotspotBandLine], and the line of a network picked from
-     * the list that the adapter heard on 5 GHz only ([HotspotPickerText.pickedLine]).
+     * Where Android reports no 5 GHz on this head unit: the end of [hotspotBandLine], and under a network picked from the list
+     * that the adapter heard on 5 GHz only ([HotspotPickerText.entryHints]).
      */
     const val HOTSPOT_NO_5GHZ = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
 

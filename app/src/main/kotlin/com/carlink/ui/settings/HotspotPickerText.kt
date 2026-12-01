@@ -3,14 +3,17 @@ package com.carlink.ui.settings
 import com.carlink.link.HotspotNetworks
 import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
+import com.carlink.link.WifiLinkSetup
 
 /**
- * The words of the hotspot's network picker ([HotspotPickerRow], [NetworkPickerDialog]; the owner, 30 Nov: "why not just
- * offer a wifi scan and pick the wifi name that the user wants?", and the adapter's own scan as its source): the row, the
- * list's entries, and what the list says, one cause in one line with what to do; where the adapter can't scan beside its
- * CarPlay Wi-Fi, Scan anyway with its cost ([SCAN_ANYWAY], [SCAN_ANYWAY_NOTE]) and its question, each true whether or not a
- * phone is in CarPlay then. Whatever the list can't show, the typed name is still the way ([TYPE_IT]).
+ * The words of the hotspot's dialog ([HotspotPickerRow], [NetworkPickerDialog], [NetworkStepDialog]; the owner, 30 Nov: "why
+ * not just offer a wifi scan and pick the wifi name that the user wants?", the adapter's own scan as its source, and the
+ * password in the dialog too): the panel's row, the list's entries, and what the list says, one cause in one line with what
+ * to do; where the adapter can't scan beside its CarPlay Wi-Fi, Scan anyway with its cost ([SCAN_ANYWAY], [SCAN_ANYWAY_NOTE])
+ * and its question, each true whether or not a phone is in CarPlay then; the network step, its fields and Send. Whatever the
+ * list can't show, the typed name is still the way ([TYPE_IT]).
  */
+@Suppress("TooManyFunctions") // one function per line the dialog and its row say, kept together for the owner to read
 internal object HotspotPickerText {
     const val TITLE = "Choose a network"
     const val CHOOSE = "Choose"
@@ -19,12 +22,12 @@ internal object HotspotPickerText {
     const val CANCEL = "Cancel"
 
     /**
-     * The one answer where Refresh can't help: an adapter that can't list networks, or can't scan beside its CarPlay Wi-Fi
-     * for as long as Carlink is connected (Scan anyway beside it).
+     * The one answer where Refresh can't help (an adapter that can't list networks, or can't scan beside its CarPlay Wi-Fi
+     * for as long as Carlink is connected, Scan anyway beside it), and the answer to a send.
      */
     const val OK = "OK"
 
-    /** Over the hotspot's name field: the field is the way for a hotspot the list doesn't show. */
+    /** Under the list: the network step with the name to type, the way for a hotspot the list doesn't show. */
     const val TYPE_IT = "Not listed? Type its name."
 
     /** The row's line, the list at hand: what it does for the name. */
@@ -190,21 +193,73 @@ internal object HotspotPickerText {
             else -> "over an hour ago"
         }
 
+    /** The panel row's action once a hotspot is set up: the same dialog, to pick another or send this one again. */
+    const val CHANGE = "Change"
+
+    /** The panel row's line while not parked: the dialog, like every set-up, is for parked. */
+    const val WHILE_PARKED = "While parked."
+
+    /** The panel row's line for firmware that can't list networks: Choose opens at the name to type. */
+    const val NOT_SUPPORTED_ROW = "This adapter's firmware can't list Wi-Fi networks, so Choose asks for the hotspot's name. Update it to pick from a list."
+
+    /** The panel row's line with a hotspot set up from this head unit ([ssid], the name the adapter took). */
+    fun setUpLine(ssid: String): String = "The adapter is set up for \"$ssid\". Change picks another hotspot, or sends this one again."
+
     /**
-     * The row's line: the network picked while the name field holds it ([picked], [pickedLine]); else why the list can't be
-     * had, the session's word ([supported] null: no session; false: firmware without it); else what the list does.
+     * The panel row's line (Settings › Adapter connection › Hotspot), when no send is under way and none just ended: what stands
+     * in the way ([blocked]: no session, firmware without the link, a radio that can't join a hotspot; [parked]); firmware that
+     * can't list networks ([supported] false: Choose asks for the name); the hotspot set up here ([setUp], its name); else what
+     * the list does.
      */
-    fun rowLine(
+    fun summaryLine(
+        blocked: WifiLinkSetup.Sent?,
+        parked: Boolean,
         supported: Boolean?,
-        picked: HotspotNetworks.Entry?,
-        fiveGhz: Boolean,
+        setUp: String?,
     ): String =
         when {
-            picked != null -> pickedLine(picked, fiveGhz)
-            supported == null -> NO_SESSION
-            !supported -> NOT_SUPPORTED
+            blocked != null -> WifiLinkText.sentLine(blocked, "")
+            !parked -> WHILE_PARKED
+            supported == false -> NOT_SUPPORTED_ROW
+            setUp != null -> setUpLine(setUp)
             else -> ROW_LINE
         }
+
+    /** The network step's title, and its Send (the panel's Send row's title and action until 30 Nov). */
+    const val SEND_TITLE = "Send to the adapter"
+    const val SEND = "Send"
+    const val SENDING = "Sending..."
+
+    /** The network step's way back to the list, and the answer's way back to the network. */
+    const val BACK = "Back"
+
+    /** The fields' labels, and the eye's words, as the panel had them. */
+    const val NAME_LABEL = "Hotspot name"
+    const val PASSWORD_LABEL = "Password"
+    const val SHOW_PASSWORD = "Show the password"
+    const val HIDE_PASSWORD = "Hide the password"
+
+    /** Over a picked network's password: its name is the network's own, so only the password is asked for. */
+    const val PASSWORD_BODY =
+        "Its Wi-Fi password, as the device serving the hotspot shows it: a phone, the vehicle's own hotspot, or another device. " +
+            "Only a hash of the password is sent."
+
+    /** The network the adapter's link already holds (flag 0x01), tapped: Send gives it its password again. */
+    const val STORED_AGAIN = "The adapter is set up for this hotspot already: Send gives it the password again, the new one if it changed."
+
+    /**
+     * What to know of a network picked, under its line in the network step: the adapter's own already ([STORED_AGAIN]), and
+     * one heard on 5 GHz only while Android reports no 5 GHz on this head unit ([fiveGhz] false), the hotspot band's own hint
+     * ([LinkModeText.HOTSPOT_NO_5GHZ]): the head unit joins the hotspot too.
+     */
+    fun entryHints(
+        e: HotspotNetworks.Entry,
+        fiveGhz: Boolean,
+    ): List<String> =
+        listOfNotNull(
+            STORED_AGAIN.takeIf { e.stored },
+            LinkModeText.HOTSPOT_NO_5GHZ.takeIf { !fiveGhz && e.bands == setOf(HotspotNetworks.Band.GHZ_5) },
+        )
 
     /** The bands a network was heard on: "2.4 GHz", "5 GHz", "2.4 and 5 GHz"; empty when none is known. */
     fun bandLabel(bands: Set<HotspotNetworks.Band>): String {
@@ -251,19 +306,4 @@ internal object HotspotPickerText {
             STORED.takeIf { e.stored },
             reason(e),
         ).joinToString(" ")
-
-    /**
-     * The row's line while the name field holds the network picked ([e]): its name and bands, and where the adapter heard
-     * it on 5 GHz only while Android reports no 5 GHz on this head unit ([fiveGhz] false), the hotspot band's own hint
-     * ([LinkModeText.HOTSPOT_NO_5GHZ]): the head unit joins the hotspot too. No other band rule: the device serving the
-     * hotspot sets its band.
-     */
-    fun pickedLine(
-        e: HotspotNetworks.Entry,
-        fiveGhz: Boolean,
-    ): String {
-        val bands = bandLabel(e.bands)
-        val picked = if (bands.isEmpty()) "Picked \"${entryTitle(e)}\"." else "Picked \"${entryTitle(e)}\", heard on $bands."
-        return if (!fiveGhz && e.bands == setOf(HotspotNetworks.Band.GHZ_5)) "$picked ${LinkModeText.HOTSPOT_NO_5GHZ}" else picked
-    }
 }

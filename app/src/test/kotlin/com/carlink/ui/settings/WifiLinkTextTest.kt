@@ -62,12 +62,12 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `a send waits for a session, an adapter that has the link, parked, and a name and password it can take`() {
-        assertEquals("Connect to the adapter first.", WifiLinkText.readyLine(WifiLinkSetup.Sent.NO_SESSION, parked = true, problem = null))
-        assertTrue(WifiLinkText.readyLine(WifiLinkSetup.Sent.NOT_SUPPORTED, parked = true, problem = null).contains("firmware"))
-        assertEquals("While parked.", WifiLinkText.readyLine(null, parked = false, problem = null))
-        assertEquals("Enter the hotspot's name.", WifiLinkText.readyLine(null, parked = true, problem = "Enter the hotspot's name."))
-        assertEquals("Ready to send.", WifiLinkText.readyLine(null, parked = true, problem = null))
+    fun `a send waits for a session, an adapter that has the link, and parked (the dialog checks the name and password)`() {
+        assertEquals("Connect to the adapter first.", HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NO_SESSION, parked = true, supported = null, setUp = null))
+        assertTrue(HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NOT_SUPPORTED, parked = true, supported = null, setUp = null).contains("firmware"))
+        assertEquals("While parked.", HotspotPickerText.summaryLine(null, parked = false, supported = true, setUp = null))
+        assertEquals("Enter the hotspot's name.", HotspotDialogFlow.problem("", "example-pass"))
+        assertEquals(null, HotspotDialogFlow.problem("MyCar", "example-pass"))
     }
 
     @Test
@@ -113,7 +113,7 @@ class WifiLinkTextTest {
         assertTrue(WifiLinkText.infoLine(unsupported).startsWith("No Wi-Fi link on this adapter's radio"))
         assertEquals(WifiLinkSetup.Sent.NO_STATION, WifiLinkText.blocked(wifiLinkSupported = true, info = unsupported))
         assertEquals(null, WifiLinkText.blocked(wifiLinkSupported = true, info = WifiLinkInfo(WifiLinkInfo.State.JOINED, 36, 36)))
-        assertTrue(WifiLinkText.readyLine(WifiLinkSetup.Sent.NO_STATION, parked = true, problem = null).contains("Use USB"))
+        assertTrue(HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NO_STATION, parked = true, supported = true, setUp = null).contains("Use USB"))
     }
 
     @Test

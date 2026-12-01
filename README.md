@@ -178,6 +178,8 @@ An adapter that has been used doesn't offer the set-up Wi-Fi; to offer it again,
 
 With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **Hotspot**, the adapter and the head unit both join a hotspot: a phone's, the vehicle's own, or another device's. Its band is set on the device that serves it (on an iPhone, **Settings › Personal Hotspot › Maximize Compatibility** on is 2.4 GHz, off is 5 GHz). The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
 
+To set it up, while parked and connected to the adapter, tap **Choose** (**Change** once one is set up): the dialog lists the Wi-Fi networks the adapter hears. Tap the hotspot, enter its password and tap **Send**; for a hotspot the list doesn't show, tap **Not listed? Type its name.** The dialog then says what happens next. A session on USB stays on USB: **Reset connection** moves it to Wi-Fi once this head unit is on the hotspot too.
+
 If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or the hotspot's band is switched mid-drive. Then:
 
 - The Wi-Fi link stays off for that drive, and Carlink uses USB through the bridge. With no bridge, Carlink waits for Wi-Fi instead, and since nothing is on the screen to cut, the adapter moves by itself.

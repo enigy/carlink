@@ -5,15 +5,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import com.carlink.link.HotspotNetworks
 import com.carlink.link.HotspotNetworks.Band
 import com.carlink.link.HotspotNetworks.Name
@@ -22,6 +27,8 @@ import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.Seen
 import com.carlink.link.HotspotNetworks.State
 import com.carlink.link.HotspotNetworks.Status
+import com.carlink.link.WifiLinkSetup
+import com.carlink.ocbm.WifiLinkProvisioning
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,15 +40,15 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Settings › Adapter connection › Hotspot › Choose a network ([HotspotPickerRow]): the list opens on the adapter's last look,
- * the head unit's network first and the adapter's own hotspot marked; a tap gives a network's exact name; one the hotspot
- * link can't take is dimmed with why; Refresh scans, said to pause CarPlay, and an answer without a list keeps the list;
- * the session dropped by a scan keeps it too, and the outcome is asked once the session is back; OK alone where Refresh
- * can't help; Choose waits when the list can't be had. Where the adapter is busy with its CarPlay Wi-Fi (with no link, for as
- * long as Carlink is connected, phone or no phone): OK alone, no Refresh to wait with, a phone's leaving changing nothing;
- * Scan anyway with its cost beside it as it is then (a phone in CarPlay restarts; with none, nothing is interrupted), its
- * question, the forced scan with CarPlay restarting only where a phone was in it, never during a call, and the list
- * parked-only. The adapter is a fake source. On the truck's panel as Carlink logs it (1920x768 dp).
+ * Settings › Adapter connection › Hotspot's dialog ([HotspotPickerRow], [HotspotDialog]): the list opens on the adapter's last
+ * look, the head unit's network first and the adapter's own hotspot marked; one the hotspot link can't take is dimmed with why;
+ * Refresh scans, said to pause CarPlay, and an answer without a list keeps the list; the session dropped by a scan keeps it
+ * too, and the outcome is asked once the session is back; OK alone where Refresh can't help. Where the adapter is busy with
+ * its CarPlay Wi-Fi: Scan anyway with its cost, its question, the forced scan, never during a call. A tap moves to that
+ * network (the owner, 30 Nov: the password in the popup): its exact name, bands and signal, the password, Send, the answer
+ * in the dialog and OK closing; Back to the list as it was, Cancel; "Not listed? Type its name." and, where there is no list,
+ * the name to type at once. Parked-only. The adapter is a fake source, the send a fake that writes down what it got. On the
+ * truck's panel as Carlink logs it (1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h768dp-land")
@@ -50,10 +57,8 @@ class HotspotPickerTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val picks = mutableListOf<HotspotNetworks.Entry>()
-
     /**
-     * The adapter as the picker asks it: each LAST answers the next of [lasts]; a scan says it runs, then waits for
+     * The adapter as the dialog asks it: each LAST answers the next of [lasts]; a scan says it runs, then waits for
      * [scanDone]; a forced scan the same, for [forceDone].
      */
     private class FakeSource(
@@ -80,6 +85,21 @@ class HotspotPickerTest {
         }
     }
 
+    /** The dialog's Send: what it was given (never printed), and the outcome it answers once [answer] is completed. */
+    private class FakeSend : HotspotSend {
+        val sent = mutableListOf<Triple<String, String?, String>>()
+        var answer = CompletableDeferred<HotspotDialogFlow.Outcome>()
+
+        override suspend fun send(
+            typed: String,
+            picked: String?,
+            password: String,
+        ): HotspotDialogFlow.Outcome {
+            sent += Triple(typed, picked, password)
+            return answer.await()
+        }
+    }
+
     /** The adapter's answer where CarPlay's access point holds the radio and no link is stored. */
     private val busyAp = Reply.Answer(Status.BUSY_AP, emptyList(), null)
 
@@ -102,15 +122,34 @@ class HotspotPickerTest {
     /** A phone is in CarPlay on the adapter (the adapter's projection or its word that a phone is on it). */
     private var phoneInCarPlay by mutableStateOf(true)
 
-    /** Parked, no send under way: what keeps the list open. */
-    private var enabled by mutableStateOf(true)
+    /** Parked: what keeps the dialog open, and lets Choose open it. */
+    private var parked by mutableStateOf(true)
+
+    private val send = FakeSend()
 
     private fun show(
         source: HotspotNetworks.Source,
         on: String? = null,
-        subtitle: String = HotspotPickerText.ROW_LINE,
+        start: HotspotDialogFlow.Start? = null,
+        kept: String = "",
     ) {
-        compose.setContent { MaterialTheme { Column { HotspotPickerRow(source, subtitle, enabled, available, callActive, phoneInCarPlay, on) { picks += it } } } }
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    HotspotPickerRow(
+                        subtitle = HotspotPickerText.ROW_LINE,
+                        action = HotspotPickerText.CHOOSE,
+                        enabled = parked,
+                        parked = parked,
+                        // As the panel has it: at the list while the adapter lists networks, at the name to type otherwise.
+                        start = start ?: if (available) HotspotDialogFlow.Start.LIST else HotspotDialogFlow.Start.TYPED,
+                        list = HotspotListSide(source, available, callActive, phoneInCarPlay, on),
+                        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, kept, fiveGhz = true) { WifiLinkProvisioning.hotspotName(it) },
+                        send = send,
+                    )
+                }
+            }
+        }
     }
 
     private fun waitForText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -133,8 +172,31 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.CHOOSE).performClick()
     }
 
+    /** The network step's text fields, in order: the name's (typed only), then the password's. */
+    private fun fields(): List<SemanticsNodeInteraction> {
+        val n = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size
+        return (0 until n).map { compose.onAllNodes(hasSetTextAction())[it] }
+    }
+
+    private fun password() = fields().last()
+
+    /** One send, of [name] ([picked]: the network picked's) with the password typed: no failure message prints the password. */
+    private fun assertSent(
+        name: String,
+        picked: String?,
+    ) {
+        assertEquals(1, send.sent.size)
+        val (typed, pick, password) = send.sent.single()
+        assertEquals(name, typed)
+        assertEquals(picked, pick)
+        assertTrue("the password as typed (not printed)", password == PASSWORD)
+    }
+
+    /** What a field holds, as typed (its editable text). */
+    private fun typedIn(field: SemanticsNodeInteraction): String = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
     @Test
-    fun `the list opens on the adapter's last look, the head unit's network first, and a tap gives its exact name`() {
+    fun `the list opens on the adapter's last look, the head unit's network first, and a tap moves to that network's step`() {
         val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50, stored = true), text(PHONE, Band.GHZ_5, -60), text(CAR, Band.GHZ_2_4, -80))))
         show(source, on = PHONE)
         open()
@@ -147,10 +209,185 @@ class HotspotPickerTest {
         assertTrue(top(HOTSPOT) < top(CAR))
         // Large enough to tap at arm's length, as Settings' rows are.
         compose.onNodeWithText(CAR).assertHeightIsAtLeast(SettingsStyle.RowMinHeight)
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).performScrollTo().assertIsDisplayed()
         assertEquals("no scan just for opening the list", 0, source.scans)
         compose.onNodeWithText(CAR).performScrollTo().performClick()
-        assertEquals(CAR, picks.single().text)
+        // The network's step: its exact name, its bands and signal, the password, Send waiting for one.
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(CAR).assertIsDisplayed()
+        compose.onNodeWithText("2.4 GHz. Weak signal.").assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.PASSWORD_BODY).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
+        assertEquals("one field: the password", 1, fields().size)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsNotEnabled()
+        compose.onNodeWithText("Hotspot passwords are 8 to 63 characters.").assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.BACK).assertIsEnabled()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).assertIsEnabled()
+    }
+
+    @Test
+    fun `Send gives the network's exact name and the password, the answer shows in the dialog, and OK closes`() {
+        val source = FakeSource(listOf(heard(text(PHONE, Band.GHZ_5, -55))))
+        show(source)
+        open()
+        waitForText(PHONE)
+        compose.onNodeWithText(PHONE).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        password().performTextReplacement("1234567")
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsNotEnabled()
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsEnabled().performClick()
+        // Sent: nothing can be tapped while the adapter answers.
+        waitForText(HotspotPickerText.SENDING)
+        compose.onNodeWithText(HotspotPickerText.SENDING).assertIsNotEnabled()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.BACK).assertDoesNotExist()
+        assertSent(PHONE, picked = PHONE)
+        val line = "Sent. The adapter joins \"$PHONE\". This session stays on USB; Reset connection switches to Wi-Fi."
+        send.answer.complete(HotspotDialogFlow.Outcome(line, taken = true))
+        waitForText(line)
+        compose.onNodeWithText(HotspotPickerText.BACK).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.OK).performClick()
+        compose.onNodeWithText(HotspotPickerText.SEND_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.CHOOSE).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the step's first field takes the focus as it opens - the password for a picked network, the name for a typed one`() {
+        show(FakeSource(listOf(heard(text(PHONE, Band.GHZ_5, -55)))))
+        open()
+        waitForText(PHONE)
+        compose.onNodeWithText(PHONE).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.waitForIdle()
+        password().assertIsFocused()
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(HotspotPickerText.TYPE_IT)
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.waitForIdle()
+        fields().first().assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h360dp-land")
+    fun `in the room an on-screen keyboard leaves on the panel, the password field and Send both stay in sight`() {
+        // About 360 dp of the panel's 768 above a keyboard: the step's content scrolls, its button edge stays.
+        show(FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50, stored = true)))))
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HOTSPOT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.waitForIdle()
+        password().assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).assertIsDisplayed()
+        compose.onNodeWithText(HotspotPickerText.BACK).assertIsDisplayed()
+    }
+
+    @Test
+    fun `an answer not taken says why, and Back returns to the network with the password field empty`() {
+        show(FakeSource(listOf(heard(text(PHONE, Band.GHZ_5, -55)))))
+        open()
+        waitForText(PHONE)
+        compose.onNodeWithText(PHONE).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).performClick()
+        send.answer.complete(HotspotDialogFlow.Outcome(WifiLinkText.sentLine(WifiLinkSetup.Sent.REFUSED, PHONE), taken = false))
+        waitForText("The adapter refused these settings.")
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        assertTrue("the password isn't kept after a send (not printed)", typedIn(password()).isEmpty())
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `Back from a network finds the list as it was, nothing asked again, and Cancel closes`() {
+        val source = FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50), text(CAR, Band.GHZ_5, -70))))
+        show(source)
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HOTSPOT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(CAR)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
+        assertEquals(1, source.lastsAsked)
+        assertEquals(0, source.scans)
+        // Another network: its own step, its password field empty.
+        compose.onNodeWithText(CAR).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsNotEnabled()
+        compose.onNodeWithText(HotspotPickerText.CANCEL).performClick()
+        compose.onNodeWithText(HotspotPickerText.SEND_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
+        assertTrue("nothing sent", send.sent.isEmpty())
+    }
+
+    @Test
+    fun `the network the adapter is set up for offers sending it again, in one line`() {
+        show(FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50, stored = true)))))
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HOTSPOT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.STORED_AGAIN)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsEnabled()
+    }
+
+    @Test
+    fun `not listed - the name to type, its apostrophe in the form sent, and Send gives the name as typed`() {
+        show(FakeSource(listOf(heard(text(HOTSPOT, Band.GHZ_2_4, -50)))))
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(WifiLinkText.HOTSPOT_BODY).assertIsDisplayed()
+        assertEquals("the name, then the password", 2, fields().size)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsNotEnabled()
+        compose.onNodeWithText("Enter the hotspot's name.").assertIsDisplayed()
+        fields().first().performTextReplacement("Test's Van")
+        // No network to go by: the iPhone's apostrophe, and the note says so.
+        waitForText(WifiLinkText.APOSTROPHE_NOTE)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).assertIsEnabled().performClick()
+        assertSent("Test’s Van", picked = null)
+        // Back is the list's.
+        send.answer.complete(HotspotDialogFlow.Outcome("The adapter didn't answer. Try again.", taken = false))
+        waitForText("The adapter didn't answer. Try again.")
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(HotspotPickerText.BACK).performClick()
+        waitForText(HOTSPOT)
+    }
+
+    @Test
+    fun `where the adapter can't list networks, Choose opens at the name to type, the hotspot set up already in it, no Back`() {
+        available = false
+        val source = FakeSource(listOf(Reply.NotSupported))
+        show(source, start = HotspotDialogFlow.Start.TYPED, kept = HOTSPOT)
+        open()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        assertEquals(HOTSPOT, typedIn(fields().first()))
+        compose.onNodeWithText(HotspotPickerText.BACK).assertDoesNotExist()
+        assertEquals("the list isn't asked for", 0, source.lastsAsked)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).performClick()
+        assertSent(HOTSPOT, picked = null)
+    }
+
+    @Test
+    fun `a set-up handed over to its own row closes the dialog at once`() {
+        send.answer.complete(HotspotDialogFlow.Outcome("", taken = false, handedOver = true))
+        show(FakeSource(listOf(Reply.NoSession)), start = HotspotDialogFlow.Start.TYPED, kept = HOTSPOT)
+        open()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).performClick()
+        waitForNoText(HotspotPickerText.SEND_TITLE)
+        assertEquals(1, send.sent.size)
     }
 
     @Test
@@ -165,7 +402,7 @@ class HotspotPickerTest {
         for (name in listOf(HOTSPOT, CAR, "Test Caf�")) {
             compose.onNodeWithText(name).assertIsNotEnabled().performClick()
         }
-        assertTrue(picks.isEmpty())
+        compose.onNodeWithText(HotspotPickerText.SEND_TITLE).assertDoesNotExist()
     }
 
     @Test
@@ -206,7 +443,7 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `an adapter with no station to scan with says so, with OK alone`() {
+    fun `an adapter with no station to scan with says so, with OK alone and the name to type`() {
         show(FakeSource(listOf(Reply.Answer(Status.NO_RADIO, emptyList(), null))))
         open()
         waitForText(HotspotPickerText.stateLine(State.NO_RADIO, listed = false))
@@ -215,17 +452,9 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.REFRESH_NOTE).assertDoesNotExist()
         // No Scan anyway either: with no station a forced scan couldn't scan (the adapter says no radio there, not BUSY_AP).
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.OK).performClick()
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
-    }
-
-    @Test
-    fun `Choose waits while the list can't be had, and the row says why`() {
-        available = false
-        val noScan = HotspotPickerText.rowLine(supported = false, picked = null, fiveGhz = true)
-        show(FakeSource(listOf(Reply.NotSupported)), subtitle = noScan)
-        compose.onNodeWithText(noScan).assertIsDisplayed()
-        compose.onNodeWithText(HotspotPickerText.CHOOSE).assertIsNotEnabled()
     }
 
     @Test
@@ -360,7 +589,7 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `its yes starts the forced scan - CarPlay restarting said, Refresh waits, then the list`() {
+    fun `its yes starts the forced scan - CarPlay restarting said, Refresh waits, then the list and a network's step`() {
         val source = FakeSource(listOf(busyAp))
         show(source)
         open()
@@ -383,7 +612,8 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertIsEnabled()
         compose.onNodeWithText(CAR).performScrollTo().performClick()
-        assertEquals(CAR, picks.single().text)
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText(CAR).assertIsDisplayed()
         assertEquals("no scan besides the forced one", 0, source.scans)
     }
 
@@ -416,6 +646,7 @@ class HotspotPickerTest {
         compose.onNodeWithText(HotspotPickerText.REFRESH).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).assertIsNotEnabled().performClick()
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).assertIsDisplayed()
         assertEquals(0, source.forces)
         // The call over: offered again.
         callActive = false
@@ -443,18 +674,25 @@ class HotspotPickerTest {
     }
 
     @Test
-    fun `no longer parked, the list closes, the question with it`() {
-        val source = FakeSource(listOf(busyAp))
+    fun `no longer parked, the dialog closes, at the list or at a network`() {
+        val source = FakeSource(listOf(busyAp, heard(text(HOTSPOT, Band.GHZ_2_4, -50))))
         show(source)
         open()
         waitForText(busyApLine())
         compose.onNodeWithText(HotspotPickerText.SCAN_ANYWAY).performClick()
         waitForText(HotspotPickerText.SCAN_ANYWAY_TITLE)
-        enabled = false
+        parked = false
         waitForNoText(HotspotPickerText.SCAN_ANYWAY_TITLE)
         compose.onNodeWithText(HotspotPickerText.DIALOG_TITLE).assertDoesNotExist()
         compose.onNodeWithText(HotspotPickerText.CHOOSE).assertIsNotEnabled()
         assertEquals(0, source.forces)
+        parked = true
+        open()
+        waitForText(HOTSPOT)
+        compose.onNodeWithText(HOTSPOT).performScrollTo().performClick()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        parked = false
+        waitForNoText(HotspotPickerText.SEND_TITLE)
     }
 
     @Test
@@ -482,5 +720,6 @@ class HotspotPickerTest {
         const val PHONE = "Test’s Phone"
         const val CAR = "Test's Car"
         const val HOTSPOT = "Test Hotspot"
+        const val PASSWORD = "example-pass"
     }
 }

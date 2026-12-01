@@ -5,6 +5,7 @@ import com.carlink.link.HotspotNetworks.Entry
 import com.carlink.link.HotspotNetworks.Name
 import com.carlink.link.HotspotNetworks.Security
 import com.carlink.link.HotspotNetworks.State
+import com.carlink.link.WifiLinkSetup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -166,31 +167,66 @@ class HotspotPickerTextTest {
     }
 
     @Test
-    fun `after a pick, the hotspot band's hint only for a network heard on 5 GHz alone where this head unit reports no 5 GHz`() {
+    fun `a network picked - the hotspot band's hint only for one heard on 5 GHz alone where this head unit reports no 5 GHz`() {
         val fiveOnly = entry(PHONE, setOf(Band.GHZ_5))
         val hint = "This head unit doesn't report 5 GHz Wi-Fi, so the hotspot likely needs to be on 2.4 GHz."
         assertEquals(hint, LinkModeText.HOTSPOT_NO_5GHZ)
-        assertEquals("Picked \"$PHONE\", heard on 5 GHz. $hint", HotspotPickerText.pickedLine(fiveOnly, fiveGhz = false))
-        assertEquals("Picked \"$PHONE\", heard on 5 GHz.", HotspotPickerText.pickedLine(fiveOnly, fiveGhz = true))
-        assertEquals("Picked \"$CAR\", heard on 2.4 and 5 GHz.", HotspotPickerText.pickedLine(entry(CAR, setOf(Band.GHZ_2_4, Band.GHZ_5)), fiveGhz = false))
-        assertEquals("Picked \"$CAR\", heard on 2.4 GHz.", HotspotPickerText.pickedLine(entry(CAR, setOf(Band.GHZ_2_4)), fiveGhz = false))
-        assertEquals("Picked \"$HOTSPOT\".", HotspotPickerText.pickedLine(entry(HOTSPOT, emptySet()), fiveGhz = false))
+        assertEquals(listOf(hint), HotspotPickerText.entryHints(fiveOnly, fiveGhz = false))
+        assertEquals(emptyList<String>(), HotspotPickerText.entryHints(fiveOnly, fiveGhz = true))
+        assertEquals(emptyList<String>(), HotspotPickerText.entryHints(entry(CAR, setOf(Band.GHZ_2_4, Band.GHZ_5)), fiveGhz = false))
+        assertEquals(emptyList<String>(), HotspotPickerText.entryHints(entry(HOTSPOT, emptySet()), fiveGhz = false))
         // The hotspot band row's line is as it was: the hint is the same words.
         assertTrue(LinkModeText.hotspotBandLine(false).endsWith(" $hint"))
         assertFalse(LinkModeText.hotspotBandLine(true).contains(hint))
     }
 
     @Test
-    fun `the row's line - the pick the field holds, else why the list can't be had, else what it does`() {
-        val picked = entry(PHONE, setOf(Band.GHZ_2_4))
-        assertEquals(HotspotPickerText.pickedLine(picked, false), HotspotPickerText.rowLine(supported = null, picked = picked, fiveGhz = false))
-        assertEquals(HotspotPickerText.stateLine(State.NO_SESSION, false), HotspotPickerText.rowLine(supported = null, picked = null, fiveGhz = true))
-        assertEquals(HotspotPickerText.stateLine(State.NOT_SUPPORTED, false), HotspotPickerText.rowLine(supported = false, picked = null, fiveGhz = true))
+    fun `the network the adapter is set up for, tapped - one line that Send gives it the password again`() {
+        val stored = entry(HOTSPOT, setOf(Band.GHZ_2_4)).copy(stored = true)
+        assertEquals(
+            listOf("The adapter is set up for this hotspot already: Send gives it the password again, the new one if it changed."),
+            HotspotPickerText.entryHints(stored, fiveGhz = true),
+        )
+        assertEquals(HotspotPickerText.STORED_AGAIN, HotspotPickerText.entryHints(stored.copy(bands = setOf(Band.GHZ_5)), fiveGhz = false).first())
+    }
+
+    @Test
+    fun `the panel's row - what stands in the way, then firmware without the list, the hotspot set up, else what the list does`() {
+        assertEquals("Connect to the adapter first.", HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NO_SESSION, parked = true, supported = null, setUp = null))
+        assertTrue(HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NOT_SUPPORTED, parked = true, supported = true, setUp = null).contains("firmware"))
+        assertTrue(HotspotPickerText.summaryLine(WifiLinkSetup.Sent.NO_STATION, parked = true, supported = true, setUp = null).contains("Use USB"))
+        assertEquals("While parked.", HotspotPickerText.summaryLine(null, parked = false, supported = true, setUp = HOTSPOT))
+        assertEquals(
+            "This adapter's firmware can't list Wi-Fi networks, so Choose asks for the hotspot's name. Update it to pick from a list.",
+            HotspotPickerText.summaryLine(null, parked = true, supported = false, setUp = null),
+        )
+        assertEquals(
+            "The adapter is set up for \"$HOTSPOT\". Change picks another hotspot, or sends this one again.",
+            HotspotPickerText.summaryLine(null, parked = true, supported = true, setUp = HOTSPOT),
+        )
         assertEquals(
             "Pick the hotspot from the Wi-Fi networks the adapter hears, and its name goes in exactly as the network has it.",
-            HotspotPickerText.rowLine(supported = true, picked = null, fiveGhz = true),
+            HotspotPickerText.summaryLine(null, parked = true, supported = true, setUp = null),
         )
         assertEquals("Not listed? Type its name.", HotspotPickerText.TYPE_IT)
+        assertEquals("Change", HotspotPickerText.CHANGE)
+    }
+
+    @Test
+    fun `the network step's words - its title, Send, Back, the fields and the eye, and the picked network's password line`() {
+        assertEquals("Send to the adapter", HotspotPickerText.SEND_TITLE)
+        assertEquals("Send", HotspotPickerText.SEND)
+        assertEquals("Sending...", HotspotPickerText.SENDING)
+        assertEquals("Back", HotspotPickerText.BACK)
+        assertEquals("Hotspot name", HotspotPickerText.NAME_LABEL)
+        assertEquals("Password", HotspotPickerText.PASSWORD_LABEL)
+        assertEquals("Show the password", HotspotPickerText.SHOW_PASSWORD)
+        assertEquals("Hide the password", HotspotPickerText.HIDE_PASSWORD)
+        assertEquals(
+            "Its Wi-Fi password, as the device serving the hotspot shows it: a phone, the vehicle's own hotspot, or another device. " +
+                "Only a hash of the password is sent.",
+            HotspotPickerText.PASSWORD_BODY,
+        )
     }
 
     private companion object {
