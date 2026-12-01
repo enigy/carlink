@@ -188,6 +188,8 @@ If the hotspot shows up on another channel while CarPlay is already running, the
 
 **What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
 
+**If the iPhone won't join after switching to Hotspot:** on the iPhone, open **Settings › Wi-Fi**, tap **Edit**, and remove the adapter's network (its name starts with `CarLink-`) from the known networks. Leave Bluetooth and the vehicle's entry in **Settings › General › CarPlay** as they are. The iPhone keeps a saved record of the adapter's network from when it ran on 5 GHz and can keep looking for it there; with that record gone, the phone takes the channel the adapter tells it.
+
 ### Wi-Fi first, then USB
 
 With Wi-Fi chosen and set up, Carlink gives Wi-Fi a fair chance before it uses USB through the bridge: 20 s of looking while the head unit is on the link's network (the hotspot, or the adapter's own Wi-Fi), or 60 s when it is on no Wi-Fi network at all, counted again from each display on, adapter plug-in, Reset connection, Reboot adapter, Wi-Fi link sent or removed, and session end. A head unit not on Wi-Fi yet is waited for, not counted as a miss. Carlink never opens the adapter over USB in the first 15 s after it plugs in or powers up, since the first USB message keeps the adapter on USB for the rest of that start; and when the adapter is there but refuses Wi-Fi for that reason, Carlink takes USB at once instead of waiting. While it waits, the connecting screen says for what, and when USB is tried.
