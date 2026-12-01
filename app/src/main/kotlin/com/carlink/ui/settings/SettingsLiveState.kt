@@ -129,6 +129,12 @@ internal class SettingsLiveState(
     /** The USB bridge is installed: with Wi-Fi it is optional, and without it the cluster gets no turn icons. */
     var bridgeInstalled by mutableStateOf(true)
 
+    /**
+     * Wi-Fi chosen and set up, and the head unit off the link's network ([CarlinkManager.headUnitOffLink]): what gets Wi-Fi
+     * back for a session on USB starts with joining it.
+     */
+    var headUnitOffLink by mutableStateOf(false)
+
     val connectedPhone: ConnectedPhone? get() = SettingsModel.connectedPhone(phone, devices)
 }
 
@@ -179,6 +185,7 @@ internal fun rememberSettingsLiveState(
             live.callActive = carlinkManager.phoneCallActive
             live.phoneInCarPlay = carlinkManager.phoneInCarPlay
             live.bridgeInstalled = CarlinkBridge.isInstalled(context)
+            live.headUnitOffLink = carlinkManager.headUnitOffLink
             val install = carlinkManager.oneFileInstall.install.value
             live.box =
                 BoxSnapshot(

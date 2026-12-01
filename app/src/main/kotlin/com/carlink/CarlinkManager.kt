@@ -967,6 +967,12 @@ class CarlinkManager(
     /** The live session takes MGMT_WIFI_LINK (CAP_WIFI_LINK); null with no session to ask. */
     val wifiLinkSupported: Boolean? get() = client?.takeIf { it.helloAcked }?.supportsWifiLink
 
+    /**
+     * With Wi-Fi chosen and set up, the head unit is known to be off the link's network (on no Wi-Fi network, or another):
+     * what gets Wi-Fi back for a session on USB starts with joining it ([RouteText]). From the watch's last change.
+     */
+    val headUnitOffLink: Boolean get() = wifiLink.current.wifiActive && wifiWatch.offLink
+
     /** The set-up's view of the live session, whichever way it reached the adapter; null with none. */
     private fun wifiSetupSession(): WifiLinkSetup.Session? {
         val c = client?.takeIf { it.helloAcked && it.isRunning } ?: return null

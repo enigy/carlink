@@ -279,7 +279,8 @@ private fun CategoryPane(
             val wifi by manager.wifiLink.flow.collectAsState()
             // The adapter's own word that its Wi-Fi link is off while USB is in use (MGMT_INFO's usb_only), when it says it.
             val info by manager.wifiSetup.info.collectAsState()
-            val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly)
+            // And whether the head unit is off the link's network: what gets Wi-Fi back then starts with joining it.
+            val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly, offLink = panes.live.headUnitOffLink)
             AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
         }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)

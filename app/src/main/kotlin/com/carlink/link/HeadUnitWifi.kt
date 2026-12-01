@@ -3,6 +3,7 @@ package com.carlink.link
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 
 /**
@@ -47,6 +48,9 @@ object HeadUnitWifi {
 
     /** The network the head unit is on and those its last scan saw ([Names]). Blocking: binder calls. */
     fun names(context: Context): Names = Names(currentSsid(context), scannedSsids(context))
+
+    /** The head unit is on a Wi-Fi network now, named or not ([HeadUnitWifiWatch.onWifiNow]). Blocking: binder calls. */
+    fun onWifi(context: Context): Boolean = HeadUnitWifiWatch.onWifiNow(context.applicationContext.getSystemService(ConnectivityManager::class.java))
 
     /**
      * The names of the Wi-Fi networks the head unit is on ([on], null when none or not readable) and saw in its last scan

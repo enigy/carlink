@@ -104,6 +104,10 @@ class ApBandTextTest {
         assertFalse("a move from the hotspot: no trial either", ApBandText.movesBand(ApBand.GHZ_5, onHotspot))
         assertFalse("no word from the adapter: nothing to ask", ApBandText.movesBand(ApBand.GHZ_5, null))
         val first = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, noLink, ApLinkText.Change(movesTo = null))
-        assertEquals("a first set-up on 5 GHz promises no undo", "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings.", first)
+        assertEquals(
+            "a first set-up on 5 GHz promises no undo",
+            "Set up. This session stays on USB. Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            first,
+        )
     }
 }

@@ -35,6 +35,7 @@ import com.carlink.CarlinkManager
 import com.carlink.callui.CallRoster
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.HotspotNetworks
+import com.carlink.link.LinkNetwork
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
 import com.carlink.link.WifiLinkSetup
@@ -126,7 +127,7 @@ internal fun HotspotSetUp(
                 val sending = nameToSend(context, name, settings.ssid, password, pickedName)
                 val sent = carlinkManager.wifiSetup.send(sending, password)
                 password = ""
-                onOutcome(WifiLinkText.sentLine(sent, sending, leftAp))
+                onOutcome(WifiLinkText.sentLine(sent, sending, leftAp, offHotspotNow(context, sending)))
                 logInfo("[UI_ACTION] Wi-Fi link sent: $sent${if (leftAp != null) " (in place of the adapter's Wi-Fi)" else ""}", tag = "UI")
             }
         })
@@ -199,6 +200,15 @@ private suspend fun nameToSend(
     val names = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) }
     return WifiLinkProvisioning.hotspotName(typed, names.on, names.scanned, kept, picked).takeIf { WifiLinkProvisioning.problem(it, password) == null } ?: typed
 }
+
+/**
+ * After a send taken over USB: whether the head unit is off the hotspot [ssid] now ([LinkNetwork.offHotspot]), so the line
+ * says to join it before Reset connection gets Wi-Fi back. Read off the main thread: binder calls.
+ */
+private suspend fun offHotspotNow(
+    context: Context,
+    ssid: String,
+): Boolean = withContext(Dispatchers.IO) { LinkNetwork.offHotspot(HeadUnitWifi.onWifi(context), HeadUnitWifi.currentSsid(context), ssid) }
 
 /** The set-up over the adapter's set-up network: join it, send the hotspot, let it go (parked only). [picked]: as [nameToSend]'s. */
 @Composable

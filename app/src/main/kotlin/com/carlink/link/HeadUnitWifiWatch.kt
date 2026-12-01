@@ -35,8 +35,18 @@ class HeadUnitWifiWatch(
     private var said: String? = null
     private var counted: Boolean? = null
 
+    /** Off the link's network at the last change ([changed]): on no Wi-Fi network, or on another; false when on it or can't tell. */
+    @Volatile private var off = false
+
     /** On at least one Wi-Fi network. */
     val onWifi: Boolean get() = lock.withLock { networks.isNotEmpty() }
+
+    /**
+     * While watching, the head unit is known to be off the link's network: on no Wi-Fi network, or on another one
+     * ([LinkNetwork.Is.ANOTHER]). What Settings says gets Wi-Fi back then starts with joining it (bug 3 of the emulator's
+     * 30 Nov session: after Send over USB nothing said so). As of the last change: no binder call.
+     */
+    val offLink: Boolean get() = callback != null && off
 
     /** Whether the network the head unit is on is the link's ([LinkNetwork.judge]); [LinkNetwork.Is.UNKNOWN] on none. */
     fun links(): LinkNetwork.Is = now().second
@@ -83,6 +93,7 @@ class HeadUnitWifiWatch(
         }
         said = null
         counted = null
+        off = false
     }
 
     /** The link's settings changed (a mode, a set-up): whether the network is the link's may have changed with them. */
@@ -106,6 +117,7 @@ class HeadUnitWifiWatch(
     @Synchronized
     private fun changed() {
         val (on, links) = now()
+        off = LinkNetwork.offLink(on, links)
         val line = LinkNetwork.line(on, links, settings())
         if (line != said) {
             said = line
@@ -150,6 +162,9 @@ class HeadUnitWifiWatch(
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
+
+        /** The head unit is on a Wi-Fi network now, by Android's word (no location needed); false when it can't say. */
+        fun onWifiNow(cm: ConnectivityManager?): Boolean = cm != null && current(cm).isNotEmpty()
 
         /** The Wi-Fi networks the head unit is on now, each with whether Android found internet on it. */
         @Suppress("DEPRECATION") // allNetworks: on API 32 still the one call that lists every network at once

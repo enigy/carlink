@@ -102,7 +102,10 @@ internal object ApLinkText {
             else -> WifiLinkText.sentLine(sent, "")
         }
 
-    /** A set-up the adapter took, over the Wi-Fi link ([overWifi]) or another road, and what it changed. */
+    /**
+     * A set-up the adapter took, over the Wi-Fi link ([overWifi]) or another road, and what it changed. Over a session on USB,
+     * that the session stays there and what gets Wi-Fi back ([RouteText.STAYS_ON_USB_JOIN_ADAPTER_WIFI]; the emulator, 30 Nov).
+     */
     private fun setUpLine(
         overWifi: Boolean,
         change: Change,
@@ -115,9 +118,9 @@ internal object ApLinkText {
                     "Reset connection in Troubleshoot. Otherwise its Wi-Fi goes back to ${to.other.label} by itself."
             change.fromHotspot ->
                 "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the hotspot there, or the head unit " +
-                    "may stay on it."
+                    "may stay on it." + if (overWifi) "" else " This session stays on USB; Reset connection then gets Wi-Fi back."
             overWifi -> "Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself."
-            else -> "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings."
+            else -> "Set up. ${RouteText.STAYS_ON_USB_JOIN_ADAPTER_WIFI}"
         }
     }
 

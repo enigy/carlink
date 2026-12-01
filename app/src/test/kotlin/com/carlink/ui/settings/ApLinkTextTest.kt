@@ -89,6 +89,10 @@ class ApLinkTextTest {
         val fromHotspot = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null, ApLinkText.Change(fromHotspot = true))
         assertTrue(fromHotspot, fromHotspot.contains("join the adapter's Wi-Fi") && fromHotspot.contains("forget the hotspot"))
         assertFalse(fromHotspot.contains("3 minutes"))
+        // Over USB the session stays there, and Reset connection gets Wi-Fi back; over the Wi-Fi link nothing of USB.
+        assertTrue(fromHotspot, fromHotspot.endsWith("may stay on it. This session stays on USB; Reset connection then gets Wi-Fi back."))
+        val overWifi = ApLinkText.sentLine(WifiLinkSetup.Sent.SENT_RECONNECTING, null, ApLinkText.Change(fromHotspot = true))
+        assertTrue(overWifi, overWifi.endsWith("may stay on it."))
         assertTrue(ApLinkText.missLine(WifiSkip.NOT_FOUND)!!.contains("not a hotspot"))
     }
 

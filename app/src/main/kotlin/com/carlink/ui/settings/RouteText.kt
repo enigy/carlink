@@ -46,6 +46,16 @@ internal object RouteText {
     const val JOIN_ADAPTER_WIFI_FIRST = "Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
 
     /**
+     * After a set-up the adapter took over a session on USB (the emulator, 30 Nov: "looks to still be using USB"): the session
+     * stays on USB, the decided behaviour (no switch by itself), and what moves Carlink to Wi-Fi: with the head unit on the
+     * hotspot, or when that can't be told ([STAYS_ON_USB]); off it, on no Wi-Fi network or another, the join first
+     * ([STAYS_ON_USB_JOIN_HOTSPOT]). The AP link's head unit joins the adapter's Wi-Fi first ([STAYS_ON_USB_JOIN_ADAPTER_WIFI]).
+     */
+    const val STAYS_ON_USB = "This session stays on USB; Reset connection switches to Wi-Fi."
+    const val STAYS_ON_USB_JOIN_HOTSPOT = "This session stays on USB. $JOIN_HOTSPOT_FIRST"
+    const val STAYS_ON_USB_JOIN_ADAPTER_WIFI = "This session stays on USB. $JOIN_ADAPTER_WIFI_FIRST"
+
+    /**
      * Near the hotspot's set-up, while this head unit has none (the 29 Nov truck test): joining the hotspot in the car's
      * Wi-Fi settings, which the mode's line asks for, is half of it; the adapter is told the hotspot only by Carlink.
      */
@@ -147,17 +157,34 @@ internal object RouteText {
 
     /**
      * About's adapter card: the road, why it isn't the one chosen, the adapter's own word that its Wi-Fi link is off while
-     * USB is in use ([usbOnly], MGMT_INFO's), and what gets Wi-Fi back ([fix]); null with no session, so no road is claimed.
+     * USB is in use ([usbOnly], MGMT_INFO's), and what gets Wi-Fi back ([fix]; for Wi-Fi set up during this session,
+     * [nextWifi], by whether the head unit is off the link's network, [offLink]); null with no session, so no road is claimed.
      */
     fun cardLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean,
         usbOnly: Boolean? = null,
+        offLink: Boolean = false,
     ): String? =
         session?.let { r ->
             val why = why(s, r, bridgeInstalled) ?: return@let connected(r)
-            connected(r) + " — ${why.words}" + after(why, s.linkedMode, usbOnly)
+            val after = if (why == Why.NEXT_WIFI) ". ${nextWifi(s.linkedMode, offLink)}" else after(why, s.linkedMode, usbOnly)
+            connected(r) + " — ${why.words}" + after
+        }
+
+    /**
+     * What gets Wi-Fi back for a session on USB once Wi-Fi is chosen and set up during it (a Send over USB, the emulator of
+     * 30 Nov): Reset connection, after joining the link's network when the head unit is off it ([offLink]).
+     */
+    private fun nextWifi(
+        mode: LinkMode?,
+        offLink: Boolean,
+    ): String =
+        when {
+            !offLink -> RESET_APPLIES
+            mode == LinkMode.AP -> JOIN_ADAPTER_WIFI_FIRST
+            else -> JOIN_HOTSPOT_FIRST
         }
 
     /**
@@ -176,7 +203,8 @@ internal object RouteText {
 
     /**
      * The Adapter connection row while a session is up: the road, then why it isn't the one chosen, the adapter's word that
-     * its Wi-Fi link is off while USB is in use ([usbOnly]), and what gets Wi-Fi back.
+     * its Wi-Fi link is off while USB is in use ([usbOnly]), and what gets Wi-Fi back (for Wi-Fi set up during this session,
+     * by whether the head unit is off the link's network: [offLink]).
      * With Wi-Fi not set up here, or its key unreadable, that comes first, with the step to take below
      * ([LinkModeText.notSetUpLine]).
      */
@@ -185,12 +213,14 @@ internal object RouteText {
         session: SessionRoute,
         bridgeInstalled: Boolean,
         usbOnly: Boolean? = null,
+        offLink: Boolean = false,
     ): String {
         val road = connected(session)
         val why = why(s, session, bridgeInstalled) ?: return "$road."
         return when (why) {
             Why.NOT_SET_UP, Why.KEY_UNREADABLE -> notReadyLine(why, road.lowercaseFirst(), s.modeChoice)
-            Why.NEXT_WIFI, Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
+            Why.NEXT_WIFI -> "$road — ${why.words}. ${nextWifi(s.linkedMode, offLink)}"
+            Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
             else -> "$road — ${why.words}" + after(why, s.linkedMode, usbOnly).ifEmpty { "." }
         }
     }

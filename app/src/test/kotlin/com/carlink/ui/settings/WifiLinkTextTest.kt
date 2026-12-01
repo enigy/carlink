@@ -206,8 +206,17 @@ class WifiLinkTextTest {
             "Sent. The adapter joins \"MyCar\", and Carlink reconnects there. In the car's Wi-Fi settings, forget \"CarLink-0000\", so the head unit stays on the hotspot.",
             WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT_RECONNECTING, "MyCar", leftAp = "CarLink-0000"),
         )
-        assertTrue(WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar", leftAp = "").contains("forget the adapter's own Wi-Fi"))
-        assertEquals("a first send names nothing to forget", "Sent. The adapter joins \"MyCar\".", WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar"))
+        assertEquals(
+            "over USB the forget comes before what gets Wi-Fi back",
+            "Sent. The adapter joins \"MyCar\". In the car's Wi-Fi settings, forget the adapter's own Wi-Fi, so the head unit stays on the hotspot. " +
+                "This session stays on USB. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar", leftAp = ""),
+        )
+        assertEquals(
+            "a first send names nothing to forget",
+            "Sent. The adapter joins \"MyCar\". This session stays on USB; Reset connection switches to Wi-Fi.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "MyCar", offHotspot = false),
+        )
         assertTrue(WifiLinkText.missLine(WifiSkip.NOT_FOUND)!!.contains("not on the adapter's own Wi-Fi"))
         assertEquals(
             "Last look: this head unit was on no Wi-Fi network. Join the hotspot in the car's Wi-Fi settings.",

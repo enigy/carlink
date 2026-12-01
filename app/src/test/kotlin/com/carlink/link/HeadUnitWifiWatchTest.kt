@@ -95,6 +95,24 @@ class HeadUnitWifiWatchTest {
     }
 
     @Test
+    fun `off the link's network on none or another, not on it nor when its name can't be read, and nothing said while stopped`() {
+        assertFalse("not watching: nothing known", watch.offLink)
+        val cb = started()
+        assertTrue("on no Wi-Fi network", watch.offLink)
+        val net = ShadowNetwork.newInstance(45)
+        cb.onAvailable(net)
+        assertFalse("its name can't be read: not said", watch.offLink)
+        ssid = "Another Test Network"
+        watch.refresh()
+        assertTrue("another network", watch.offLink)
+        ssid = HOTSPOT
+        watch.refresh()
+        assertFalse("the hotspot", watch.offLink)
+        watch.stop()
+        assertFalse(watch.offLink)
+    }
+
+    @Test
     fun `the search's wait ends as a network comes, and runs its time out without one`() {
         val cb = started()
         assertFalse(watch.await(10L))

@@ -3,9 +3,11 @@ package com.carlink.ui.settings
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder.Route
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkNetwork
 import com.carlink.link.SessionRoute
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.WifiLinkSettings
+import com.carlink.link.WifiLinkSetup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,9 +67,61 @@ class RouteTextTest {
             "Connected over USB (bridge) — this head unit couldn't read its Wi-Fi key just now. Reset connection gets Wi-Fi back.",
             card(hotspot, WifiSkip.KEY_UNREADABLE),
         )
-        // Wi-Fi chosen, or set up over this very session, after it started on USB.
-        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(hotspot, WifiSkip.NOT_CHOSEN))
-        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection", card(ap, WifiSkip.NOT_SET_UP))
+        // Wi-Fi chosen, or set up over this very session, after it started on USB: what applies it, as the row says.
+        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.", card(hotspot, WifiSkip.NOT_CHOSEN))
+        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.", card(ap, WifiSkip.NOT_SET_UP))
+    }
+
+    @Test
+    fun `after a Send over USB the row and About say the session stays and what gets Wi-Fi back, the join first when off the hotspot`() {
+        // The emulator, 30 Nov: a hotspot picked and sent over a USB session (the adapter's answer 0), the session stayed on USB
+        // as decided, the head unit on another Wi-Fi network, and nothing said what would get Wi-Fi back.
+        val sentOverUsb = SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP)
+        val join = "Connected over USB (bridge) — Wi-Fi from the next connection. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back."
+        assertEquals(join, RouteText.rowLine(hotspot, sentOverUsb, true, offLink = true))
+        assertEquals(join, RouteText.cardLine(hotspot, sentOverUsb, true, offLink = true))
+        assertEquals(join, WifiLinkText.connectionLine(hotspot, sentOverUsb, offLink = true))
+        assertEquals(
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            RouteText.rowLine(ap, sentOverUsb, true, offLink = true),
+        )
+        // On the hotspot, or when that can't be told: Reset connection alone.
+        assertEquals("Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.", RouteText.rowLine(hotspot, sentOverUsb, true))
+        // The Send row's own line.
+        assertEquals(
+            "Sent. The adapter joins \"Test Hotspot 0000\". This session stays on USB. Join the hotspot in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "Test Hotspot 0000", offHotspot = true),
+        )
+        assertEquals(
+            "Sent. The adapter joins \"Test Hotspot 0000\". This session stays on USB; Reset connection switches to Wi-Fi.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "Test Hotspot 0000", offHotspot = false),
+        )
+        assertEquals(
+            "over the Wi-Fi link nothing of USB",
+            "Sent. The adapter joins \"Test Hotspot 0000\", and Carlink reconnects there.",
+            WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT_RECONNECTING, "Test Hotspot 0000", offHotspot = true),
+        )
+        // The AP link's Set up over USB.
+        assertEquals(
+            "Set up. This session stays on USB. Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+            ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null),
+        )
+        // A miss keeps its own cause and words.
+        assertEquals(
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. Reset connection gets Wi-Fi back.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true, offLink = true),
+        )
+    }
+
+    @Test
+    fun `off the hotspot means on no Wi-Fi network or another - on it, or a name that can't be read, isn't`() {
+        assertTrue("no Wi-Fi network", LinkNetwork.offHotspot(onWifi = false, on = null, ssid = "Test Hotspot 0000"))
+        assertTrue("another", LinkNetwork.offHotspot(onWifi = true, on = "Other Network", ssid = "Test Hotspot 0000"))
+        assertFalse("on it", LinkNetwork.offHotspot(onWifi = true, on = "Test Hotspot 0000", ssid = "Test Hotspot 0000"))
+        assertFalse("an apostrophe in either form is one name", LinkNetwork.offHotspot(onWifi = true, on = "Test’s Hotspot", ssid = "Test's Hotspot"))
+        assertFalse("can't be told", LinkNetwork.offHotspot(onWifi = true, on = null, ssid = "Test Hotspot 0000"))
+        assertTrue(LinkNetwork.offLink(onWifi = true, links = LinkNetwork.Is.ANOTHER))
+        assertFalse(LinkNetwork.offLink(onWifi = true, links = LinkNetwork.Is.UNKNOWN))
     }
 
     @Test
@@ -201,7 +255,7 @@ class RouteTextTest {
         assertEquals("on Wi-Fi nothing of it", "Connected over Wi-Fi (hotspot)", RouteText.cardLine(hotspot, onWifi, true, usbOnly = true))
         assertEquals(
             "a choice for the next connection keeps its words",
-            "Connected over USB (bridge) — Wi-Fi from the next connection",
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.",
             RouteText.cardLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP), true, usbOnly = true),
         )
     }

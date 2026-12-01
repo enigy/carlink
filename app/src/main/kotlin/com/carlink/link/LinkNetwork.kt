@@ -68,6 +68,33 @@ object LinkNetwork {
         lastHost: String?,
     ): Boolean = links == Is.THE_LINKS || host == lastHost
 
+    /**
+     * The head unit is off the link's network: on no Wi-Fi network ([onWifi] false), or on another ([Is.ANOTHER]); not when on
+     * it, nor when that can't be told. What gets Wi-Fi back for a session on USB then starts with joining it.
+     */
+    fun offLink(
+        onWifi: Boolean,
+        links: Is,
+    ): Boolean = !onWifi || links == Is.ANOTHER
+
+    /**
+     * [offLink] for the hotspot [ssid] just sent, by the name of the network the head unit is on ([on], null when Android won't
+     * let Carlink read it), an apostrophe in either form being the same name.
+     */
+    fun offHotspot(
+        onWifi: Boolean,
+        on: String?,
+        ssid: String,
+    ): Boolean =
+        offLink(
+            onWifi,
+            when {
+                on == null -> Is.UNKNOWN
+                WifiLinkProvisioning.sameName(on, ssid) -> Is.THE_LINKS
+                else -> Is.ANOTHER
+            },
+        )
+
     /** Whether the fair chance's on-network clock runs ([WifiChance.network]): on the link's network, or one that may be it. */
     fun counts(
         onWifi: Boolean,

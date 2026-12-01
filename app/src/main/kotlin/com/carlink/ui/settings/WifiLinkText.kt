@@ -35,16 +35,17 @@ internal object WifiLinkText {
     /**
      * Under the choice: with a session up, the road it uses and why that isn't the one chosen ([RouteText.rowLine], the
      * session's own road, not the setting's; [usbOnly]: the adapter's own word that its Wi-Fi link is off while USB is in
-     * use); with none, how Carlink will reach the adapter, and with Wi-Fi chosen but not set up on this head unit, that it
-     * uses USB meanwhile and the step to take below.
+     * use; [offLink]: the head unit is off the link's network); with none, how Carlink will reach the adapter, and with Wi-Fi
+     * chosen but not set up on this head unit, that it uses USB meanwhile and the step to take below.
      */
     fun connectionLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean = true,
         usbOnly: Boolean? = null,
+        offLink: Boolean = false,
     ): String {
-        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly)
+        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly, offLink)
         return when {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
@@ -123,15 +124,20 @@ internal object WifiLinkText {
     /**
      * The Send row's line after a send. [leftAp]: the adapter's own Wi-Fi the head unit joined for the AP link this send
      * replaced (its name, or empty when the adapter never named it), null for no such switch; the car's Wi-Fi settings
-     * should forget it, or the head unit may join it rather than the hotspot, where the adapter no longer listens.
+     * should forget it, or the head unit may join it rather than the hotspot, where the adapter no longer listens. Taken
+     * over a session on USB, that the session stays there and what gets Wi-Fi back: Reset connection, after joining the
+     * hotspot when the head unit is off it ([offHotspot]: on no Wi-Fi network or another; [LinkNetwork.offHotspot]).
      */
     fun sentLine(
         sent: WifiLinkSetup.Sent,
         ssid: String,
         leftAp: String? = null,
+        offHotspot: Boolean = true,
     ): String =
         when (sent) {
-            WifiLinkSetup.Sent.SENT -> "Sent. The adapter joins \"$ssid\".${LinkModeText.forgetAp(leftAp)}"
+            WifiLinkSetup.Sent.SENT ->
+                "Sent. The adapter joins \"$ssid\".${LinkModeText.forgetAp(leftAp)} " +
+                    if (offHotspot) RouteText.STAYS_ON_USB_JOIN_HOTSPOT else RouteText.STAYS_ON_USB
             WifiLinkSetup.Sent.SENT_RECONNECTING -> "Sent. The adapter joins \"$ssid\", and Carlink reconnects there.${LinkModeText.forgetAp(leftAp)}"
             WifiLinkSetup.Sent.NO_SESSION -> "Connect to the adapter first."
             WifiLinkSetup.Sent.NOT_SUPPORTED -> "This adapter's firmware has no Wi-Fi link. Update it first."
