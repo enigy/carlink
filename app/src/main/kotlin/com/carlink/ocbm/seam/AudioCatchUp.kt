@@ -20,19 +20,24 @@ import kotlin.math.abs
  * which it sends ahead of real time). After a stall a packet more than spread + [MARGIN_MS] behind its baseline (its
  * **bound**, kept within [BOUND_MIN_MS]..[BOUND_MAX_MS]) is stale: it is skipped unplayed, and the stream plays on from
  * the first packet within the bound, so it ends up no further behind live than its ordinary packets were plus the margin.
- * A stream with no ordinary history to trust (set up during the stall, paused when it began, or a timestamp clock that
- * does not keep pace) is judged by the streams that have one: what arrives beside a stale packet in that one queue is as
- * stale, so their newest excess over their bounds stands for it. With nothing to judge by, it plays what it gets.
+ * A stream has a baseline of its own when a packet of it came within [FLOWING_MS] before the silence (a media stream the
+ * phone sends in bursts is quiet for most of a second between them) and its earliest arrivals keep pace with its stamps
+ * (the two halves of its history agree within [DRIFT_MAX_MS]). One with none to trust (set up during or just after the
+ * stall, paused when it began, or a stamp clock that does not keep pace) is judged by the streams that have one: what
+ * arrives beside a stale packet in that one queue is as stale. Their lateness stands for it measured against their
+ * ordinary spread + [MARGIN_MS] uncapped, so a media stream's own bursts never read as stale beside a voice stream's
+ * first words. With nothing to judge by, it plays what it gets.
  *
  * Only a stall arms this ([stall]: the Wi-Fi link's word, a record after 1.5 s of nothing where the adapter sends one each
  * second at least), and only for [WINDOW_MS] after the link came back; a stream stops skipping at its first live packet.
  * So ordinary jitter, a stream's start, a pause and its resume, a stream switch, and USB (which never reports a stall)
- * skip nothing. Each catch-up that skipped audio gives [report] one line.
+ * skip nothing. [report] gets one line per stream at each stall (`audio catch-up armed:`, its baseline or why it has
+ * none) and one per catch-up that skipped audio (`audio catch-up:`).
  *
  * Not thread-safe: [AudioSeam] calls it on the read thread, under its own lock.
  */
 class AudioCatchUp(
-    /** One plain line per catch-up that skipped audio: which stream, how far behind, how much skipped. */
+    /** The plain lines: one per stream at each stall (its baseline or why none), one per catch-up that skipped audio. */
     private val report: (String) -> Unit = {},
 ) {
     companion object {
@@ -40,8 +45,12 @@ class AudioCatchUp(
         private const val SLOTS = 32
         const val HISTORY_S = 10L
 
-        /** A stream was playing when the stall began if a packet of it came within this before the silence. */
-        const val FLOWING_MS = 500L
+        /**
+         * A stream was playing when the stall began if a packet of it came within this before the silence: the stream's own
+         * [GAP_RESET_MS], as its history holds across shorter gaps. Was 500 ms, which the bench's media stream, sent in
+         * bursts with most of a second between them, failed whenever the link went quiet between two (1 Dec, six stalls).
+         */
+        const val FLOWING_MS = 2_000L
 
         /** A stream back after this long without a packet, outside a stall (a pause), starts a fresh baseline. */
         const val GAP_RESET_MS = 2_000L
@@ -55,11 +64,12 @@ class AudioCatchUp(
         const val BOUND_MAX_MS = 600L
 
         /**
-         * A history whose spread is wider than this, or whose lowest value moved more than [DRIFT_MAX_MS] from its oldest
-         * second to its newest, is no baseline: a media clock that keeps pace with arrivals stays put within the phone's
-         * bursts and the network's jitter.
+         * A history whose earliest arrivals (its lowest `arrival - media time`) in its older half and in its newer half differ
+         * by more than this is no baseline: a stamp clock that keeps pace with arrivals stays put, whatever the phone's
+         * bursts. Halves, not single seconds: a second can hold only the head of a burst (the link went quiet mid-burst), and
+         * its lowest value then sits most of the burst's spread above the others. A wide spread is no reason by itself: the
+         * bound is capped.
          */
-        const val SPREAD_MAX_MS = 2_000L
         const val DRIFT_MAX_MS = 300L
 
         /** How long after the link came back a catch-up may skip: the queued burst is through well within it. */
@@ -98,7 +108,9 @@ class AudioCatchUp(
         var catching = false
         var own = false
         var base = 0L
+        var spread = 0L
         var bound = 0L
+        var historyS = 0L
         var skipped = 0
         var fromMs = 0L
         var toMs = 0L
@@ -141,7 +153,9 @@ class AudioCatchUp(
         refAt = NONE
         for (s in streams.values) {
             if (s.windowEnd != NONE) close(s)
-            arm(s, flowing = s.lastArrival != NONE && s.lastArrival >= began - FLOWING_MS)
+            val quietMs = if (s.lastArrival == NONE) Long.MAX_VALUE else began - s.lastArrival
+            // A stream not heard for longer than its history is long gets no line: it is no part of what was playing.
+            arm(s, if (quietMs > FLOWING_MS) "its last packet came $quietMs ms before the silence" else null, quietMs > HISTORY_S * MS_PER_S)
         }
     }
 
@@ -186,20 +200,34 @@ class AudioCatchUp(
         val s = Stream(scid, name)
         streams[scid] = s
         // Set up during the window: no history of its own, so it is judged by the streams beside it.
-        if (windowEnd != NONE && nowMs <= windowEnd) arm(s, flowing = false)
+        if (windowEnd != NONE && nowMs <= windowEnd) arm(s, "set up ${nowMs - (windowEnd - WINDOW_MS)} ms after the link came back")
         return s
     }
 
+    /**
+     * Open this stall's window for [s]: its own baseline, unless [notOwn] says why it can't have one (or [baseline] finds
+     * none to trust). One line says which, unless [quiet].
+     */
     private fun arm(
         s: Stream,
-        flowing: Boolean,
+        notOwn: String?,
+        quiet: Boolean = false,
     ) {
         s.windowEnd = windowEnd
         s.stallMs = stallMs
         s.catching = true
         s.skipped = 0
         s.behindMs = 0L
-        s.own = flowing && baseline(s)
+        val why = notOwn ?: baseline(s)
+        s.own = why == null
+        if (quiet) return
+        val how =
+            if (why == null) {
+                "its own baseline from ${s.historyS} s of ordinary arrivals: spread ${s.spread} ms, bound ${s.bound} ms"
+            } else {
+                "no baseline of its own ($why); judged by the streams beside it, or played as it comes"
+            }
+        report("audio catch-up armed: ${s.name} (scid ${s.scid}) after a ${s.stallMs} ms link stall — $how")
     }
 
     /** Unwrap the 32-bit stamp; false when this packet starts a new timeline (the first, another rate, a step back). */
@@ -238,30 +266,39 @@ class AudioCatchUp(
         s.lastSecond = sec
     }
 
-    /** The stream's baseline and bound from its last [HISTORY_S] s of ordinary arrivals; false when it has none to trust. */
-    private fun baseline(s: Stream): Boolean {
-        if (s.lastSecond == NONE) return false
+    /**
+     * The stream's baseline, spread and bound from its last [HISTORY_S] s of ordinary arrivals: null when set, else why it
+     * has none to trust.
+     */
+    private fun baseline(s: Stream): String? {
+        if (s.lastSecond == NONE) return "no ordinary arrivals since it started or came back"
+        var first = Long.MAX_VALUE
         var low = Long.MAX_VALUE
         var high = Long.MIN_VALUE
-        var oldest = Long.MAX_VALUE
-        var oldestLow = 0L
-        var newestLow = 0L
         for (i in 0 until SLOTS) {
             val sec = s.second[i]
             if (sec == NONE || sec <= s.lastSecond - HISTORY_S) continue
+            first = minOf(first, sec)
             low = minOf(low, s.low[i])
             high = maxOf(high, s.high[i])
-            if (sec < oldest) {
-                oldest = sec
-                oldestLow = s.low[i]
-            }
-            if (sec == s.lastSecond) newestLow = s.low[i]
         }
-        val spread = high - low
-        if (spread > SPREAD_MAX_MS || abs(newestLow - oldestLow) > DRIFT_MAX_MS) return false
+        // The earliest arrivals in each half of the history, split at its middle second.
+        val middle = Math.floorDiv(first + s.lastSecond, 2L)
+        var olderLow = Long.MAX_VALUE
+        var newerLow = Long.MAX_VALUE
+        for (i in 0 until SLOTS) {
+            val sec = s.second[i]
+            if (sec == NONE || sec < first) continue
+            if (sec <= middle) olderLow = minOf(olderLow, s.low[i]) else newerLow = minOf(newerLow, s.low[i])
+        }
+        s.historyS = s.lastSecond - first + 1
+        if (first < s.lastSecond && abs(newerLow - olderLow) > DRIFT_MAX_MS) {
+            return "its earliest arrivals moved ${abs(newerLow - olderLow)} ms between the halves of its last ${s.historyS} s"
+        }
         s.base = low
-        s.bound = (spread + MARGIN_MS).coerceIn(BOUND_MIN_MS, BOUND_MAX_MS)
-        return true
+        s.spread = high - low
+        s.bound = (s.spread + MARGIN_MS).coerceIn(BOUND_MIN_MS, BOUND_MAX_MS)
+        return null
     }
 
     private fun judge(
@@ -276,8 +313,10 @@ class AudioCatchUp(
         if (s.own) {
             late = offset - s.base
             excess = late - s.bound
+            // For the streams beside it: over its ordinary spread + the margin, not the capped bound, so that its own
+            // ordinary bursts (a media spread wider than the cap) never read as stale for another stream's live packets.
             refLate = late
-            refExcess = excess
+            refExcess = late - maxOf(s.spread + MARGIN_MS, BOUND_MIN_MS)
             refAt = nowMs
         } else if (refAt != NONE && nowMs - refAt <= REF_FRESH_MS) {
             late = refLate
