@@ -99,9 +99,9 @@ class AboutPaneTest {
     }
 
     @Test
-    fun `the list's line for About gives the version, then what else About holds`() {
-        assertEquals("Version 3.31 · Privacy and lyrics", AboutText.summary("3.31"))
-        assertEquals("a version the package manager can't give is left out", "Privacy and lyrics", AboutText.summary(null))
+    fun `the list's line for About says what About holds, in the owner's words`() {
+        // The owner, 1 Dec (B8.2): "Privacy and lyrics" became this, the version one of what About holds.
+        assertEquals("Lyrics, privacy, and version", AboutText.SUMMARY)
     }
 
     private companion object {

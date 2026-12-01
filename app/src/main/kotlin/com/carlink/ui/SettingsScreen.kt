@@ -92,7 +92,6 @@ import com.carlink.ui.settings.TroubleshootPane
 import com.carlink.ui.settings.VehiclePane
 import com.carlink.ui.settings.VehicleStore
 import com.carlink.ui.settings.VehicleText
-import com.carlink.ui.settings.rememberAppVersion
 import com.carlink.ui.settings.rememberSettingsLiveState
 import com.carlink.ui.theme.LocalCarlinkColors
 import com.carlink.usb.BridgeAccessHub
@@ -305,7 +304,6 @@ private fun categorySummaries(
     val vehicle = remember { VehicleStore.get(context) }
     val vehicleGps by vehicle.carGps.collectAsState()
     val vehicleShares by vehicle.shares.collectAsState()
-    val version = rememberAppVersion()
     val session by panes.carlinkManager.linkedOver.collectAsState()
     return mapOf(
         SettingsCategory.PHONES to SettingsModel.phonesSummary(live.connectedPhone, live.devices.size),
@@ -315,7 +313,7 @@ private fun categorySummaries(
         SettingsCategory.VEHICLE to VehicleText.summary(vehicleGps, vehicleShares),
         SettingsCategory.TROUBLESHOOT to SettingsModel.troubleshootSummary(live.driveLog, live.driveLogTrouble != null),
         SettingsCategory.ADAPTER to SettingsModel.adapterSummary(panes.carlinkManager.adapterName, live.box, session),
-        SettingsCategory.ABOUT to AboutText.summary(version),
+        SettingsCategory.ABOUT to AboutText.SUMMARY,
         SettingsCategory.BRIDGE to BridgeAccessText.summary(access),
     )
 }

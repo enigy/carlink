@@ -117,10 +117,13 @@ private fun AdapterStatusCard(
     }
 }
 
-/** The pane's words: plain functions, for its test. */
+/** The pane's words, for its test. */
 internal object AboutText {
-    /** The list's line for About: the app's version ([version] null when the package manager can't say), then what else it holds. */
-    fun summary(version: String?): String = version?.let { "Version $it · " }.orEmpty() + "Privacy and lyrics"
+    /**
+     * The list's line for About: what it holds, in the owner's words (1 Dec, B8.2: was "Version 3.31 · Privacy and lyrics").
+     * The version itself is About's App version row.
+     */
+    const val SUMMARY = "Lyrics, privacy, and version"
 }
 
 /** The published privacy policy (PRIVACY.md on main), the address Google Play lists too. */
