@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
+import kotlin.math.abs
 
 /** Where an adapter update stands, for Settings and the connecting screen ([AdapterUpdateSession.phase]). */
 sealed interface UpdatePhase {
@@ -120,6 +121,12 @@ interface UpdateHost {
 
     /** Send MGMT_INSTALL_CONFIRM, the driver having agreed to finish the install: the ACK's status, or null with no answer. */
     fun confirmInstall(): Int?
+
+    /** The first step of an update in steps, as kept across Carlink's restarts ([FirstStep]); null when none is kept. */
+    fun firstStep(): FirstStep?
+
+    /** Keep [step] across Carlink's restarts, in place of any kept before; null forgets it. */
+    fun keepFirstStep(step: FirstStep?)
 }
 
 /**
@@ -128,8 +135,9 @@ interface UpdateHost {
  * the packages ([packages]) into what Settings offers: the newest the adapter can take, a first step when the newest
  * updates only from a newer version than it runs ([UpdatePlan]; the owner, 1 Dec). It never prompts: an update starts
  * only on the driver's tap, confirmed ([update]), and not while the [host] has a reason against it (the car moving, a
- * call). A step's commit offers the next step, which waits for its own tap and confirm, and says it is the next step of
- * the same update on the install the first step was sent to ([firstStep]; the owner, 1 Dec: "Step 2 of 2").
+ * call). A step's commit offers the next step, which waits for its own tap and confirm, and says it is step 2 of the same
+ * update on the install the first step was sent to, as Carlink keeps that across its restarts ([firstStep]; the owner,
+ * 1 Dec: "Step 2 of 2").
  *
  * The package is checked, sent to the adapter (CH_FILE) and started (MGMT_UPDATE). The adapter installs it as a
  * trial and restarts; this session lasts across that restart ([reset] keeps it), and each SUBSCRIBE and each poll
@@ -165,6 +173,8 @@ class AdapterUpdateSession(
         val roomRecheckMs: Long = 20_000,
         /** And for how long, from the session's start. */
         val roomRecheckForMs: Long = 180_000,
+        /** How long a first step taken is kept ([FirstStep]), either way of the clock: 30 days. */
+        val firstStepForMs: Long = 2_592_000_000,
     )
 
     /** What MGMT_INFO said of the adapter in use, and the packages this build knows for it. */
@@ -172,26 +182,20 @@ class AdapterUpdateSession(
         val takesUpdates: Boolean = false,
         val freeKb: Int? = null,
         val pkgs: List<UpdatePackage> = emptyList(),
+        /** Its `"update"` at this session's start; null until read. */
+        val updateState: UpdateState? = null,
     )
 
     private val adapter = MutableStateFlow(Adapter())
 
-    /** The first step of an update in steps, as the driver confirmed it: the install it was for, by its key, and the version that ran. */
-    private data class FirstStep(
-        val key: String,
-        val from: String,
-    )
-
-    // Set on the confirm ([update]) and kept, as [phase] is, across the adapter's restarts and later sessions, for the
-    // app's life (not saved): the later steps' offers say where they stand, to that install only (serial and install id,
-    // [OneFileInstall.recordKey], which updates keep). Any other adapter, or a fresh install, has its updates offered plainly.
-    private val firstStep = MutableStateFlow<FirstStep?>(null)
+    // The first step of an update in steps the driver confirmed ([update]), kept by the host across Carlink's restarts:
+    // the second step's offers say so, to that install only ([UpdatePlan.secondStep]); [settleFirstStep] forgets it.
+    private val firstStep = MutableStateFlow(host.firstStep())
 
     /** What Settings offers the adapter in use. */
     val offer: StateFlow<UpdateOffer> =
         combine(install, adapter, firstStep) { i, a, f ->
-            val stepsFrom = f?.takeIf { it.key == i?.recordKey }?.from
-            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish, stepsFrom) else UpdateOffer.None
+            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish, f?.takeUnless { stale(it) }) else UpdateOffer.None
         }.stateIn(scope, SharingStarted.Eagerly, UpdateOffer.None)
 
     private val phaseState = MutableStateFlow<UpdatePhase>(UpdatePhase.Idle)
@@ -213,6 +217,11 @@ class AdapterUpdateSession(
     // The session start's re-reads of the free flash ([recheckRoom]).
     @Volatile private var roomCheck: Job? = null
 
+    init {
+        // Each read of the adapter and of its install, and each turn of the update, settles the first step kept ([settleFirstStep]).
+        scope.launch { combine(install, adapter, phaseState) { i, a, _ -> i to a.updateState }.collect { (i, state) -> settleFirstStep(i, state) } }
+    }
+
     /** A session is up (after CT_SUBSCRIBE): read the adapter, and the outcome of an update in flight. */
     fun onSubscribed() {
         if (!switches.enabled) return
@@ -220,7 +229,7 @@ class AdapterUpdateSession(
             val b = host.box() ?: return@launch
             val pkgs = packages.known().sortedBy { OcbmVersion.key(it.version) }
             val info = b.info()?.let(::parse)
-            adapter.value = Adapter(b.takesUpdates, freeKb(info), pkgs)
+            adapter.value = Adapter(b.takesUpdates, freeKb(info), pkgs, info?.let { UpdateState.of(it.optString("update")) })
             logInfo(
                 "[UPDATE] adapter takes updates=${b.takesUpdates}, ${adapter.value.freeKb ?: "?"} KB free; " +
                     "package${if (pkgs.size > 1) "s" else ""} ${pkgs.joinToString { "${it.version} (from ${it.fromMin}, ~${it.needKb} KB)" }.ifEmpty { "none" }}",
@@ -301,8 +310,7 @@ class AdapterUpdateSession(
             }
             val step = confirmed.step
             logWarn("[UPDATE] update to ${pkg.version} confirmed in the app${step?.let { " (step ${it.at} of ${it.of})" }.orEmpty()}", tag = Logger.Tags.ADAPTR)
-            val key = install.value?.recordKey.orEmpty()
-            if (step != null && step.at == 1 && key.isNotEmpty()) firstStep.value = FirstStep(key, step.have)
+            if (step != null && step.at == 1) noteFirstStep(pkg)
             phaseState.value = UpdatePhase.Downloading(pkg.version, 0, 0)
             job?.cancel()
             job = scope.launch(Dispatchers.IO) { run(pkg.version) }
@@ -505,9 +513,65 @@ class AdapterUpdateSession(
             if (next is UpdatePhase.Updating) return
             deadline?.cancel()
             logWarn("[UPDATE] outcome: ${info.optString("update_result")}", tag = Logger.Tags.ADAPTR)
-            if (next is UpdatePhase.Updated) host.updated()
+            if (next is UpdatePhase.Updated) {
+                host.updated()
+                firstStep.value?.takeIf { OcbmVersion.same(it.step2, next.version) }?.let { forgetFirstStep(it, "its second step, ${next.version}, committed") }
+            }
         }
     }
+
+    /** The driver confirmed a first step, to [pkg]: keep it for the install in use, across Carlink's restarts too. Under [lock]. */
+    private fun noteFirstStep(pkg: UpdatePackage) {
+        // An install that gave neither serial nor install id can't be told from another: its second step goes unsaid.
+        val unit = install.value?.unit ?: return
+        val next = UpdatePlan.steps(pkg.version, adapter.value.pkgs).firstOrNull() ?: return
+        val kept = FirstStep(unit, step1 = pkg.version, step2 = next.version, sinceMs = System.currentTimeMillis())
+        firstStep.value = kept
+        host.keepFirstStep(kept)
+        logInfo("[UPDATE] first step kept: ${pkg.version}, then ${next.version}", tag = Logger.Tags.ADAPTR)
+    }
+
+    /**
+     * The first step kept ([firstStep]) against what this session read of the adapter: the install [i], and its update's
+     * [state] at the session's start. Forgotten once older than [Timing.firstStepForMs], when another adapter or install
+     * is read (a hash differs, [AdapterUnit.sameAs]), or when this one runs another version than the first step's. Not while
+     * that update is placed or in its trial, by this session's phase or the adapter's word: until its commit the adapter
+     * says the version it replaces (enigy/ocbm ocbm_dispatch.sh). The second step's commit forgets it too ([settle]).
+     */
+    private fun settleFirstStep(
+        i: OneFileInstall?,
+        state: UpdateState?,
+    ) {
+        synchronized(lock) {
+            val f = firstStep.value ?: return
+            val same = i?.unit?.let { f.unit.sameAs(it) }
+            val have = i?.version
+            val settled = phaseState.value !is UpdatePhase.Updating && state != null && state !in IN_FLIGHT
+            val moved = have != null && !OcbmVersion.same(have, f.step1)
+            val why =
+                when {
+                    stale(f) -> "it was kept too long"
+                    same == false -> "another adapter or install is in use"
+                    same == true && settled && moved -> "the adapter runs $have"
+                    else -> return
+                }
+            forgetFirstStep(f, why)
+        }
+    }
+
+    /** Forget [f], the first step kept, here and by the host; under [lock]. The log names versions only, never the install. */
+    private fun forgetFirstStep(
+        f: FirstStep,
+        why: String,
+    ) {
+        if (firstStep.value != f) return
+        firstStep.value = null
+        host.keepFirstStep(null)
+        logInfo("[UPDATE] first step to ${f.step1} forgotten: $why", tag = Logger.Tags.ADAPTR)
+    }
+
+    /** Kept longer than [Timing.firstStepForMs], either way of the clock: a clock set back or ahead keeps none alive. */
+    private fun stale(f: FirstStep): Boolean = abs(System.currentTimeMillis() - f.sinceMs) > timing.firstStepForMs
 
     /** The phase MGMT_INFO's [state] and [result] stand for, in an update to [to]; null when they say nothing new. */
     private fun next(
@@ -536,5 +600,8 @@ class AdapterUpdateSession(
         const val MS_PER_S = 1000
         const val NOT_STARTED = "The update didn't start"
         const val NOT_INSTALLED = "The update wasn't installed"
+
+        /** An update's states in which the adapter still says the version it replaces. */
+        val IN_FLIGHT = setOf(UpdateState.INSTALLING, UpdateState.TRIAL)
     }
 }

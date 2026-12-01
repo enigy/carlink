@@ -162,54 +162,64 @@ class AdapterUpdateTest {
         )
     }
 
-    // stepsFrom: the version this install ran when the driver confirmed its first step (the session's record of it).
+    // A first step taken, as the session keeps it ([FirstStep]): for the install it went to (a made-up serial and install
+    // id, kept as their hashes), 2.7.1, then 2.8.0.
+
+    private fun finalOn(
+        version: String,
+        serial: String = "ABC",
+        installId: String? = "0123456789abcdef",
+    ) = OneFileInstall(InstallMode.FINAL, version, serial = serial, installId = installId)
+
+    private val taken = FirstStep(requireNotNull(finalOn("2.7.1").unit), step1 = "2.7.1", step2 = "2.8.0", sinceMs = 0L)
 
     @Test
     fun `after its first step, the install on the step's version is offered the newest as step 2 of 2, still its own update`() {
         // The owner, 1 Dec: "Step 2 of 2", so the driver knows it is the second half of the same update.
         val second = UpdateStep(of = 2, last = next, have = "2.7.1", at = 2)
-        assertEquals(UpdateOffer.InPlace(next, second), updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, pins, 9000, stepsFrom = "2.6.5"))
+        assertEquals(UpdateOffer.InPlace(next, second), updateOffer(finalOn("2.7.1"), true, pins, 9000, firstStep = taken))
         assertEquals("Step 2 of 2: this adapter now runs OCBM 2.7.1, so it can take OCBM 2.8.0.", second.line(next))
-        assertEquals(second, UpdatePlan.laterStep("2.6.5", "2.7.1", pins.reversed()))
+        assertEquals(second, UpdatePlan.secondStep(taken, finalOn("2.7.1"), pins.reversed()))
         // The room checked is its own figure (about 1200 KB), and a confirmed install waits for the drive's end, as before.
         assertEquals(
             UpdateOffer.CannotTake(next, "It needs about 1200 KB of flash, and this adapter has 1000 KB free.", second),
-            updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, pins, freeKb = 1000, stepsFrom = "2.6.5"),
+            updateOffer(finalOn("2.7.1"), true, pins, freeKb = 1000, firstStep = taken),
         )
-        assertEquals(UpdateOffer.AfterThisDrive(next, second), updateOffer(OneFileInstall(InstallMode.CONFIRMED, "2.7.1"), true, pins, 9000, stepsFrom = "2.6.5"))
+        val confirmed = finalOn("2.7.1").copy(mode = InstallMode.CONFIRMED)
+        assertEquals(UpdateOffer.AfterThisDrive(next, second), updateOffer(confirmed, true, pins, 9000, firstStep = taken))
     }
 
     @Test
-    fun `an update in one step says no step, nor does an adapter off the first step's way`() {
-        val onStep = OneFileInstall(InstallMode.FINAL, "2.7.1")
-        assertEquals("no first step confirmed", UpdateOffer.InPlace(next), updateOffer(onStep, true, pins, 9000))
-        assertEquals("from 2.7.1 it is one step", UpdateOffer.InPlace(next), updateOffer(onStep, true, pins, 9000, stepsFrom = "2.7.1"))
+    fun `no step 2 but for the install the first step went to, on its version, offered the version kept as the second's`() {
+        val plain = UpdateOffer.InPlace(next)
+        assertEquals("no first step kept", plain, updateOffer(finalOn("2.7.1"), true, pins, 9000))
+        assertEquals("another adapter", plain, updateOffer(finalOn("2.7.1", serial = "XYZ"), true, pins, 9000, firstStep = taken))
+        assertEquals("a fresh install", plain, updateOffer(finalOn("2.7.1", installId = "fedcba9876543210"), true, pins, 9000, firstStep = taken))
+        assertEquals("its install id not read", plain, updateOffer(finalOn("2.7.1", installId = null), true, pins, 9000, firstStep = taken))
+        assertEquals("no identifier", plain, updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, pins, 9000, firstStep = taken))
+        assertEquals("a version no step installs", plain, updateOffer(finalOn("2.7.2"), true, pins, 9000, firstStep = taken))
+        assertEquals("another second step", plain, updateOffer(finalOn("2.7.1"), true, pins, 9000, firstStep = taken.copy(step2 = "2.9.0")))
+        assertEquals("nothing past the newest", UpdateOffer.None, updateOffer(finalOn("2.8.0"), true, pins, 9000, firstStep = taken))
         assertEquals(
-            "a version no step installs",
-            UpdateOffer.InPlace(next),
-            updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.2"), true, pins, 9000, stepsFrom = "2.6.5"),
-        )
-        assertEquals("nothing past the newest", UpdateOffer.None, updateOffer(OneFileInstall(InstallMode.FINAL, "2.8.0"), true, pins, 9000, stepsFrom = "2.6.5"))
-        assertEquals(
-            "a first step undone is step 1 again",
+            "the first step not taken yet: step 1 of 2 again",
             UpdateOffer.InPlace(published, UpdateStep(2, next, "2.6.5")),
-            updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, pins, 9000, stepsFrom = "2.6.5"),
+            updateOffer(finalOn("2.6.5"), true, pins, 9000, firstStep = taken),
         )
     }
 
     @Test
-    fun `this release's single 2_7_1 pin says no step to any adapter, whatever the session recorded`() {
+    fun `this release's single 2_7_1 pin says no step to any adapter, whatever first step is kept`() {
         val single = AdapterUpdates.PINS.map { it.pkg }
-        val adapters = listOf("1.0.0", "1.0.1", "2.0.0", "2.6.5", "2.7.0", "2.7.1").flatMap { v -> InstallMode.entries.map { OneFileInstall(it, v) } }
+        val adapters = listOf("1.0.0", "1.0.1", "2.0.0", "2.6.5", "2.7.0", "2.7.1").flatMap { v -> InstallMode.entries.map { finalOn(v).copy(mode = it) } }
+        val kept = listOf(null, taken, taken.copy(step1 = "2.6.5", step2 = "2.7.1"), taken.copy(step1 = "1.0.1", step2 = "2.7.1"))
         for (install in adapters) {
             for (free in listOf(null, 1000, 9000)) {
-                for (from in listOf(null, "1.0.0", "1.0.1", "2.6.5", install.version)) {
-                    val offer = updateOffer(install, true, single, free, stepsFrom = from)
-                    assertNull("${install.version}, ${install.mode.wire}, $free KB free, first step from $from: $offer", offer.step)
+                for (firstStep in kept) {
+                    val offer = updateOffer(install, true, single, free, firstStep = firstStep)
+                    assertNull("${install.version}, ${install.mode.wire}, $free KB free, ${firstStep?.step1} then ${firstStep?.step2}: $offer", offer.step)
                 }
             }
         }
-        assertNull(UpdatePlan.laterStep("2.6.5", "2.7.1", single))
     }
 
     // ---- the adapter's result lines (enigy/ocbm f8f18c8: ocbm_update.sh and ocbm_dispatch.sh) ---------

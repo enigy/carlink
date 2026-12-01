@@ -116,6 +116,8 @@ import com.carlink.ocbm.BridgeBulkTransport
 import com.carlink.ocbm.CarPlayDock
 import com.carlink.ocbm.CarPlaySessionRecord
 import com.carlink.ocbm.ConnectAttempt
+import com.carlink.ocbm.FirstStep
+import com.carlink.ocbm.FirstStepRecord
 import com.carlink.ocbm.HelloReplay
 import com.carlink.ocbm.HostInstanceNonce
 import com.carlink.ocbm.InstallMode
@@ -728,6 +730,9 @@ class CarlinkManager(
      */
     fun offersStockRemoval(install: OneFileInstall): Boolean = mayConfirmInstall(install.mode, buildAllows = BuildConfig.INSTALL_CONFIRM)
 
+    /** The first step of an update in steps the driver confirmed, kept across Carlink's restarts for its second step's line. */
+    private val updateSteps = FirstStepRecord(context.applicationContext)
+
     /** Updating the adapter in use to a newer OCBM from Settings › Adapter Config (remote updates plan, U2). */
     val adapterUpdate =
         AdapterUpdateSession(
@@ -742,6 +747,10 @@ class CarlinkManager(
                     override fun carriedCarPlay(): Boolean = this@CarlinkManager.carriedCarPlay()
 
                     override fun confirmInstall(): Int? = oneFileInstall.confirmFinish()
+
+                    override fun firstStep(): FirstStep? = updateSteps.read()
+
+                    override fun keepFirstStep(step: FirstStep?) = updateSteps.write(step)
                 },
             packages = AdapterUpdateStore(context.applicationContext),
             install = oneFileInstall.install,

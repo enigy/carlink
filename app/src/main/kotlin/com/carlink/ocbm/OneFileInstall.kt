@@ -1,5 +1,7 @@
 package com.carlink.ocbm
 
+import com.carlink.link.AdapterUnit
+
 /**
  * The OCBM one-file install as the adapter reports it (OCBM one-file install handoff, 10-28; enigy/ocbm
  * 153df7f): MGMT_INFO's `"install"` on an adapter with CAP_INSTALL. A stick or the app installs OCBM
@@ -43,6 +45,12 @@ data class OneFileInstall(
      * proven before it had carried CarPlay, after a back to stock and a fresh install). Empty without a serial.
      */
     val recordKey: String get() = if (serial.isEmpty() || installId == null) serial else "$serial/$installId"
+
+    /**
+     * The install as a record that outlasts Carlink keeps it ([FirstStep]): the hashes of its serial and install id, as the
+     * Wi-Fi set-up keeps an adapter ([AdapterUnit]: never the serial itself). Null when it gave neither.
+     */
+    val unit: AdapterUnit? get() = AdapterUnit.of(mapOf("serial" to serial, "install_id" to installId.orEmpty()))
 
     companion object {
         /** The box's install id file. */

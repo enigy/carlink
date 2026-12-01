@@ -1,5 +1,7 @@
 package com.carlink.ocbm
 
+import com.carlink.link.AdapterUnit
+
 // Updating an adapter that already runs OCBM (remote updates plan, U2; enigy/ocbm f8f18c8): the package
 // goes over the OCBM link to /tmp/ocbm-update.tgz, MGMT_UPDATE starts ocbm_update.sh, and the adapter
 // installs it as a trial that keeps the update only once its start-up self-test passes.
@@ -14,6 +16,12 @@ object OcbmVersion {
         a: String,
         b: String,
     ): Boolean = key(a) > key(b)
+
+    /** Whether [a] and [b] are the same version in the adapter's order ("2.7" is "2.7.0"). */
+    fun same(
+        a: String,
+        b: String,
+    ): Boolean = key(a) == key(b)
 
     /** The adapter's sort key: three six-digit parts, then `~` for a release or `-` and the pre-release tag. */
     internal fun key(version: String): String {
@@ -48,7 +56,7 @@ data class UpdatePackage(
  * 1 Dec: a release's package may update only from the release before it, and older adapters take that one first): it is
  * step [at] of [of], on an adapter that runs [have], to [last], the newest. Each step is its own update, offered and
  * confirmed on its own; the next is offered once the adapter runs this one's version. A step after the first is said only
- * to the install the first was sent to ([UpdatePlan.laterStep], [AdapterUpdateSession]).
+ * to the install the first was sent to ([UpdatePlan.secondStep], [FirstStep]).
  */
 data class UpdateStep(
     val of: Int,
@@ -68,6 +76,20 @@ data class UpdateStep(
             "Step $at of $of: this adapter now runs OCBM $have, so it can take OCBM ${pkg.version}."
         }
 }
+
+/**
+ * The first step of an update in steps, once the driver confirmed it (the owner, 1 Dec: "Step 2 of 2"), as Carlink keeps it
+ * across its own restarts ([AdapterUpdateSession], [UpdateHost.firstStep]): between the steps the adapter restarts into its
+ * trial, and the head unit may sleep or Carlink restart. [unit] is the install it went to, by the hashes of its serial and
+ * install id ([OneFileInstall.unit]: never the serial itself); [step1] the version that step installs; [step2] the version
+ * the step after it installs; [sinceMs] when the driver confirmed it.
+ */
+data class FirstStep(
+    val unit: AdapterUnit,
+    val step1: String,
+    val step2: String,
+    val sinceMs: Long,
+)
 
 /** Which of this build's packages an adapter takes, in what order. */
 object UpdatePlan {
@@ -90,18 +112,21 @@ object UpdatePlan {
     }
 
     /**
-     * Where an adapter on [have] stands in the update in steps whose first step it was sent from [from] (the session's
-     * record, [AdapterUpdateSession]): the step after the one that installed [have], while one is left. Null off that
-     * update's way (still on [from], its first step undone; or on a version none of its steps installs), or at its end.
+     * Step 2 of the update in steps whose first step [taken] is, for [install]: said only to the install the first went to
+     * (the same hashes, [OneFileInstall.unit]), once it runs the version the first installs, one of [pkgs], and is offered
+     * the version kept as the second's. Null otherwise: another adapter or install, or an adapter off that update's way.
      */
-    fun laterStep(
-        from: String,
-        have: String,
+    fun secondStep(
+        taken: FirstStep,
+        install: OneFileInstall,
         pkgs: List<UpdatePackage>,
     ): UpdateStep? {
-        val plan = steps(from, pkgs)
-        val done = plan.indexOfFirst { OcbmVersion.key(it.version) == OcbmVersion.key(have) }
-        return if (done < 0 || done == plan.lastIndex) null else UpdateStep(plan.size, plan.last(), have, at = done + 2)
+        val have = install.version ?: return null
+        val rest = steps(have, pkgs)
+        val next = rest.firstOrNull() ?: return null
+        val ours = install.unit == taken.unit && pkgs.any { OcbmVersion.same(it.version, taken.step1) }
+        val onItsWay = OcbmVersion.same(have, taken.step1) && OcbmVersion.same(next.version, taken.step2)
+        return if (ours && onItsWay) UpdateStep(of = rest.size + 1, last = rest.last(), have = have, at = 2) else null
     }
 
     /**
@@ -167,9 +192,9 @@ sealed interface UpdateOffer {
  * itself), of the packages this build knows ([pkgs], [UpdatePlan]): the newest it can take now, a step of more than one
  * when the newest updates only a newer version than it runs. The room is that package's own figure. A trial adapter
  * without the room finishes its install first (Scott, 1 Nov), from a build that may send the install confirm
- * ([canFinish]); otherwise it can't take the package. [stepsFrom] is the version this install ran when the driver
- * confirmed the first step of an update in steps (the session's record; null when there is none): an offer that is a
- * later step of that update says so (the owner, 1 Dec: "Step 2 of 2"; [UpdatePlan.laterStep]).
+ * ([canFinish]); otherwise it can't take the package. [firstStep] is the first step of an update in steps the driver
+ * confirmed, as the session keeps it (null when none is kept): its second step, offered to the install it went to, says so
+ * (the owner, 1 Dec: "Step 2 of 2"; [UpdatePlan.secondStep]).
  */
 @Suppress("LongParameterList") // the adapter as read, the packages, the build's word on finishing, and the session's on steps
 fun updateOffer(
@@ -178,14 +203,14 @@ fun updateOffer(
     pkgs: List<UpdatePackage>,
     freeKb: Int?,
     canFinish: Boolean = true,
-    stepsFrom: String? = null,
+    firstStep: FirstStep? = null,
 ): UpdateOffer {
     val have = install?.version
     if (have == null || !takesUpdates) return UpdateOffer.None
     val steps = UpdatePlan.steps(have, pkgs)
     val pkg = steps.firstOrNull() ?: return UpdatePlan.nearest(have, pkgs)?.let { tooOld(it, install) } ?: UpdateOffer.None
-    val later = stepsFrom?.let { UpdatePlan.laterStep(it, have, pkgs) }
-    val step = later ?: if (steps.size > 1) UpdateStep(steps.size, steps.last(), have) else null
+    val second = firstStep?.let { UpdatePlan.secondStep(it, install, pkgs) }
+    val step = second ?: if (steps.size > 1) UpdateStep(steps.size, steps.last(), have) else null
     return when {
         install.mode == InstallMode.CONFIRMED -> UpdateOffer.AfterThisDrive(pkg, step)
         freeKb == null || pkg.needKb <= freeKb -> UpdateOffer.InPlace(pkg, step)
