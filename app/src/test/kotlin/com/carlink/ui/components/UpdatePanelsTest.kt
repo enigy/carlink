@@ -54,9 +54,21 @@ class UpdatePanelsTest {
         assertEquals("OCBM 2.7.1 available", updateTitle(first, UpdatePhase.Idle))
         val short = UpdateOffer.CannotTake(stepOne, "It needs about 3349 KB of flash, and this adapter has 3000 KB free.", first.step)
         assertEquals("$why It needs about 3349 KB of flash, and this adapter has 3000 KB free.", updateLine(short, UpdatePhase.Idle))
-        // Step 2, once the adapter runs 2.7.1, is an update like any other.
+        // An offer in a single step says nothing more.
         assertNull(UpdateOffer.InPlace(next).step)
         assertEquals(null, updateLine(UpdateOffer.InPlace(next), UpdatePhase.Idle))
         assertEquals("Its notes.", updateLine(UpdateOffer.InPlace(stepOne), UpdatePhase.Idle))
+    }
+
+    @Test
+    fun `the second of two steps says so, in the first one's place before its notes`() {
+        // The owner, 1 Dec: "Step 2 of 2", so the driver knows it is the second half of the same update. Made-up package.
+        val next = UpdatePackage("2.8.0", "2.7.1", 1200, notes = "Its notes.")
+        val second = UpdateOffer.InPlace(next, UpdateStep(of = 2, last = next, have = "2.7.1", at = 2))
+        val line = "Step 2 of 2: this adapter now runs OCBM 2.7.1, so it can take OCBM 2.8.0."
+        assertEquals(line, second.step?.line(next))
+        assertEquals("$line Its notes.", updateLine(second, UpdatePhase.Idle))
+        assertEquals("OCBM 2.8.0 available", updateTitle(second, UpdatePhase.Idle))
+        assertEquals("Its notes.", updateLine(UpdateOffer.InPlace(next), UpdatePhase.Idle))
     }
 }

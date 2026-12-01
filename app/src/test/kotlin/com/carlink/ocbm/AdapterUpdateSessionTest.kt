@@ -395,9 +395,16 @@ class AdapterUpdateSessionTest {
             byVersion = listOf(stepOne, stepTwo).associate { it.version to UpdateFixtures.packageOf(it.version, it.fromMin, it.needKb) },
         )
 
+    /** A final install on [version], by the made-up serial and install id a first step is remembered for ([OneFileInstall.recordKey]). */
+    private fun finalOn(
+        version: String,
+        serial: String = "ABC",
+        installId: String = "0123456789abcdef",
+    ) = OneFileInstall(InstallMode.FINAL, version, serial = serial, installId = installId)
+
     @Test
-    fun `an older adapter takes the step first, and the next is offered after its commit with its own confirm, never started by itself`() {
-        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+    fun `an older adapter takes the step first, and the next is offered after its commit as step 2 of 2 with its own confirm, never started by itself`() {
+        install.value = finalOn("2.6.5")
         val supplier = twoSteps()
         start(supplier)
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
@@ -414,10 +421,10 @@ class AdapterUpdateSessionTest {
         session.onSubscribed()
         waitUntil(2000) { session.phase.value == UpdatePhase.Updated("2.7.1") }
         waitUntil(2000) { updated.get() >= 1 }
-        install.value = OneFileInstall(InstallMode.FINAL, "2.7.1") // host.updated() reads the install again
+        install.value = finalOn("2.7.1") // host.updated() reads the install again: the same install, on the step's version
 
-        // Step 2 is offered on its own, as any update: in place, with nothing sent until the driver's own Update.
-        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+        // Step 2 is offered on its own, saying so (the owner, 1 Dec): in place, with nothing sent until the driver's own Update.
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo, UpdateStep(of = 2, last = stepTwo, have = "2.7.1", at = 2)) }
         Thread.sleep(200) // shows that nothing goes out by itself
         assertTrue(box!!.pushed.isEmpty() && box!!.started.isEmpty())
         session.dismiss()
@@ -429,6 +436,42 @@ class AdapterUpdateSessionTest {
         waitUntil(2000) { session.phase.value == UpdatePhase.Installing("2.8.0") }
         assertEquals(listOf("2.7.1", "2.8.0"), supplier.asked)
         assertEquals("2.8.0", UpdatePackageFile.read(box!!.pushed.single().second)?.version)
+    }
+
+    @Test
+    fun `an adapter already on the step's version takes the newest in one step, and says no step`() {
+        install.value = finalOn("2.7.1")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        assertEquals(UpdateOffer.InPlace(stepTwo), session.offer.value)
+    }
+
+    @Test
+    fun `after a first step, only the install it went to says step 2, not another adapter or a fresh install on that version`() {
+        install.value = finalOn("2.6.5")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        val second = UpdateOffer.InPlace(stepTwo, UpdateStep(of = 2, last = stepTwo, have = "2.7.1", at = 2))
+        // Each change below changes the offer, so each wait sees the offer read for that install.
+        install.value = finalOn("2.7.1", serial = "XYZ")
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+        install.value = finalOn("2.7.1")
+        waitUntil(2000) { session.offer.value == second }
+        install.value = finalOn("2.7.1", installId = "fedcba9876543210") // this adapter installed again, from a stick
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+    }
+
+    @Test
+    fun `an adapter that doesn't say its serial can't be told from another, so its next step says no step`() {
+        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        install.value = OneFileInstall(InstallMode.FINAL, "2.7.1")
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
     }
 
     @Test

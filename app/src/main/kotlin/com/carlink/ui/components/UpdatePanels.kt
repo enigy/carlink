@@ -89,7 +89,7 @@ internal fun updateLine(
         UpdatePhase.Idle -> offerLine(offer)
     }
 
-/** The offer's line: a first step's why ([UpdateStep.line]), then its notes, or why it can't go in place. */
+/** The offer's line: where a step of more than one stands ([UpdateStep.line]), then its notes, or why it can't go in place. */
 private fun offerLine(offer: UpdateOffer): String? {
     val line =
         when (offer) {

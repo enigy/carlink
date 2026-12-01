@@ -46,20 +46,27 @@ data class UpdatePackage(
 /**
  * Where a package stands when the adapter takes more than one update to reach the newest this build knows (the owner,
  * 1 Dec: a release's package may update only from the release before it, and older adapters take that one first): it is
- * the first of [of] steps, from [have], the version the adapter runs, to [last], the newest. Each step is its own update,
- * offered and confirmed on its own; the next is offered once the adapter runs this one's version.
+ * step [at] of [of], on an adapter that runs [have], to [last], the newest. Each step is its own update, offered and
+ * confirmed on its own; the next is offered once the adapter runs this one's version. A step after the first is said only
+ * to the install the first was sent to ([UpdatePlan.laterStep], [AdapterUpdateSession]).
  */
 data class UpdateStep(
     val of: Int,
     val last: UpdatePackage,
     val have: String,
+    val at: Int = 1,
 ) {
     /**
-     * The first step said, and why (the owner, 1 Dec: "say it is step 1 of 2 and why"), over the offer of [pkg], the step
-     * offered, and in its question: the newest updates only from a newer version than the adapter runs.
+     * The step said over the offer of [pkg], the step offered, and in its question. The first says why (the owner, 1 Dec:
+     * "say it is step 1 of 2 and why"): the newest updates only from a newer version than the adapter runs. A later one
+     * says it is the rest of the same update (the owner, 1 Dec: "Step 2 of 2"): the adapter now runs the step before it.
      */
     fun line(pkg: UpdatePackage): String =
-        "Step 1 of $of: OCBM ${last.version} updates OCBM ${last.fromMin} or newer, and this adapter runs $have, so it takes OCBM ${pkg.version} first."
+        if (at == 1) {
+            "Step 1 of $of: OCBM ${last.version} updates OCBM ${last.fromMin} or newer, and this adapter runs $have, so it takes OCBM ${pkg.version} first."
+        } else {
+            "Step $at of $of: this adapter now runs OCBM $have, so it can take OCBM ${pkg.version}."
+        }
 }
 
 /** Which of this build's packages an adapter takes, in what order. */
@@ -80,6 +87,21 @@ object UpdatePlan {
             at = next.version
         }
         return out
+    }
+
+    /**
+     * Where an adapter on [have] stands in the update in steps whose first step it was sent from [from] (the session's
+     * record, [AdapterUpdateSession]): the step after the one that installed [have], while one is left. Null off that
+     * update's way (still on [from], its first step undone; or on a version none of its steps installs), or at its end.
+     */
+    fun laterStep(
+        from: String,
+        have: String,
+        pkgs: List<UpdatePackage>,
+    ): UpdateStep? {
+        val plan = steps(from, pkgs)
+        val done = plan.indexOfFirst { OcbmVersion.key(it.version) == OcbmVersion.key(have) }
+        return if (done < 0 || done == plan.lastIndex) null else UpdateStep(plan.size, plan.last(), have, at = done + 2)
     }
 
     /**
@@ -145,20 +167,25 @@ sealed interface UpdateOffer {
  * itself), of the packages this build knows ([pkgs], [UpdatePlan]): the newest it can take now, a step of more than one
  * when the newest updates only a newer version than it runs. The room is that package's own figure. A trial adapter
  * without the room finishes its install first (Scott, 1 Nov), from a build that may send the install confirm
- * ([canFinish]); otherwise it can't take the package.
+ * ([canFinish]); otherwise it can't take the package. [stepsFrom] is the version this install ran when the driver
+ * confirmed the first step of an update in steps (the session's record; null when there is none): an offer that is a
+ * later step of that update says so (the owner, 1 Dec: "Step 2 of 2"; [UpdatePlan.laterStep]).
  */
+@Suppress("LongParameterList") // the adapter as read, the packages, the build's word on finishing, and the session's on steps
 fun updateOffer(
     install: OneFileInstall?,
     takesUpdates: Boolean,
     pkgs: List<UpdatePackage>,
     freeKb: Int?,
     canFinish: Boolean = true,
+    stepsFrom: String? = null,
 ): UpdateOffer {
     val have = install?.version
     if (have == null || !takesUpdates) return UpdateOffer.None
     val steps = UpdatePlan.steps(have, pkgs)
     val pkg = steps.firstOrNull() ?: return UpdatePlan.nearest(have, pkgs)?.let { tooOld(it, install) } ?: UpdateOffer.None
-    val step = if (steps.size > 1) UpdateStep(steps.size, steps.last(), have) else null
+    val later = stepsFrom?.let { UpdatePlan.laterStep(it, have, pkgs) }
+    val step = later ?: if (steps.size > 1) UpdateStep(steps.size, steps.last(), have) else null
     return when {
         install.mode == InstallMode.CONFIRMED -> UpdateOffer.AfterThisDrive(pkg, step)
         freeKb == null || pkg.needKb <= freeKb -> UpdateOffer.InPlace(pkg, step)

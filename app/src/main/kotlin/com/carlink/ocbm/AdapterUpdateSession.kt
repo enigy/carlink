@@ -128,7 +128,8 @@ interface UpdateHost {
  * the packages ([packages]) into what Settings offers: the newest the adapter can take, a first step when the newest
  * updates only from a newer version than it runs ([UpdatePlan]; the owner, 1 Dec). It never prompts: an update starts
  * only on the driver's tap, confirmed ([update]), and not while the [host] has a reason against it (the car moving, a
- * call). A step's commit offers the next step, which waits for its own tap and confirm.
+ * call). A step's commit offers the next step, which waits for its own tap and confirm, and says it is the next step of
+ * the same update on the install the first step was sent to ([firstStep]; the owner, 1 Dec: "Step 2 of 2").
  *
  * The package is checked, sent to the adapter (CH_FILE) and started (MGMT_UPDATE). The adapter installs it as a
  * trial and restarts; this session lasts across that restart ([reset] keeps it), and each SUBSCRIBE and each poll
@@ -175,10 +176,22 @@ class AdapterUpdateSession(
 
     private val adapter = MutableStateFlow(Adapter())
 
+    /** The first step of an update in steps, as the driver confirmed it: the install it was for, by its key, and the version that ran. */
+    private data class FirstStep(
+        val key: String,
+        val from: String,
+    )
+
+    // Set on the confirm ([update]) and kept, as [phase] is, across the adapter's restarts and later sessions, for the
+    // app's life (not saved): the later steps' offers say where they stand, to that install only (serial and install id,
+    // [OneFileInstall.recordKey], which updates keep). Any other adapter, or a fresh install, has its updates offered plainly.
+    private val firstStep = MutableStateFlow<FirstStep?>(null)
+
     /** What Settings offers the adapter in use. */
     val offer: StateFlow<UpdateOffer> =
-        combine(install, adapter) { i, a ->
-            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish) else UpdateOffer.None
+        combine(install, adapter, firstStep) { i, a, f ->
+            val stepsFrom = f?.takeIf { it.key == i?.recordKey }?.from
+            if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish, stepsFrom) else UpdateOffer.None
         }.stateIn(scope, SharingStarted.Eagerly, UpdateOffer.None)
 
     private val phaseState = MutableStateFlow<UpdatePhase>(UpdatePhase.Idle)
@@ -279,13 +292,17 @@ class AdapterUpdateSession(
     /** The driver confirmed the update [offer] holds: get the package, send it, and start it. */
     fun update() {
         synchronized(lock) {
-            val pkg = (offer.value as? UpdateOffer.InPlace)?.pkg ?: return
+            val confirmed = offer.value as? UpdateOffer.InPlace ?: return
+            val pkg = confirmed.pkg
             if (phaseState.value is UpdatePhase.Updating) return
             host.notNow()?.let {
                 phaseState.value = UpdatePhase.Failed(NOT_STARTED, it)
                 return
             }
-            logWarn("[UPDATE] update to ${pkg.version} confirmed in the app", tag = Logger.Tags.ADAPTR)
+            val step = confirmed.step
+            logWarn("[UPDATE] update to ${pkg.version} confirmed in the app${step?.let { " (step ${it.at} of ${it.of})" }.orEmpty()}", tag = Logger.Tags.ADAPTR)
+            val key = install.value?.recordKey.orEmpty()
+            if (step != null && step.at == 1 && key.isNotEmpty()) firstStep.value = FirstStep(key, step.have)
             phaseState.value = UpdatePhase.Downloading(pkg.version, 0, 0)
             job?.cancel()
             job = scope.launch(Dispatchers.IO) { run(pkg.version) }
