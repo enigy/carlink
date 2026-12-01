@@ -407,6 +407,9 @@ class OcbmClient(
         }
         // The transport's own word for how the link ended, where it has one (the Wi-Fi link's: who ended it and why).
         transport.setDeadHandler { announceLinkDead(transport.howItEnded ?: "read loop died") }
+        // A stall the Wi-Fi link survived: on the read thread, before the burst of what the box queued meanwhile, so the
+        // audio's catch-up judges that burst (OcbmAvLanes.onLinkStall). USB's transports never call it.
+        transport.stallHandler = { silenceMs -> lanes?.onLinkStall(silenceMs) }
         startTx()
         transport.start()
     }

@@ -110,6 +110,13 @@ class OcbmAvLanes(
     fun feedMetadata(p: ByteArray) = metadataSeam.feed(p)
 
     /**
+     * The Wi-Fi link was silent for [silenceMs] and brings bytes again ([RawBulkTransport.stallHandler]): the audio the
+     * adapter queued meanwhile is judged as it comes, and what is stale is skipped ([com.carlink.ocbm.seam.AudioCatchUp]).
+     * Video needs nothing: it is drawn as it arrives, so its few queued frames are through with the burst.
+     */
+    fun onLinkStall(silenceMs: Long) = audioSeam.linkStalled(silenceMs)
+
+    /**
      * Close every pipe, then join the consumers.
      *
      * Order matters: closing first unblocks a read thread parked in a seam write and gives each
@@ -133,6 +140,7 @@ class OcbmAvLanes(
             "/${videoSeam.gaps.get()} nopipe=${videoSeam.framesDroppedNoPipe.get()} " +
             "keys=${videoSeam.keysReceived.get()} unkeyed=${videoSeam.unkeyed.get()} " +
             "aud=${audioSeam.decryptOk.get()}/${audioSeam.decryptFail.get()}/${audioSeam.unkeyed.get()} " +
+            "stalls=${audioSeam.linkStalls} caughtUp=${audioSeam.catchUps}/${audioSeam.skippedStale} " +
             "meta=${metadataSeam.messagesOut.get()}/${metadataSeam.resyncBytes.get()} " +
             "pipe=${mediaPipe.residentBytes()}/${voicePipe.residentBytes()} shed=${mediaPipe.shed.get()}/${voicePipe.shed.get()}"
 }

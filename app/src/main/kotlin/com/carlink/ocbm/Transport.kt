@@ -46,6 +46,18 @@ interface RawBulkTransport {
      * line ([OcbmClient.onLinkDead]). Null where a transport can't say; the client then says "read loop died", as before.
      */
     val howItEnded: String? get() = null
+
+    /**
+     * Called on the read thread, before the bytes that end it are handed on, when the link brings bytes again after holding
+     * them back for longer than it ever does in ordinary running (`silenceMs`): what the box queued meanwhile follows in a
+     * burst ([OcbmAvLanes.onLinkStall]). Only a transport that can tell a stall keeps one: the Wi-Fi link, whose box sends
+     * a record each second at least. USB's transports never call it.
+     */
+    var stallHandler: ((silenceMs: Long) -> Unit)?
+        get() = null
+        set(ignored) {
+            // Nothing to tell: this transport cannot tell a stall from a quiet box.
+        }
 }
 
 /**
@@ -88,6 +100,13 @@ class FakeTransport : RawBulkTransport {
     @Volatile private var end: String? = null
 
     override val howItEnded: String? get() = end
+
+    @Volatile override var stallHandler: ((silenceMs: Long) -> Unit)? = null
+
+    /** Simulate the link bringing bytes again after holding them back [silenceMs], as the Wi-Fi link tells it. */
+    fun stall(silenceMs: Long) {
+        if (running) stallHandler?.invoke(silenceMs)
+    }
 
     /** Simulate the read loop dying, so teardown paths are testable without hardware; [why] is the transport's own reason, if any. */
     fun killLink(why: String? = null) {

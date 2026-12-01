@@ -20,12 +20,17 @@ import javax.net.SocketFactory
  *
  * A vanished box is noticed within [Timing.deadMs] (the plan's dead-link rule, Carlink's side): the box sends an empty
  * record whenever it has sent nothing for a second, and so does this side ([Timing.keepaliveMs]), so a read that sees no
- * bytes for [Timing.deadMs] means the box is gone (the socket's read timeout). That is 6 s here and 3 s on the box: the
- * head unit's own Wi-Fi scan holds back what the box sends for longer than 3 s ([Timing.deadMs] has the benches). A write
- * stuck for [Timing.writeStallMs] means the same; Android sockets have no send timeout, so the watchdog closes the socket,
- * which ends the stuck write. TCP's own keepalive is not relied on. Either way the dead handler fires once, off the read
- * thread, like a bridge EOF, and the manager's reconnect takes over. How the link ended, and which side ended it, is
- * [howItEnded] ([WifiLinkEnd]): the line the session's error carries into the drive log.
+ * bytes for [Timing.deadMs] means the box is gone (the socket's read timeout). That is 6 s here and 6 s on the box (its
+ * ocbm-link DEAD_AFTER, since 1 Dec, was 3 s): the head unit's own Wi-Fi scan holds back what the box sends for longer
+ * than 3 s ([Timing.deadMs] has the benches). A write stuck for [Timing.writeStallMs] means the same; Android sockets have
+ * no send timeout, so the watchdog closes the socket, which ends the stuck write. TCP's own keepalive is not relied on.
+ * Either way the dead handler fires once, off the read thread, like a bridge EOF, and the manager's reconnect takes over.
+ * How the link ended, and which side ended it, is [howItEnded] ([WifiLinkEnd]): the line the session's error carries into
+ * the drive log.
+ *
+ * A silence the link survives is a stall: bytes after [Timing.stallMs] of nothing, which a box that sends a record each
+ * second never makes in ordinary running. What the box queued meanwhile comes in a burst after it, so the
+ * [stallHandler] hears of it first (the audio's catch-up, [OcbmAvLanes.onLinkStall]), with one log line per stall.
  */
 class WifiBulkTransport private constructor(
     private val socket: Socket,
@@ -45,18 +50,24 @@ class WifiBulkTransport private constructor(
         val keepaliveMs: Long = 1_000,
         /**
          * No bytes from the box for this long: it is gone. It sends a record each second at least, so a box that went is
-         * noticed 5 to 6 s later. Not the box's own 3 s (ocbm-link's DEAD_AFTER): the head unit's own Wi-Fi scan takes its
-         * radio off the link's channel, and nothing the box sends gets through until it is back. On the 30 Nov and 1 Dec
-         * benches the AAOS emulator's scan (each 160 s, Android's schedule while connected) closed an idle hotspot link six
-         * times at 3 s, each just before that scan's results came, 3.4 to 4.6 s after the box's last record (5.6 s with
-         * that record a second earlier). The adapter's own looks off its channel come only while its station is not joined
-         * (wifi_sta.sh), so never under a hotspot link.
+         * noticed 5 to 6 s later. The box's own rule (ocbm-link's DEAD_AFTER) is the same 6 s since 1 Dec, was 3 s: the
+         * head unit's own Wi-Fi scan takes its radio off the link's channel, and nothing the box sends gets through until
+         * it is back. On the 30 Nov and 1 Dec benches the AAOS emulator's scan (each 160 s, Android's schedule while
+         * connected) closed an idle hotspot link six times at 3 s, each just before that scan's results came, 3.4 to 4.6 s
+         * after the box's last record (5.6 s with that record a second earlier). The adapter's own looks off its channel
+         * come only while its station is not joined (wifi_sta.sh), so never under a hotspot link.
          */
         val deadMs: Int = 6_000,
         /** One write stuck for this long: it is gone. */
         val writeStallMs: Long = 3_000,
         /** How often the watchdog looks. */
         val tickMs: Long = 250,
+        /**
+         * Bytes after this long with none, the link still up: a stall ([stallHandler]). The box sends a record each second at
+         * least, so the half second over that is the network's, and a silence this long while audio flows is the link
+         * holding the box's bytes back.
+         */
+        val stallMs: Long = 1_500,
     )
 
     companion object {
@@ -160,6 +171,12 @@ class WifiBulkTransport private constructor(
     @Volatile var lastError: String? = null
         private set
 
+    /** Silences of [Timing.stallMs] and more that the link survived. */
+    @Volatile var stalls: Long = 0
+        private set
+
+    @Volatile override var stallHandler: ((silenceMs: Long) -> Unit)? = null
+
     override fun setReadHandler(handler: (ByteArray, Int) -> Unit) {
         this.handler = handler
     }
@@ -184,12 +201,21 @@ class WifiBulkTransport private constructor(
         var handling = false
         try {
             while (running.get()) {
+                val waitFrom = System.nanoTime()
                 val plain = session.rx.read(input)
                 if (plain == null) {
                     end = WifiLinkEnd.endOfStream()
                     return
                 }
                 lastReadNs = System.nanoTime()
+                // How long the link brought nothing (the wait for this record): past stallMs, a stall it survived. What the box
+                // queued meanwhile follows in a burst, so the stall handler hears of it before those bytes are handed on.
+                val silentMs = (lastReadNs - waitFrom) / NANOS_PER_MS
+                if (records > 0 && silentMs >= timing.stallMs) {
+                    stalls++
+                    log.i("wifi: nothing from the adapter for $silentMs ms and the link held (stall $stalls on this link); what it queued follows")
+                    runCatching { stallHandler?.invoke(silentMs) }.onFailure { log.w("wifi: the stall's handler failed: ${it.javaClass.simpleName}: ${it.message}") }
+                }
                 records++
                 if (plain.isEmpty()) {
                     keepalivesReceived++
@@ -333,5 +359,5 @@ class WifiBulkTransport private constructor(
     override fun diagnostics(): String =
         "wifi link $peer: $records records ($keepalivesReceived keepalives) in, the last " +
             (lastReadNs.takeIf { it != 0L }?.let { "${(System.nanoTime() - it) / NANOS_PER_MS} ms ago" } ?: "never") +
-            ", $bytesRead B in, $bytesWritten B out, $keepalivesSent keepalives out, last error ${lastError ?: "none"}"
+            ", $bytesRead B in, $bytesWritten B out, $keepalivesSent keepalives out, $stalls stalls held, last error ${lastError ?: "none"}"
 }

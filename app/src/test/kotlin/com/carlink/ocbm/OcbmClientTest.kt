@@ -123,6 +123,20 @@ class OcbmClientTest {
     }
 
     @Test
+    fun `a stall the Wi-Fi link survived reaches the armed lanes' audio catch-up, and is nothing before them`() {
+        val t = FakeTransport()
+        val c = newClient(t)
+        t.stall(4_600) // no generation yet: nothing to tell, and nothing breaks
+        t.deliver(Ocbm.CH_CTRL, helloAck())
+        assertTrue(c.subscribe("name: test\n".toByteArray()))
+        val lanes = c.lanes
+        assertNotNull(lanes)
+        t.stall(4_600)
+        assertEquals(1L, lanes!!.audioSeam.linkStalls)
+        assertTrue(lanes.statsLine(), "stalls=1 caughtUp=0/0" in lanes.statsLine())
+    }
+
+    @Test
     fun `the subscribe payload is the verb followed by the config verbatim`() {
         val t = FakeTransport()
         val c = newClient(t)

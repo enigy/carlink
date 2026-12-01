@@ -80,6 +80,42 @@ class WifiBulkTransportTest {
     }
 
     @Test
+    fun `a stall is a silence past the box's keepalive and short of the dead-link rule`() {
+        val t = WifiBulkTransport.Timing()
+        assertEquals(1_500L, t.stallMs)
+        assertTrue(t.stallMs > t.keepaliveMs && t.stallMs < t.deadMs)
+    }
+
+    @Test
+    fun `a silence the link survives is told to the stall handler once, before the bytes after it`() {
+        val timing = fast.copy(keepaliveMs = 100, deadMs = 3_000, stallMs = 300)
+        fakeBox { s, session ->
+            val out = s.getOutputStream()
+            out.write(session.tx.seal("one".toByteArray()))
+            repeat(5) {
+                Thread.sleep(100) // the box's keepalive cadence: no stall
+                out.write(session.tx.keepalive())
+            }
+            Thread.sleep(700) // held back, as by the head unit's own Wi-Fi scan
+            out.write(session.tx.seal("two".toByteArray()) + session.tx.seal("three".toByteArray()))
+            Thread.sleep(5_000)
+        }
+        val events = LinkedBlockingQueue<String>()
+        val t = link(timing)
+        t.setReadHandler { b, n -> events.add(String(b, 0, n)) }
+        t.stallHandler = { ms -> events.add("stall $ms") }
+        t.start()
+        assertEquals("one", events.poll(5, TimeUnit.SECONDS))
+        val stall = events.poll(5, TimeUnit.SECONDS) ?: "none"
+        assertTrue(stall, stall.startsWith("stall "))
+        assertTrue(stall, stall.removePrefix("stall ").toLong() in 600L..2_000L)
+        assertEquals("two", events.poll(5, TimeUnit.SECONDS))
+        assertEquals("three", events.poll(5, TimeUnit.SECONDS))
+        assertEquals(1L, t.stalls)
+        assertTrue(t.diagnostics(), "1 stalls held" in t.diagnostics())
+    }
+
+    @Test
     fun `a session carries the OCBM stream both ways, keepalives dropped`() {
         val fromHost = LinkedBlockingQueue<String>()
         fakeBox { s, session ->
