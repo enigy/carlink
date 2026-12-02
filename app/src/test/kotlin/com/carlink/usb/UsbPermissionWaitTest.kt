@@ -2,11 +2,14 @@ package com.carlink.usb
 
 import com.carlink.logging.LogTrail
 import com.enigy.carlink2.bridge.BridgeContract
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,7 +24,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The USB permission prompt from the first ask to its answer: one owner of the prompt flag, and a late OK picked up. */
 @RunWith(RobolectricTestRunner::class)
 class UsbPermissionWaitTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** The scope's own job: its children are the watches [wait] has started and that haven't ended yet. */
+    private val watches = SupervisorJob()
+    private val scope = CoroutineScope(watches + Dispatchers.IO)
     private val flag = CopyOnWriteArrayList<Boolean>()
     private val events = CopyOnWriteArrayList<UsbPermissionWait.Event>()
     private val wait =
@@ -125,7 +130,8 @@ class UsbPermissionWaitTest {
             assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "dev"))
             wait.watch(port, "dev", stillWanted = { true }) { grants.incrementAndGet() }
             port.result = BridgeContract.PERMISSION_NO_DEVICE
-            waitUntil { !wait.watching }
+            watchesEnded()
+            assertFalse(wait.watching)
             assertEquals(0, grants.get())
             assertEquals(false, flag.last())
         }
@@ -180,12 +186,14 @@ class UsbPermissionWaitTest {
             assertTrue("no prompt showed", events.isEmpty())
             val late = Port()
             wait.await(late, "dev-e3")
-            wait.watch(late, "dev-e3", stillWanted = { true }) {}
+            // The ledger as the late OK's own connect starts: the late event comes before onGrant, and `watching` goes false
+            // before either, so waiting for !watching read the ledger in between (1 Dec: one CI run in three).
+            val atGrant = CompletableDeferred<List<UsbPermissionWait.Event>>()
+            wait.watch(late, "dev-e3", stillWanted = { true }) { atGrant.complete(events.toList()) }
             late.granted = true
-            waitUntil { !wait.watching }
             assertEquals(
                 listOf(UsbPermissionWait.Event.ASKED, UsbPermissionWait.Event.NO_ANSWER, UsbPermissionWait.Event.LATE_ALLOWED),
-                events.toList(),
+                withTimeout(WAIT_MS) { atGrant.await() },
             )
         }
 
@@ -258,11 +266,13 @@ class UsbPermissionWaitTest {
             val first = Port()
             val second = Port()
             wait.watch(first, "old", stillWanted = { true }) {}
+            val firstWatch = watches.children.single()
             wait.watch(second, "new", stillWanted = { true }) {}
-            Thread.sleep(150) // the first watch's cancellation has run its end by now
+            // Cancelled by the second: once it has ended, its end has run.
+            withTimeout(WAIT_MS) { firstWatch.join() }
             assertFalse("the flag stays up for the new watch", false in flag)
             second.result = BridgeContract.PERMISSION_NO_DEVICE
-            waitUntil { !wait.watching }
+            watchesEnded()
             assertEquals(false, flag.last())
         }
 
@@ -275,8 +285,14 @@ class UsbPermissionWaitTest {
             assertEquals(listOf(true, false), flag.toList())
         }
 
+    /**
+     * Every watch [wait] started has run to its end, and with it all its end does: the flag let go, the ledger's event, a late
+     * OK's onGrant. `!wait.watching` is no sign of that: it comes first, before any of them (UsbPermissionWait.ended).
+     */
+    private suspend fun watchesEnded() = withTimeout(WAIT_MS) { watches.children.toList().joinAll() }
+
     private fun waitUntil(
-        timeoutMs: Long = 2_000,
+        timeoutMs: Long = WAIT_MS,
         done: () -> Boolean,
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -286,3 +302,6 @@ class UsbPermissionWaitTest {
         }
     }
 }
+
+/** The longest any wait here takes before the test fails: what it waits for comes within tens of milliseconds. */
+private const val WAIT_MS = 2_000L
