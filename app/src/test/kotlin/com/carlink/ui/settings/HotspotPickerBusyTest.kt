@@ -12,6 +12,7 @@ import com.carlink.link.HotspotNetworks.Band
 import com.carlink.link.HotspotNetworks.Reply
 import com.carlink.link.HotspotNetworks.State
 import com.carlink.link.HotspotNetworks.Status
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +28,9 @@ import org.robolectric.annotation.GraphicsMode
  * itself; plain BUSY to the FORCE asked again with no tap until the adapter comes free, or until the bound and the owner's
  * line; an adapter that refuses FORCE outright (BUSY_AP to it, or FAILED at once) ends there after one FORCE; the field's
  * seven BUSY answers end in a list or that line; opening the list never forces; never during a call, before or between
- * FORCEs; leaving park ends the asks. The list and a network's step: [HotspotPickerTest]. The adapter is a fake source
+ * FORCEs; leaving park ends the asks, and so does the session ending. With the session gone, the busy word (plain BUSY or
+ * BUSY_AP, as it goes or an answer after it went) gives way to the no-session line, and its return asks LAST, never a
+ * FORCE; gone again before that answer, the same line, and LAST again. The list and a network's step: [HotspotPickerTest]. The adapter is a fake source
  * ([HotspotPickerHarness]); Refresh's asks again run a short pace on a clock that stands still, so the bound is the most
  * FORCEs, 10 ([HotspotPickerHarness.QUICK]). On the truck's panel as Carlink logs it (1920x768 dp).
  */
@@ -455,5 +458,137 @@ class HotspotPickerBusyTest : HotspotPickerHarness() {
         assertEquals("the outcome asked with LAST, nothing forced again", 2, source.lastsAsked)
         assertEquals(1, source.forces)
         assertEquals(0, source.scans)
+    }
+
+    @Test
+    fun `the session gone with the busy line showing - the no-session line in its place, and once it's back a LAST, nothing forced`() {
+        // Until now the busy line stayed, "Tap Refresh to scan anyway", over a Refresh that couldn't be tapped.
+        val source = FakeHotspotSource(listOf(neverScanned, busy))
+        source.scanWords += busy
+        show(source)
+        open()
+        val busyLine = HotspotPickerText.stateLine(State.BUSY, listed = false)
+        waitForText(busyLine)
+        available = false
+        waitForText(noSession)
+        compose.onNodeWithText(busyLine).assertDoesNotExist()
+        refresh().assertIsNotEnabled()
+        compose.onNodeWithText(HotspotPickerText.REFRESH_ANYWAY).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.NOT_DURING_CALL).assertDoesNotExist()
+        compose.onNodeWithText(HotspotPickerText.TYPE_IT).assertIsDisplayed()
+        assertEquals(1, source.lastsAsked)
+        // Back: one LAST, and its answer by the usual rules, busy here: Refresh scans anyway on the driver's tap alone.
+        available = true
+        waitForText(HotspotPickerText.REFRESH_ANYWAY)
+        compose.onNodeWithText(busyLine).assertIsDisplayed()
+        refresh().assertIsEnabled()
+        assertEquals("one LAST as the session is back", 2, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals("never a FORCE of its own", 0, source.forces)
+        assertEquals(1, source.scans)
+    }
+
+    @Test
+    fun `with a list from before, the session gone - the no-session line over that list, and LAST's list once it's back`() {
+        val before = Reply.Answer(Status.BUSY, listOf(text(HOTSPOT, Band.GHZ_2_4, -50)), 70)
+        val source = FakeHotspotSource(listOf(before, heard(text(HOTSPOT, Band.GHZ_2_4, -50), text(CAR, Band.GHZ_5, -70))))
+        show(source)
+        open()
+        val busyLine = HotspotPickerText.stateLine(State.BUSY, listed = true)
+        waitForText(busyLine)
+        available = false
+        waitForText(noSession)
+        compose.onNodeWithText(busyLine).assertDoesNotExist()
+        compose.onNodeWithText(HOTSPOT).assertIsDisplayed()
+        refresh().assertIsNotEnabled()
+        available = true
+        waitForText(CAR)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.LISTED, listed = true)).assertIsDisplayed()
+        assertEquals(2, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals(0, source.forces)
+        assertEquals(0, source.scans)
+    }
+
+    @Test
+    fun `busy with CarPlay's Wi-Fi, the session gone - the no-session line too, and its word again once the session is back, nothing forced`() {
+        val source = FakeHotspotSource(listOf(busyAp))
+        show(source)
+        open()
+        waitForText(busyApLine())
+        available = false
+        waitForText(noSession)
+        compose.onNodeWithText(busyApLine()).assertDoesNotExist()
+        refresh().assertIsNotEnabled()
+        available = true
+        waitForText(busyApLine())
+        waitForText(HotspotPickerText.REFRESH_ANYWAY)
+        refresh().assertIsEnabled()
+        assertEquals(2, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals(0, source.forces)
+    }
+
+    @Test
+    fun `a busy word that comes after the session went is no session too - never the busy line over a Refresh that can't be tapped`() {
+        val source = FakeHotspotSource(listOf(neverScanned, busy))
+        show(source)
+        open()
+        waitForText(HotspotPickerText.stateLine(State.SCANNING, listed = false))
+        available = false
+        compose.waitForIdle()
+        source.scanDone.complete(busy)
+        waitForText(noSession)
+        compose.onNodeWithText(HotspotPickerText.stateLine(State.BUSY, listed = false)).assertDoesNotExist()
+        available = true
+        waitForText(HotspotPickerText.REFRESH_ANYWAY)
+        assertEquals(2, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals(0, source.forces)
+    }
+
+    @Test
+    fun `a session that goes again before LAST's answer leaves the no-session line, never stuck asking, and its return asks again`() {
+        val source = FakeHotspotSource(listOf(busyAp))
+        show(source)
+        open()
+        waitForText(busyApLine())
+        available = false
+        waitForText(noSession)
+        source.lastHeld = CompletableDeferred()
+        available = true
+        val asking = HotspotPickerText.stateLine(State.ASKING, listed = false)
+        waitForText(asking)
+        assertEquals(2, source.lastsAsked)
+        available = false
+        waitForText(noSession)
+        compose.onNodeWithText(asking).assertDoesNotExist()
+        available = true
+        waitForText(busyApLine())
+        assertEquals("asked again as it is back", 3, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals(0, source.forces)
+    }
+
+    @Test
+    fun `the session ending during Refresh's asks again stops them - the no-session line, and LAST once it's back, nothing forced by itself`() {
+        val source = FakeHotspotSource(listOf(busyAp))
+        source.forceWords.addAll(List(2) { busy })
+        show(source)
+        open()
+        waitForText(busyApLine())
+        refresh().performClick()
+        waitForForces(source, 3)
+        available = false
+        source.forceDone.complete(Reply.NoSession)
+        waitForText(noSession)
+        compose.waitForIdle()
+        assertEquals("no FORCE after the session ended", 3, source.forces)
+        refresh().assertIsNotEnabled()
+        available = true
+        waitForText(busyApLine())
+        assertEquals(2, source.lastsAsked)
+        compose.waitForIdle()
+        assertEquals(3, source.forces)
     }
 }

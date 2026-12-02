@@ -163,22 +163,44 @@ class HotspotRefreshTest {
         }
 
     @Test
-    fun `past the bound the adapter is still busy - about 8 FORCEs over 10 s at its own pace, at most 10, then the fallback`() {
-        assertEquals("one a second over 10 s", 10, HotspotRefresh.Timing().maxForces)
+    fun `past the bound the adapter is still busy - about 24 FORCEs over 30 s at its own pace, at most 30, then the fallback`() {
+        // 30 s: the adapter's longest short busy spells as measured after its fix (enigy/ocbm 8a8c92d), about one a second.
+        assertEquals("one a second over 30 s", 30, HotspotRefresh.Timing().maxForces)
         assertEquals(1_000L, HotspotRefresh.Timing().paceMs)
-        assertEquals(10_000L, HotspotRefresh.Timing().boundMs)
+        assertEquals(30_000L, HotspotRefresh.Timing().boundMs)
         val adapter = Adapter(fresh = busy, forces = listOf(busy))
         val o = refresh(adapter, forceNow = true)
-        assertEquals(Reply.StillBusy("the adapter answered busy to each of 8 forced asks over 10 s"), o.reply)
-        assertEquals("FORCEs at 0 to 9.1 s; the 9th would go at 10.4 s, past the bound", 8, adapter.asked.size)
+        assertEquals(Reply.StillBusy("the adapter answered busy to each of 24 forced asks over 31 s"), o.reply)
+        assertEquals("FORCEs at 0 to 29.9 s; the 25th would go at 31.2 s, past the bound", 24, adapter.asked.size)
         assertEquals(1, o.forcing)
-        assertEquals(listOf("[WIFI] Hotspot picker: still busy, no forced scan ran: the adapter answered busy to each of 8 forced asks over 10 s"), lines)
-        // An adapter that answers each in exactly a second: ten, the most there are.
+        assertEquals(listOf("[WIFI] Hotspot picker: still busy, no forced scan ran: the adapter answered busy to each of 24 forced asks over 31 s"), lines)
+        // An adapter that answers each in exactly a second: thirty, the most there are.
         answerMs = 1_000L
         now = 0L
         val second = Adapter(fresh = busy, forces = listOf(busy))
         assertTrue(refresh(second, forceNow = true).reply is Reply.StillBusy)
-        assertEquals(10, second.asked.size)
+        assertEquals(30, second.asked.size)
+    }
+
+    @Test
+    fun `a busy spell of the adapter's within 30 s ends in the list, and the session ending or a FORCE withheld still stops the asks at once`() {
+        // The wlan lock held about 25 s: plain BUSY to 19 FORCEs at 1.3 s an answer, the 20th (at 24.7 s) lists.
+        val keeper = Adapter(fresh = busy, forces = List(19) { busy } + listed)
+        assertSame(listed, refresh(keeper, forceNow = true).reply)
+        assertEquals(20, keeper.asked.size)
+        // What stopped them inside the old bound still does inside the new one: the session gone, lost, or Carlink
+        // withholding a FORCE (leaving park, a call), the adapter's last busy word kept for that one.
+        for (end in listOf(Reply.NoSession, Reply.LinkLost)) {
+            now = 0L
+            val adapter = Adapter(fresh = busyAp, forces = listOf(busy, busy, end))
+            assertSame(end.toString(), end, refresh(adapter).reply)
+            assertEquals(listOf("FRESH", "FORCE", "FORCE", "FORCE"), adapter.asked)
+        }
+        now = 0L
+        val withheld = Adapter(fresh = busyAp, forces = listOf(busy, busy, Reply.Withheld("the vehicle isn't known to be parked")))
+        assertSame(busy, refresh(withheld).reply)
+        assertEquals(3, withheld.forcedAt.size)
+        assertTrue(lines.isEmpty())
     }
 
     @Test
@@ -190,7 +212,7 @@ class HotspotRefreshTest {
         now = 0L
         val stuck = Adapter(fresh = busy, forces = listOf(busy))
         assertTrue("one Refresh, and the fallback: never an endless busy", refresh(stuck).reply is Reply.StillBusy)
-        assertEquals(listOf("FRESH") + List(8) { "FORCE" }, stuck.asked)
+        assertEquals(listOf("FRESH") + List(24) { "FORCE" }, stuck.asked)
     }
 
     @Test

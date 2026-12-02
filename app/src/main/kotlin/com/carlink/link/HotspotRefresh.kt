@@ -29,13 +29,13 @@ class HotspotRefresh(
         /** From one FORCE's sending to the next while the adapter answers plain BUSY: about once a second. */
         val paceMs: Long = 1_000,
         /**
-         * From the first FORCE, how long plain BUSY is asked through: 10 s, twice the longest busy a FORCE meets while the
-         * adapter's scripts work (enigy/ocbm as built: the supervisor's 5 s to take the restart a forced scan asks for,
-         * btd's 5 s at most for the wlan lock an AP bring-up holds, that bring-up about 1.2 s), so one such wait and a FORCE
-         * after it fit. A FORCE takes a second or more to answer (SCANNING at once, its outcome asked a second later), so
-         * about 8 are sent; never more than [maxForces].
+         * From the first FORCE, how long plain BUSY is asked through: 30 s, the longest of the adapter's short busy spells as
+         * measured after its fix (enigy/ocbm 8a8c92d: the wlan lock held about 25 s at the longest, a keeper restart up to
+         * 30 s and usually 2 to 4 s, hostapd a few seconds to start), so the owner's line is left for an adapter really stuck. A
+         * FORCE takes a second or more to answer (SCANNING at once, its outcome asked a second later), so about 24 are sent
+         * at the truck's 1.3 s an answer; never more than [maxForces], 30.
          */
-        val boundMs: Long = 10_000,
+        val boundMs: Long = 30_000,
         /** The monotonic clock, ms; a fake in tests. */
         val clockMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
     ) {

@@ -54,12 +54,14 @@ import kotlinx.coroutines.launch
  * adapter's answer shows there, what happens next or why not, and OK closes. "Not listed? Type its name." leads to the same
  * step with the name to type, which is also where the dialog opens where the adapter can't list networks (its firmware, or no
  * session: the set-up over its set-up Wi-Fi). What the list can't show it says in one line with what to do. A session that
- * goes away mid-scan keeps the list on screen, and its outcome is asked for once the session is back. Where the adapter is
+ * goes away mid-scan keeps the list on screen, and its outcome is asked for once the session is back; one that goes away
+ * with the adapter's busy word on screen leaves the list at its no-session line instead (Refresh can't force a scan
+ * without a session), and once it is back the list asks LAST, never FORCE by itself. Where the adapter is
  * busy, as where it can't scan beside its CarPlay Wi-Fi with no link stored (a new owner's first set-up; with no link that
  * Wi-Fi is up for as long as Carlink is connected, phone or no phone, enigy/ocbm c55b93d as built), Refresh scans anyway
  * (the owner, 1 Dec: "I would rather supersede the existing connection and interrupt CarPlay than cause confusion to the user
  * on why it's busy. Can we just make the Refresh button override the 'busy' adapter?"): its one tap has the adapter take
- * CarPlay's Wi-Fi down, scan, and bring it back (FORCE), asked again by itself while the adapter stays busy for a moment
+ * CarPlay's Wi-Fi down, scan, and bring it back (FORCE), asked again by itself while the adapter stays busy, up to 30 s
  * ([HotspotRefresh]), no question after it, its cost said under Refresh before the tap: a phone in CarPlay restarts (about 20
  * seconds without it), with none nothing is interrupted. A Refresh that meets a busy adapter forces the scan the same way.
  * Never during a phone call, and never as the list opens: a busy answer then waits for the driver's Refresh. Scan anyway's
@@ -74,7 +76,7 @@ private const val NOT_OFFERED_ALPHA = 0.5f
  * asked now ([available]: a session whose adapter has CAP_WIFI_SCAN), a phone call on ([callActive]: Refresh's scan anyway,
  * which restarts a phone's CarPlay, waits), a phone in CarPlay now ([phoneInCarPlay]: what scanning anyway costs), the
  * network the head unit is on ([on], marked and first; [com.carlink.link.HeadUnitWifi.currentSsid]), and how Refresh asks a
- * busy adapter again ([forcing]: about once a second for 10 s; short in tests).
+ * busy adapter again ([forcing]: about once a second for 30 s; short in tests).
  */
 internal class HotspotListSide(
     val source: HotspotNetworks.Source,
@@ -255,7 +257,11 @@ internal fun HotspotDialog(
 
 /**
  * The list's asking, for the dialog's life: LAST as it opens (with no list, one FRESH: [opening]), and LAST again once the
- * session is back after one went away mid-scan (a scan can drop a Wi-Fi link): the scan's outcome is asked for.
+ * session is back after one went away (a scan can drop a Wi-Fi link): the scan's outcome is asked for, or the adapter's
+ * word now. The adapter's busy word with no session ([HotspotNetworks.busyWithoutSession]: as the session goes, or an
+ * answer that came after it went) gives way to the list's no-session line, Refresh having no session to force a scan
+ * over; LAST as the session is back, and the usual rules after its answer, never FORCE by itself. A session that goes
+ * away again before LAST's answer leaves the list at that line, so its return asks again.
  */
 @Composable
 private fun ListUpkeep(
@@ -264,11 +270,19 @@ private fun ListUpkeep(
 ) {
     val callNow by rememberUpdatedState(list.callActive)
     LaunchedEffect(list.source) { state.take(list.source.opening({ callNow }) { state.scanning = true }) }
+    LaunchedEffect(list.available, state.reply) {
+        if (HotspotNetworks.busyWithoutSession(state.reply, list.available)) state.reply = Reply.NoSession
+    }
     LaunchedEffect(list.available) {
         val now = HotspotNetworks.State.of(state.reply, state.scanning, listed = state.heard?.seen?.isNotEmpty() == true, state.forced)
         if (!list.available || now.refresh != Refresh.LAST) return@LaunchedEffect
         state.reply = null
-        state.take(list.source.last { state.scanning = true })
+        try {
+            state.take(list.source.last { state.scanning = true })
+        } finally {
+            // The session away again before the answer: the list says so, and its return asks again.
+            if (state.reply == null) state.take(Reply.NoSession)
+        }
     }
 }
 
@@ -300,8 +314,8 @@ private fun ListStep(
 /**
  * Refresh's tap ([kind]: what it does as the list showed it), on the dialog's [scope], so a step shown meanwhile doesn't cut
  * it: LAST after a dropped session; else [HotspotRefresh], a FRESH that forces the scan by itself should the adapter answer
- * busy, or ([Refresh.FORCE]: the list's last answer busy) the FORCE at once, asked again while the adapter stays busy for a
- * moment. Its first FORCE logs once ([HotspotNetworks.forcedLine]) and the list says the forced scan runs from then, CarPlay
+ * busy, or ([Refresh.FORCE]: the list's last answer busy) the FORCE at once, asked again while the adapter stays busy, up
+ * to 30 s. Its first FORCE logs once ([HotspotNetworks.forcedLine]) and the list says the forced scan runs from then, CarPlay
  * restarting where a phone was in it as it went (the phone's leaving as the AP goes down doesn't change the line). [live]:
  * the list's side as it is now, a call or a phone that came or went since the tap. One ask a tap: a second tap before the
  * list redraws (a slow frame) finds the first under way, and sends and logs nothing.

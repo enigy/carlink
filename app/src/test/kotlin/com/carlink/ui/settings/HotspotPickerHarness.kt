@@ -111,6 +111,9 @@ open class HotspotPickerHarness {
     /** The owner's line where the adapter stays busy all the same. */
     internal val stillBusy = HotspotPickerText.stateLine(State.STILL_BUSY, listed = false)
 
+    /** The list's line with no session to ask, as it is: the busy word's place once the session is gone. */
+    internal val noSession = HotspotPickerText.stateLine(State.NO_SESSION, listed = false)
+
     internal fun refresh() = compose.onNodeWithText(HotspotPickerText.REFRESH)
 
     /** Waits for the fake adapter to have been asked [n] FORCEs. */
@@ -179,9 +182,9 @@ open class HotspotPickerHarness {
 }
 
 /**
- * The adapter as the dialog asks it: each LAST answers the next of [lasts]; a scan says it runs, then answers the next of
- * [scanWords], with none left waiting for [scanDone]; a forced scan the same, [forceWords] then [forceDone]; firmware that
- * refuses FORCE ([forceRefused]) answers it at once, before any SCANNING.
+ * The adapter as the dialog asks it: each LAST answers the next of [lasts], or once [lastHeld] is set the next waits for it;
+ * a scan says it runs, then answers the next of [scanWords], with none left waiting for [scanDone]; a forced scan the same,
+ * [forceWords] then [forceDone]; firmware that refuses FORCE ([forceRefused]) answers it at once, before any SCANNING.
  */
 internal class FakeHotspotSource(
     private val lasts: List<Reply>,
@@ -195,7 +198,17 @@ internal class FakeHotspotSource(
     val forceWords = ArrayDeque<Reply>()
     var forceRefused: Reply? = null
 
-    override suspend fun last(onScanning: () -> Unit): Reply = lasts[minOf(lastsAsked++, lasts.size - 1)]
+    /** Set, the next LAST waits for it (an answer slow to come, as over a link that may drop again), then it is cleared. */
+    var lastHeld: CompletableDeferred<Reply>? = null
+
+    override suspend fun last(onScanning: () -> Unit): Reply {
+        val n = lastsAsked++
+        lastHeld?.let { held ->
+            lastHeld = null
+            return held.await()
+        }
+        return lasts[minOf(n, lasts.size - 1)]
+    }
 
     override suspend fun scan(onScanning: () -> Unit): Reply {
         scans++

@@ -239,6 +239,35 @@ class HotspotNetworksTest {
     }
 
     @Test
+    fun `the adapter's busy word with the session gone is the list's no-session word, LAST once it is back, and nothing else is`() {
+        val busy = Reply.Answer(Status.BUSY, emptyList(), null)
+        val busyAp = Reply.Answer(Status.BUSY_AP, emptyList(), null)
+        val busyWithList = Reply.Answer(Status.BUSY, listOf(seen(CAR, setOf(Band.GHZ_2_4), -60)), 70)
+        for (r in listOf(busy, busyAp, busyWithList)) {
+            assertTrue(r.toString(), HotspotNetworks.busyWithoutSession(r, available = false))
+            assertFalse("with the session, Refresh forces: ${r.status}", HotspotNetworks.busyWithoutSession(r, available = true))
+        }
+        val others =
+            listOf(
+                null,
+                Reply.NoSession,
+                Reply.LinkLost,
+                Reply.NoAnswer,
+                Reply.NotSupported,
+                Reply.StillBusy("busy to each"),
+                Reply.Withheld("a phone call is on"),
+                Reply.Answer(Status.OK, emptyList(), null),
+                Reply.Answer(Status.FAILED, emptyList(), null),
+                Reply.Answer(Status.SCANNING, emptyList(), null),
+                Reply.Answer(Status.NO_RADIO, emptyList(), null),
+            )
+        for (r in others) assertFalse(r.toString(), HotspotNetworks.busyWithoutSession(r, available = false))
+        // What the list says in its place, and what Refresh does once the session is back: LAST, never a FORCE.
+        assertEquals(State.NO_SESSION, State.of(Reply.NoSession, scanning = false, listed = true))
+        assertEquals(Refresh.LAST, State.NO_SESSION.refresh)
+    }
+
+    @Test
     fun `Refresh scans anyway only where the adapter is busy, BUSY_AP or plain BUSY, with a session, and never during a call`() {
         for (busy in listOf(State.BUSY_AP, State.BUSY)) {
             assertEquals(busy.name, ScanAnyway.OFFERED, ScanAnyway.of(busy, available = true, callActive = false))

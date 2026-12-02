@@ -220,6 +220,18 @@ object HotspotNetworks {
 
     private val FRESH_ON_OPEN = setOf(Status.OK, Status.BUSY, Status.FAILED)
 
+    /**
+     * The adapter's last word busy (BUSY or BUSY_AP: Refresh would force the scan) with no session to ask now ([available]
+     * false: the session went, or the answer came after it went). The list then shows no session instead (NO_SESSION, its
+     * line as it is), not a busy line over a Refresh that can't be tapped, and asks LAST once the session is back, as after
+     * any session lost: the usual rules after that answer, never a FORCE of its own. A call alone changes nothing here:
+     * with the session up, the busy line stays, "Not during a call." under Refresh.
+     */
+    fun busyWithoutSession(
+        reply: Reply?,
+        available: Boolean,
+    ): Boolean = !available && reply?.busy == true
+
     /** The adapter's answer ([WifiScan.answer]) as the list takes it; a hidden name (none should come) left out. */
     fun replyOf(a: WifiScan.Answer): Reply.Answer =
         Reply.Answer(
