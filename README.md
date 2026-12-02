@@ -359,7 +359,7 @@ See `NOTICE.md` for provenance.
 
 ## Privacy
 
-Carlink collects no data: no analytics, telemetry, crash reporting, ads or accounts. What little it sends, and what it keeps on the head unit, is in [PRIVACY.md](PRIVACY.md). Security problems: [SECURITY.md](SECURITY.md).
+Carlink collects no data: no analytics, telemetry, crash reporting, ads or accounts. What little it sends, and what it keeps on the head unit, is in [PRIVACY.md](PRIVACY.md). The Wi-Fi link's key and set-up stay on the head unit, sealed, and go only to your adapter, never online: [SECURITY.md](SECURITY.md#the-wi-fi-link) says what is kept and sent, and what the link's encryption covers. Security problems: [SECURITY.md](SECURITY.md).
 
 ## License
 
