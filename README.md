@@ -20,7 +20,7 @@ It runs on GM's AAOS head unit (GM Info 3.7) with a Carlinkit CPC200-CCPA adapte
 
 ![How Carlink works: iPhone to every screen](docs/readme/how-it-works.svg)
 
-The iPhone talks to the adapter wirelessly, and the adapter plugs in over USB. On the GM head unit Android won't let the app open USB itself, so the sideloaded bridge relays the raw stream to it over a socket. Carlink can also reach the adapter over Wi-Fi, with no bridge at all: the head unit joins the adapter's own Wi-Fi, the one the iPhone uses for CarPlay (**Settings › Adapter Config › Adapter connection**). Carlink renders CarPlay, runs the media card and feeds GM's Templates Host, which draws the cluster and HUD.
+The iPhone talks to the adapter wirelessly, and the adapter plugs in over USB. On the GM head unit Android won't let the app open USB itself, so the sideloaded bridge relays the raw stream to it over a socket. Carlink can also reach the adapter over Wi-Fi, with no bridge at all: the adapter and the head unit both join a hotspot, or the head unit joins the adapter's own Wi-Fi, the one the iPhone uses for CarPlay ([The Wi-Fi link](#the-wi-fi-link)). Carlink renders CarPlay, runs the media card and feeds GM's Templates Host, which draws the cluster and HUD.
 
 ## Your Carplay, upgraded
 
@@ -124,7 +124,7 @@ The call microphone, the call audio buffer, and echo and voice tests.
 
 ### Adapter Config
 
-**Connect time** says how long CarPlay took from the display coming on to the picture, over your last 20 wakes. On an adapter newly converted to OCBM, stock CarPlay stays as its fallback until you tap **Remove stock CarPlay**, which asks first; after that, the USB stick from the install holds the way back. **Adapter connection** picks how Carlink reaches the adapter: **Wi-Fi** (the head unit joins the adapter's own Wi-Fi: tap **Set up** once, over USB or, with no USB at all, over the adapter's own set-up Wi-Fi ([Set up Wi-Fi with no USB](#set-up-wi-fi-with-no-usb)), which only a never-used adapter offers, for 10 minutes after power-up; to offer it again, power the adapter up with a USB stick in it that holds an empty file named `OCBM_WIFI_RESET`. Carlink then shows the adapter's Wi-Fi name and password: join that network in the car's Wi-Fi settings, and Carlink finds the adapter there from then on. The head unit has no internet over this network. **Adapter Wi-Fi band** picks 2.4 GHz or 5 GHz, one the head unit can join, before the first set-up: neither is picked for you, and Settings says when Android doesn't report 5 GHz on the head unit. The first set-up keeps its band; a later change goes back by itself after 3 minutes if the head unit can't reach the adapter on the new band), **USB direct** (Carlink opens the adapter itself, where Android lets it) or **USB bridge**, the default. While connected, the line under the choice says which of these the session actually uses, and why it isn't Wi-Fi when you chose Wi-Fi; with Wi-Fi chosen but not set up on this head unit, it says so, and that Carlink uses USB meanwhile. With Wi-Fi the bridge is optional; without it the cluster and HUD show no turn icons. Under **USB bridge**: the bridge's version, and **Let other apps use the adapter** ([Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)).
+**Connect time** says how long CarPlay took from the display coming on to the picture, over your last 20 wakes. On an adapter newly converted to OCBM, stock CarPlay stays as its fallback until you tap **Remove stock CarPlay**, which asks first; after that, the USB stick from the install holds the way back. **Adapter connection** picks how Carlink reaches the adapter: **Wi-Fi** (the Wi-Fi link: **Wi-Fi link** picks **Hotspot** or **Adapter's Wi-Fi**, and the rows below it set that up; see [The Wi-Fi link](#the-wi-fi-link)), **USB direct** (Carlink opens the adapter itself, where Android lets it) or **USB bridge**, the default. While connected, the line under the choice says which of these the session actually uses, and why it isn't Wi-Fi when you chose Wi-Fi; with Wi-Fi chosen but not set up on this head unit, it says so, and that Carlink uses USB meanwhile. With Wi-Fi the bridge is optional; without it the cluster and HUD show no turn icons. Under **USB bridge**: the bridge's version, and **Let other apps use the adapter** ([Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)).
 
 ### Bridge Config
 
@@ -160,41 +160,7 @@ First, the adapter needs lvalen91's OCBM userspace, installed per his documentat
 3. While parked, open Carlink. It shows **USB bridge not installed** with an **Open Files** button that opens the head unit's hidden Files app. Insert the USB drive, open the drive and tap the APK. If asked, allow Files to install apps.
 4. When the install finishes, tap the Carlink notification (or press Home and open Carlink).
 
-Can't sideload the bridge? Choose **Wi-Fi** under **Settings › Adapter Config › Adapter connection** instead: the head unit then joins the adapter's own Wi-Fi, the adapter needs firmware with the Wi-Fi link, and the cluster and HUD show no turn icons. With no USB at all, set it up over the adapter's own set-up Wi-Fi ([Set up Wi-Fi with no USB](#set-up-wi-fi-with-no-usb)).
-
-### Set up Wi-Fi with no USB
-
-A never-used adapter offers its own set-up Wi-Fi, `CarLink-Setup-xxxx`, for 10 minutes after power-up. While parked:
-
-1. In **Settings › Adapter Config › Adapter connection**, choose **Wi-Fi**, pick the **Adapter Wi-Fi band** (one the head unit can join: this first set-up keeps it, with no automatic undo), and tap **Set up** on **Set up over the adapter's Wi-Fi**. If Android asks, pick `CarLink-Setup-xxxx`.
-2. Carlink shows a 4-digit code, and the adapter's Bluetooth name changes to **CarLink code** and the same 4 digits. Find it in your iPhone's Bluetooth list, or the car's (a phone's list can take a moment to show the new name). If they match, tap **They match**, and Carlink sends this head unit's key to the adapter. If they don't, tap **They don't match**: nothing is sent. With no answer in 150 s, nothing is sent either.
-3. Carlink shows the adapter's own Wi-Fi network and its password under **Join the adapter's Wi-Fi**. Open the car's Wi-Fi settings (**Open Wi-Fi settings** goes there where the head unit lets it), join that network with that password, and come back to Carlink: it finds the adapter there by itself, and the head unit rejoins that network on its own from then on. The head unit has no internet over this network.
-
-The code lets you see that Carlink is talking to your adapter (not a neighbour's adapter in its own set-up window, not a stale network). It is **not** proof against an attacker in radio range who also fakes a Bluetooth name: a Bluetooth name is not an authenticated channel. First-come trust within the window stays the security model; the code is a check against mistakes.
-
-An adapter that has been used doesn't offer the set-up Wi-Fi; to offer it again, power the adapter up with a USB stick in it that holds an empty file named `OCBM_WIFI_RESET`.
-
-### Wi-Fi link: hotspot and channels
-
-With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **Hotspot**, the adapter and the head unit both join a hotspot: a phone's, the vehicle's own, or another device's. Its band is set on the device that serves it (on an iPhone, **Settings › Personal Hotspot › Maximize Compatibility** on is 2.4 GHz, off is 5 GHz). The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
-
-To set it up, while parked and connected to the adapter, tap **Choose** (**Change** once one is set up): the dialog lists the Wi-Fi networks the adapter hears. Tap the hotspot, enter its password and tap **Send**; for a hotspot the list doesn't show, tap **Not listed? Type its name.** The dialog then says what happens next. A session on USB stays on USB: **Reset connection** moves it to Wi-Fi once this head unit is on the hotspot too.
-
-If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or the hotspot's band is switched mid-drive. Then:
-
-- The Wi-Fi link stays off for that drive, and Carlink uses USB through the bridge. With no bridge, Carlink waits for Wi-Fi instead, and since nothing is on the screen to cut, the adapter moves by itself.
-- At the next start of CarPlay or of the adapter, the adapter follows the hotspot and the Wi-Fi link works again.
-- Before any iPhone has connected for wireless CarPlay, the adapter moves by itself once it has heard the hotspot twice, a minute apart.
-
-**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
-
-**If the iPhone won't join after switching to Hotspot:** on the iPhone, open **Settings › Wi-Fi**, tap **Edit**, and remove the adapter's network (its name starts with `CarLink-`) from the known networks. Leave Bluetooth and the vehicle's entry in **Settings › General › CarPlay** as they are. The iPhone keeps a saved record of the adapter's network from when it ran on 5 GHz and can keep looking for it there; with that record gone, the phone takes the channel the adapter tells it.
-
-### Wi-Fi first, then USB
-
-With Wi-Fi chosen and set up, Carlink gives Wi-Fi a fair chance before it uses USB through the bridge: 20 s of looking while the head unit is on the link's network (the hotspot, or the adapter's own Wi-Fi), or 60 s when it is on no Wi-Fi network at all, counted again from each display on, adapter plug-in, Reset connection, Reboot adapter, Wi-Fi link sent or removed, and session end. A head unit not on Wi-Fi yet is waited for, not counted as a miss. Carlink never opens the adapter over USB in the first 15 s after it plugs in or powers up, since the first USB message keeps the adapter on USB for the rest of that start; and when the adapter is there but refuses Wi-Fi for that reason, Carlink takes USB at once instead of waiting. While it waits, the connecting screen says for what, and when USB is tried.
-
-A session that went to USB stays on USB for the drive: Carlink doesn't restart CarPlay to move it. **Settings › About** and **Adapter connection** then say why it isn't on Wi-Fi (the head unit wasn't on Wi-Fi, wasn't on the hotspot or the adapter's Wi-Fi, the adapter wasn't found, or the adapter's Wi-Fi link was off because USB was used) and what gets Wi-Fi back: usually **Reset connection** in Troubleshoot. After it, and after Close app or the display going off, Carlink sends the adapter nothing over USB for 20 s, so the adapter can turn its Wi-Fi link back on; that needs adapter firmware that does so after every USB start.
+Can't sideload the bridge? Choose **Wi-Fi** under **Settings › Adapter Config › Adapter connection** instead ([The Wi-Fi link](#the-wi-fi-link)): the adapter needs OCBM 3.0.0 or newer, and the cluster and HUD show no turn icons. With no USB at all, set it up over the adapter's own set-up Wi-Fi ([Set up Wi-Fi with no USB](#set-up-wi-fi-with-no-usb)).
 
 ### About the bridge
 
@@ -221,6 +187,138 @@ An approved app gets the adapter only (Carlinkit's USB ids 1314:2d00, 1314:1520 
 
 Each [GitHub Release](https://github.com/enigy/carlink/releases) also attaches the bridge as `carlink_bridge-<version>.apk`. The release workflow rebuilds it only when `bridge/` or `bridge-api/` changed since this file was last committed; otherwise it attaches this file. So the hash above holds until the next bridge change (1.0.9 was built by a Release run on its branch just before v224, which attaches it; v220 built 1.0.8; earlier releases' attachments have their own hashes). When the bridge changes, replace `app/carlink_bridge.apk` with the release's signed APK and update the version and SHA-256 above.
 
+## The Wi-Fi link
+
+Carlink can reach the adapter over Wi-Fi as well as USB. Over the Wi-Fi link, everything Carlink and the adapter exchange goes over Wi-Fi, encrypted, and the adapter's USB cable only gives it power, so no USB bridge is needed. It needs OCBM 3.0.0 or newer on the adapter. What the link keeps on the head unit, what it sends to the adapter and what its encryption covers are in [SECURITY.md](SECURITY.md#the-wi-fi-link).
+
+### Hotspot or the adapter's Wi-Fi
+
+Choose **Wi-Fi** under **Settings › Adapter Config › Adapter connection**, then one of two modes under **Wi-Fi link**. A new set-up picks neither for you:
+
+- **Hotspot:** the adapter and the head unit both join a hotspot: a phone's, the vehicle's own, or another device's. The head unit keeps its internet, but the hotspot has to be on, and the adapter's one radio runs CarPlay's Wi-Fi on the hotspot's channel ([Hotspot and channels](#hotspot-and-channels)).
+- **Adapter's Wi-Fi:** the head unit joins the adapter's own Wi-Fi, the one your iPhone uses for CarPlay. No hotspot needed, but the head unit has no internet over it.
+
+So choose **Hotspot** if the head unit should keep its internet and a hotspot is on whenever you drive, and **Adapter's Wi-Fi** if not. Picking a mode sends nothing. Setting it up replaces the other mode's link, on the adapter and on this head unit; until then, Carlink keeps using the link it has.
+
+### What it needs
+
+- **OCBM 3.0.0 or newer on the adapter.** With older firmware Settings says "This adapter's firmware has no Wi-Fi link. Update it first." ([Updating the adapter](#updating-the-adapter)).
+- **A way to the adapter for the set-up, while parked:** USB as usual, the Wi-Fi link itself when you change modes, or, for a never-used adapter, its own set-up Wi-Fi ([Set up Wi-Fi with no USB](#set-up-wi-fi-with-no-usb)).
+- **For Hotspot:** a hotspot with a password, secured with WPA2 (a mixed mode with WPA3 works too, WPA3 alone doesn't; the list says when the adapter can't join one), on a band the head unit can join. The device serving the hotspot sets its band. Where Android doesn't report 5 GHz on the head unit, the hotspot likely needs 2.4 GHz: on an iPhone, turn on **Settings › Personal Hotspot › Maximize Compatibility**. The adapter's radio has to be able to join a hotspot beside its own Wi-Fi; Settings says when it can't.
+- **For Adapter's Wi-Fi:** a band the head unit can join, 2.4 GHz or 5 GHz.
+- **The USB bridge, for turn icons:** without it, the cluster and HUD show no turn icons.
+
+### Set up with a hotspot
+
+While parked, with Carlink connected to the adapter:
+
+1. Turn the hotspot on, and join it in the car's Wi-Fi settings.
+2. Under **Adapter connection** choose **Wi-Fi**, and under **Wi-Fi link** choose **Hotspot**.
+3. On **Choose a network**, tap **Choose**. The dialog lists the Wi-Fi networks the adapter hears, with their bands and signal. Tap the hotspot, enter its Wi-Fi password, and tap **Send**. For a hotspot the list doesn't show, tap **Not listed? Type its name.** Only a hash of the password is sent, never the password itself.
+4. The dialog says what happens next. A session on USB stays on USB: "Sent. The adapter joins "…". This session stays on USB; Reset connection switches to Wi-Fi." Tap **OK**, then **Reset connection** in **Settings › Troubleshoot**, and Carlink connects over the hotspot.
+
+Joining the hotspot in the car's Wi-Fi settings isn't enough by itself: the adapter learns the hotspot only from Carlink, sent once from this head unit. Once a hotspot is set up, **Choose** reads **Change**: it picks another hotspot, or sends this one again, with its new password if that changed.
+
+A name picked from the list goes to the adapter exactly as the network has it. **Refresh** has the adapter scan again, and CarPlay may pause for a few seconds. Where the adapter is busy, Refresh scans anyway, except during a call; with an iPhone in CarPlay that restarts CarPlay, about 20 seconds without it.
+
+### Set up on the adapter's Wi-Fi
+
+While parked, with Carlink connected to the adapter:
+
+1. Under **Adapter connection** choose **Wi-Fi**, and under **Wi-Fi link** choose **Adapter's Wi-Fi**.
+2. Under **Adapter Wi-Fi band**, pick **2.4 GHz** or **5 GHz**, one the head unit can join. Neither is picked for you, and Settings says when Android doesn't report 5 GHz on the head unit.
+3. On **Set up the adapter's Wi-Fi**, tap **Set up**. Carlink sends this head unit's key to the adapter, and shows the adapter's Wi-Fi name and password under **Join the adapter's Wi-Fi**.
+4. Open the car's Wi-Fi settings (**Open Wi-Fi settings** goes there where the head unit lets it), join that network with that password, and come back to Carlink: it finds the adapter there by itself. The head unit has no internet over this network.
+5. A session on USB stays on USB: **Reset connection** then moves it to Wi-Fi.
+
+The password shows only while parked. **Set up again** shows the name and password again, or moves the adapter's Wi-Fi to the other band once you pick it. A move asks first: the adapter restarts its Wi-Fi on the new band and your iPhone reconnects to it, and if this head unit can't reach the adapter on the new band within 3 minutes, the adapter goes back to the old one by itself. The first set-up keeps its band, with no going back.
+
+### Set up Wi-Fi with no USB
+
+A never-used adapter offers its own set-up Wi-Fi, `CarLink-Setup-xxxx`, for 10 minutes after power-up. With no connection to the adapter, either mode offers **Set up over the adapter's Wi-Fi**. While parked:
+
+1. Under **Adapter connection** choose **Wi-Fi**, and pick the **Wi-Fi link**. For **Adapter's Wi-Fi**, pick the **Adapter Wi-Fi band** too (one the head unit can join: this first set-up keeps it, with no automatic undo). Tap **Set up** on **Set up over the adapter's Wi-Fi**; for **Hotspot**, enter the hotspot's name and password in the dialog and tap **Set up** there. If Android asks, pick `CarLink-Setup-xxxx`.
+2. Carlink shows a 4-digit code, and the adapter's Bluetooth name changes to **CarLink code** and the same 4 digits. Find it in your iPhone's Bluetooth list, or the car's (a phone's list can take a moment to show the new name). If they match, tap **They match**, and Carlink sends the set-up to the adapter. If they don't, tap **They don't match**: nothing is sent. With no answer in 150 s, nothing is sent either.
+3. **Hotspot:** the adapter joins the hotspot. Join it in the car's Wi-Fi settings too, and Carlink finds the adapter there. **Adapter's Wi-Fi:** Carlink shows the adapter's own Wi-Fi network and its password under **Join the adapter's Wi-Fi**. Open the car's Wi-Fi settings (**Open Wi-Fi settings** goes there where the head unit lets it), join that network with that password, and come back to Carlink: it finds the adapter there by itself, and the head unit rejoins that network on its own from then on. The head unit has no internet over this network.
+
+The code lets you see that Carlink is talking to your adapter (not a neighbour's adapter in its own set-up window, not a stale network). It is **not** proof against an attacker in radio range who also fakes a Bluetooth name: a Bluetooth name is not an authenticated channel. First-come trust within the window stays the security model; the code is a check against mistakes.
+
+An adapter that has been used doesn't offer the set-up Wi-Fi; to offer it again, power the adapter up with a USB stick in it that holds an empty file named `OCBM_WIFI_RESET`.
+
+### Which connection is in use
+
+**Settings › About**, on the adapter's card, and the line under **Adapter connection** name the connection the session uses right now, never just the one chosen: "Connected over Wi-Fi (hotspot)", "Connected over Wi-Fi (adapter's Wi-Fi)", "Connected over USB (bridge)" or "Connected over USB (direct)". With no session they name none, and **Adapter connection** says how Carlink will reach the adapter instead, such as "Over the hotspot "…"."
+
+With Wi-Fi chosen and the session on USB, the line also says why, and what gets Wi-Fi back:
+
+| The line says | What gets Wi-Fi back |
+| --- | --- |
+| "this head unit wasn't on Wi-Fi", "this head unit wasn't on the hotspot" or "this head unit wasn't on the adapter's Wi-Fi" | Join the hotspot, or the adapter's Wi-Fi, in the car's Wi-Fi settings; then **Reset connection**. |
+| "the adapter wasn't found on Wi-Fi", "the adapter didn't answer on Wi-Fi", "the adapter's Wi-Fi link was off: USB was used in this adapter start" or "this head unit couldn't read its Wi-Fi key just now" | **Reset connection**. |
+| "the adapter refused this head unit's Wi-Fi key" or "this head unit can no longer read its Wi-Fi key" | Send the hotspot again, or tap **Set up again** for the adapter's Wi-Fi. |
+| "Wi-Fi isn't set up on this head unit yet" | The set-up, above. |
+| "Carlink sets Wi-Fi up again at the next connection" | Nothing: Carlink sends it by itself ([Switching to USB and back](#switching-to-usb-and-back)). |
+| "Wi-Fi from the next connection" | **Reset connection** applies it now. |
+
+### Wi-Fi first, then USB
+
+With Wi-Fi chosen and set up, Carlink looks for the adapter on Wi-Fi first, counting afresh from each start: the display coming on, Carlink starting, the adapter plugging in, Wi-Fi chosen, **Reset connection**, **Reboot adapter**, a Wi-Fi link sent or removed, and a session ending. While it looks, the connecting screen says for what, and when USB is tried, such as "Waiting for the hotspot — USB in 40 s".
+
+When the hotspot is off or out of reach, or the head unit isn't on the link's network, Carlink gives Wi-Fi a fair chance, then uses USB through the bridge: after 20 s of looking while the head unit is on the link's network (the hotspot, or the adapter's own Wi-Fi), or after 60 s in all. A head unit not on Wi-Fi yet is waited for, not counted as a miss. With no bridge installed there is no USB to fall back to, and Carlink keeps waiting for Wi-Fi. Carlink never opens the adapter over USB in the first 15 s after it plugs in or powers up, since the first USB message keeps the adapter on USB for the rest of that start; and when the adapter is there but refuses Wi-Fi for that reason, Carlink takes USB at once instead of waiting.
+
+A link that drops mid-drive, when the hotspot is turned off for example, is noticed within about 6 seconds, and Carlink starts again the same way. A session that went to USB stays on USB for the drive: Carlink doesn't restart CarPlay to move it. **Settings › About** and **Adapter connection** then say why it isn't on Wi-Fi, and **Reset connection** gets Wi-Fi back once the hotspot is there again.
+
+### Reset connection
+
+**Settings › Troubleshoot › Reset connection** ends the phone's session and the link to the adapter, waits for the adapter to finish ending it, and connects again: about 20 seconds without CarPlay. The new connection looks on Wi-Fi first, as every start does. After a session on USB, Carlink sends the adapter nothing over USB for 20 s, so the adapter can turn its Wi-Fi link back on; it does the same after **Close app** and when the display goes off. That makes Reset connection the way to move a session from USB to Wi-Fi: Carlink never moves a running session by itself.
+
+### Switching to USB and back
+
+Choosing **USB bridge** or **USB direct** under **Adapter connection** keeps the Wi-Fi set-up. Over the next session on USB, Carlink takes the link off the adapter, whose Wi-Fi goes back to how it was before the set-up, and keeps the set-up on this head unit. A session on the Wi-Fi link stays on it until the next connection, which is on USB.
+
+Choose **Wi-Fi** again, and Carlink sends the kept set-up back to the adapter by itself, with no dialog, over the session on USB. Until then **Adapter connection** says "Carlink sets Wi-Fi up again at the next connection"; once the adapter has taken it, the line under the set-up says "Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi."
+
+Carlink sends a kept set-up only to the adapter it took it off, and never changes another adapter's link. If that adapter refuses it or no longer has the Wi-Fi link, or this head unit can't read it any more, Carlink forgets it, and Settings asks for the set-up again.
+
+### Removing the Wi-Fi link
+
+**Remove the Wi-Fi link** › **Remove** asks first, then takes the link off the adapter and forgets all of it on this head unit, a set-up kept for USB included. With Wi-Fi chosen, **Adapter connection** goes back to **USB bridge**, and the Remove row reads "Removed. Carlink uses USB." With no connection to the adapter, the link is forgotten here only, and the adapter keeps its own until it is removed while connected; the row says so. After removing the adapter's Wi-Fi, you can also forget its network in the car's Wi-Fi settings.
+
+### Hotspot and channels
+
+With **Wi-Fi** chosen under **Settings › Adapter Config › Adapter connection** and **Wi-Fi link** set to **Hotspot**, the adapter and the head unit both join a hotspot: a phone's, the vehicle's own, or another device's. Its band is set on the device that serves it (on an iPhone, **Settings › Personal Hotspot › Maximize Compatibility** on is 2.4 GHz, off is 5 GHz). The adapter has one radio, so it starts CarPlay's Wi-Fi on the hotspot's channel whenever it can hear the hotspot.
+
+If the hotspot shows up on another channel while CarPlay is already running, the adapter doesn't cut CarPlay to move. For example, the hotspot was off when CarPlay started, so CarPlay came up on the adapter's own 5 GHz channel, and then the hotspot appears on 2.4 GHz; or the hotspot's band is switched mid-drive. Then:
+
+- The Wi-Fi link stays off for that drive, and Carlink uses USB through the bridge. With no bridge, Carlink waits for Wi-Fi instead, and since nothing is on the screen to cut, the adapter moves by itself.
+- At the next start of CarPlay or of the adapter, the adapter follows the hotspot and the Wi-Fi link works again.
+- Before any iPhone has connected for wireless CarPlay, the adapter moves by itself once it has heard the hotspot twice, a minute apart.
+
+**What to do:** nothing; it comes back at the next start. To avoid it, turn the hotspot on before you start the vehicle. **Settings › About** and **Adapter connection** say how Carlink is connected: "Connected over Wi-Fi (hotspot)" or "Connected over USB (bridge)". A link set up while CarPlay is running takes effect from the adapter's next start.
+
+**If the iPhone won't join after switching to Hotspot:** on the iPhone, open **Settings › Wi-Fi**, tap **Edit**, and remove the adapter's network (its name starts with `CarLink-`) from the known networks. Leave Bluetooth and the vehicle's entry in **Settings › General › CarPlay** as they are. The iPhone keeps a saved record of the adapter's network from when it ran on 5 GHz and can keep looking for it there; with that record gone, the phone takes the channel the adapter tells it.
+
+### Updating the adapter
+
+When Carlink has a newer OCBM for the adapter, **Settings › Adapter Config** shows "OCBM x.y.z available" with **Update**, which works while parked and not during a call. Update asks once more: CarPlay goes away for a few minutes while the adapter installs the update and restarts, and if the new version doesn't pass the adapter's start-up self-test or doesn't connect to Carlink, the adapter puts back the version it had. The update goes to the adapter over whatever connection Carlink has, the Wi-Fi link included. The Wi-Fi link itself needs OCBM 3.0.0, so an adapter on an older version takes that update over USB, or from a USB stick as OCBM's own documentation describes.
+
+OCBM 3.0.0 updates OCBM 2.7.1 or newer. An adapter on 2.7.0 or older takes it in two steps, each an update of its own, with its own question and its own trial:
+
+1. "Step 1 of 2" installs OCBM 2.7.1. It needs about 2.5 to 3.3 MB free on the adapter, depending on the version it runs.
+2. Once the adapter runs 2.7.1, "Step 2 of 2" installs OCBM 3.0.0. It needs about 2 MB free.
+
+Step 2 never starts unasked. Carlink checks the room before each step: an adapter short of it is told how much it needs, and one still in its install trial (stock CarPlay kept) is asked to finish its install first, which makes the room.
+
+### Known limits
+
+- **One radio.** In Hotspot mode the adapter's CarPlay Wi-Fi shares the hotspot's channel. When the two end up on different channels, Settings says so: "One radio serves both, so CarPlay may slow down." The next start brings them together again.
+- **A hotspot that appears on another channel mid-drive** doesn't interrupt CarPlay. The Wi-Fi link waits for the next start, and Carlink uses USB through the bridge meanwhile ([Hotspot and channels](#hotspot-and-channels)).
+- **Listing networks** takes the adapter's one radio off CarPlay's channel: Refresh may pause CarPlay for a few seconds.
+- **No internet over the adapter's Wi-Fi** for the head unit.
+- **A session on USB stays on USB** until Reset connection or the next start.
+- **No turn icons** on the cluster and HUD without the USB bridge.
+- **The set-up over the adapter's set-up Wi-Fi** works on first-come trust within its 10 minutes. Its code is a check against mistakes, not against an attacker in radio range.
+
 ## Under the hood
 
 **Version 3.35**, out through Google Play internal testing and tested in the truck with every release. `:app`, `:bridge` and `:bridge-api` build; ktlint, detekt, Android lint and **1361 unit tests** pass.
@@ -241,7 +339,7 @@ Removed from OCBM: `:projection` (Raspberry Pi target), `:car-system-stubs` (sys
 
 ### Engineering notes
 
-- **Transport:** three implementations of OCBM's `RawBulkTransport`, under an unchanged `OcbmClient`. `BridgeBulkTransport`: the bridge relays the adapter's bulk stream raw (API 3); it gets USB permission silently on every attach and shows a one-tap prompt for an adapter that attached during boot. `UsbDirectTransport`: Carlink opens the adapter itself after Android's own permission prompt, where Android shows one (not on the GM head unit). `WifiBulkTransport`: OCBM over TCP on the adapter's own Wi-Fi inside OCBW v1 (a link key set once, ChaCha20-Poly1305 records; the adapter found at the network's DHCP server, or by mDNS, on a socket bound to that network, which Carlink asks Android for with no internet required), with no bridge needed. The link key and the adapter's Wi-Fi password are kept sealed by an Android Keystore key.
+- **Transport:** three implementations of OCBM's `RawBulkTransport`, under an unchanged `OcbmClient`. `BridgeBulkTransport`: the bridge relays the adapter's bulk stream raw (API 3); it gets USB permission silently on every attach and shows a one-tap prompt for an adapter that attached during boot. `UsbDirectTransport`: Carlink opens the adapter itself after Android's own permission prompt, where Android shows one (not on the GM head unit). `WifiBulkTransport`: OCBM over TCP inside OCBW v1 (a link key set once, HMAC-SHA256 proofs, ChaCha20-Poly1305 records), with no bridge needed: on a hotspot both join, where the adapter is found by its mDNS advert, or on the adapter's own Wi-Fi, where it is the network's DHCP server and Carlink asks Android for that network with no internet required; either way on a socket bound to the Wi-Fi network. The link key, the hotspot's WPA key and the adapter's Wi-Fi password are kept sealed by an Android Keystore key.
 - **Cluster/HUD navigation:** Carlink-legacy's Templates Host pipeline (`cluster/`, `navigation/`, the compose icon store) is the base. `navigation/OcbmNavigationFeed` turns the box's `routeGuidance` / `maneuver` JSON (`CH_METADATA`) into the `NavigationState` it renders, including the exit label ("Exit 123 · John Smith Rd") and the lanes. Junction spoke angles (`junctionAngles` / `junctionExitAngle`) are consumed when the box emits them, which OCBM does since it took the ExitInfo selector; against an older box, roundabout icons fall back to the static glyph per maneuver type.
 - **CI and protocol drift:** `.github/workflows/gate.yml` runs the same gate as local on every push and PR. It first runs `tools/proto_check.py`, which compares the Kotlin `OcbmProto.kt` against the reference copy of OCBM's canonical table in `proto/` (OCBM's own checker only sees clients inside its repo). Refresh `proto/ocbm-proto.lib.rs` whenever the box is rebuilt from a newer OCBM.
 - **AAOS integration:** [docs/ANDROID_AND_AAOS.md](docs/ANDROID_AND_AAOS.md) — why the app stays third-party, the USB permission route through `android.car.usb.handler`, and the GM head unit's limits. It moved here from OCBM with OCBM 1.0.5.
