@@ -169,8 +169,8 @@ internal object HotspotPickerText {
             State.BUSY ->
                 either(
                     listed,
-                    "The adapter is busy just now. Tap Refresh in a moment, $TYPE_INSTEAD",
-                    "The adapter is busy just now: $HEARD_BEFORE Tap Refresh in a moment.",
+                    "The adapter is busy just now. Tap Refresh to scan anyway, $TYPE_INSTEAD",
+                    "The adapter is busy just now: $HEARD_BEFORE Tap Refresh to scan anyway.",
                 )
             State.BUSY_AP -> either(listed, "$BUSY_AP. Type the hotspot's name below.", "$BUSY_AP: $HEARD_BEFORE")
             else -> STILL_BUSY

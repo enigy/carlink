@@ -37,7 +37,8 @@ class HotspotPickerTextTest {
                 State.NO_SESSION to "Connect to the adapter first: it lists the Wi-Fi networks it hears. Until then, type the hotspot's name below.",
                 State.NOT_SUPPORTED to "This adapter's firmware can't list Wi-Fi networks. Update it, or type the hotspot's name below.",
                 State.NO_RADIO to "This adapter has no Wi-Fi station to scan with, so it can't list networks. Type the hotspot's name below.",
-                State.BUSY to "The adapter is busy just now. Tap Refresh in a moment, or type the hotspot's name below.",
+                // The owner's words, 1 Dec, verbatim.
+                State.BUSY to "The adapter is busy just now. Tap Refresh to scan anyway, or type the hotspot's name below.",
                 // What Refresh does there is said under it (refreshNote): the line itself ends with the typed name.
                 State.BUSY_AP to "The adapter can't scan while its CarPlay Wi-Fi is up and no hotspot is set up yet. Type the hotspot's name below.",
                 // The owner's words, 1 Dec, verbatim.
@@ -60,7 +61,7 @@ class HotspotPickerTextTest {
                     "The adapter is scanning for Wi-Fi networks; CarPlay may pause for a few seconds. Meanwhile the list shows what it heard before.",
                 State.FORCED_SCANNING to
                     "The adapter is scanning for Wi-Fi networks; CarPlay is restarting, back in about 20 seconds. Meanwhile the list shows what it heard before.",
-                State.BUSY to "The adapter is busy just now: the list shows what it heard before. Tap Refresh in a moment.",
+                State.BUSY to "The adapter is busy just now: the list shows what it heard before. Tap Refresh to scan anyway.",
                 State.BUSY_AP to "The adapter can't scan while its CarPlay Wi-Fi is up and no hotspot is set up yet: the list shows what it heard before.",
                 State.SCAN_FAILED to "The adapter's scan didn't finish: the list shows what it heard before. Tap Refresh to try again.",
                 State.NO_ANSWER to "The adapter didn't answer: the list shows what it heard before. Tap Refresh to try again.",
