@@ -14,6 +14,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -352,6 +353,83 @@ class WifiBulkTransportTest {
         assertTrue(why, why.startsWith("closed by Carlink: its own handling of the adapter's data failed (EOFException: a parser ran short)"))
     }
 
+    // ---- Carlink's own code failing on the link's threads (the review of 2 Dec: a thread that dies of it ends the app) ----
+
+    @Test
+    fun `Carlink's own handling failing in any other way ends the link, not the app, naming only the failure's class`() {
+        fakeBox { s, session ->
+            s.getOutputStream().write(session.tx.seal("hello host".toByteArray()))
+            Thread.sleep(2_000)
+        }
+        val t = link()
+        t.setReadHandler { _, _ -> throw IllegalStateException("a dispatch's own words, the adapter's data in them") }
+        var why = ""
+        val died =
+            diedUncaught {
+                why = endOf(t)
+                t.stop() // joins the read thread: one that died of the exception has been seen by then
+            }
+        assertEquals("no thread may die of it: on Android that ends the app", emptyList<String>(), died)
+        assertTrue(why, why.startsWith("closed by Carlink: its own handling of the adapter's data failed (IllegalStateException); linked "))
+        assertFalse("the message may carry the adapter's data", why.contains("own words"))
+    }
+
+    @Test
+    fun `the read path's own failure, an AEAD refusing its key, ends the link, not the app`() {
+        fakeBox { s, session ->
+            s.getOutputStream().write(session.tx.seal("hello host".toByteArray()))
+            Thread.sleep(2_000)
+        }
+        val t = linkWith { real -> OcbwLink.Session(real.tx, OcbwLink.Opener(ByteArray(BROKEN_KEY_LEN))) }
+        var why = ""
+        val died =
+            diedUncaught {
+                why = endOf(t)
+                t.stop()
+            }
+        assertEquals(emptyList<String>(), died)
+        assertTrue(why, why.startsWith("closed by Carlink: its read loop failed (InvalidKeyException); linked "))
+    }
+
+    @Test
+    fun `a keepalive whose sealing fails ends the link, not the app`() {
+        fakeBox { s, session ->
+            repeat(40) {
+                s.getOutputStream().write(session.tx.keepalive())
+                Thread.sleep(fast.keepaliveMs)
+            }
+        }
+        val t = linkWith { real -> OcbwLink.Session(OcbwLink.Sealer(ByteArray(BROKEN_KEY_LEN)), real.rx) }
+        var why = ""
+        val died =
+            diedUncaught {
+                why = endOf(t)
+                t.stop() // joins the keepalive's thread too
+            }
+        assertEquals(emptyList<String>(), died)
+        assertTrue(why, why.startsWith("closed by Carlink: a keepalive failed (InvalidKeyException); linked "))
+    }
+
+    @Test
+    fun `a write whose sealing fails answers false and ends the link, where it ended the writing thread with the app`() {
+        fakeBox { s, session ->
+            repeat(40) {
+                s.getOutputStream().write(session.tx.keepalive())
+                Thread.sleep(fast.keepaliveMs)
+            }
+        }
+        // No keepalive of its own in the test's time: the write meets the sealer first.
+        val t = linkWith(fast.copy(keepaliveMs = 60_000)) { real -> OcbwLink.Session(OcbwLink.Sealer(ByteArray(BROKEN_KEY_LEN)), real.rx) }
+        val dead = CountDownLatch(1)
+        t.setDeadHandler { dead.countDown() }
+        t.start()
+        assertFalse(t.writeBulk("hello box".toByteArray()))
+        assertTrue("the link ends", dead.await(3, TimeUnit.SECONDS))
+        val why = t.howItEnded ?: "no end reason"
+        assertTrue(why, why.startsWith("closed by Carlink: a write failed (InvalidKeyException); linked "))
+        assertFalse("and nothing goes out on it after", t.writeBulk(byteArrayOf(1)))
+    }
+
     @Test
     fun `a link Carlink stops in order names no end`() {
         fakeBox { s, session ->
@@ -382,6 +460,29 @@ class WifiBulkTransportTest {
 
     private fun link(timing: WifiBulkTransport.Timing = fast): WifiBulkTransport =
         WifiBulkTransport.connect(InetSocketAddress("127.0.0.1", server.localPort), key, ProbeLog.silent(), timing = timing).also { open.add(it) }
+
+    /** A link whose session [swap] changes once the real handshake is done: a sealer or an opener whose AEAD refuses its key. */
+    private fun linkWith(
+        timing: WifiBulkTransport.Timing = fast,
+        swap: (OcbwLink.Session) -> OcbwLink.Session,
+    ): WifiBulkTransport =
+        WifiBulkTransport
+            .open(InetSocketAddress("127.0.0.1", server.localPort), ProbeLog.silent(), timing = timing) { i, o ->
+                swap(OcbwLink.hostHandshake(i, o, key))
+            }.also { open.add(it) }
+
+    /** The threads that died of an exception nobody caught while [body] ran: on Android each one ends the whole app. */
+    private fun diedUncaught(body: () -> Unit): List<String> {
+        val died = ConcurrentLinkedQueue<String>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, e -> died.add("${th.name}: ${e.javaClass.simpleName}") }
+        try {
+            body()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        return died.toList()
+    }
 
     /** One fake box: accepts, runs the box's handshake, then [body]. */
     private fun fakeBox(body: (Socket, OcbwLink.Session) -> Unit) {
@@ -415,5 +516,8 @@ class WifiBulkTransportTest {
 
         /** The scaled test's time: a fifth of the rule's. */
         const val SCALE = 5L
+
+        /** A key ChaCha20-Poly1305 refuses (it takes 32 bytes): its init throws InvalidKeyException, which no socket throws. */
+        const val BROKEN_KEY_LEN = 5
     }
 }

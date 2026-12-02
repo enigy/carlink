@@ -194,6 +194,8 @@ class WifiBulkTransport private constructor(
         keepaliveThread = Thread({ keepAlive() }, "ocbm-wifi-keepalive").apply { isDaemon = true }.also { it.start() }
     }
 
+    // Anything at all, as the bridge's read loop: on Android a thread that dies of an exception ends the whole app, mid-drive.
+    @Suppress("TooGenericExceptionCaught")
     private fun readLoop() {
         // Anything not caught below still ends the link: the finally announces it.
         var end: WifiLinkEnd? = null
@@ -228,6 +230,10 @@ class WifiBulkTransport private constructor(
             }
         } catch (e: IOException) {
             end = if (handling) WifiLinkEnd.handlerFailed(e) else WifiLinkEnd.readFailed(e, timing.deadMs)
+        } catch (t: Throwable) {
+            // Not the socket's (a RuntimeException in the dispatch, the AEAD refusing its key): Carlink's. Left to the thread it
+            // ended the app (the review of 2 Dec); the link ends instead, and the dead handler connects again.
+            end = WifiLinkEnd.carlinkFailed(if (handling) WifiLinkEnd.HANDLING else "its read loop", t)
         } finally {
             die(end ?: WifiLinkEnd.loopEnded())
         }
@@ -257,6 +263,7 @@ class WifiBulkTransport private constructor(
      * An empty record whenever nothing went out for [Timing.keepaliveMs], unless a write holds the line (traffic already).
      * On a thread of its own, which may block in its write: the watchdog then ends it.
      */
+    @Suppress("TooGenericExceptionCaught") // its sealing failing too: the link ends, never the thread with the app (readLoop)
     private fun keepAlive() {
         while (running.get()) {
             try {
@@ -274,6 +281,9 @@ class WifiBulkTransport private constructor(
                 lastWriteNs = System.nanoTime()
             } catch (e: IOException) {
                 die(WifiLinkEnd.keepaliveFailed(e))
+                return
+            } catch (t: Throwable) {
+                die(WifiLinkEnd.carlinkFailed("a keepalive", t))
                 return
             } finally {
                 writeSinceNs = 0L
@@ -310,6 +320,8 @@ class WifiBulkTransport private constructor(
         }
     }
 
+    // Its sealing failing too: the link ends, never the caller's thread (the heartbeat's, the tx thread's) with the app.
+    @Suppress("TooGenericExceptionCaught")
     override fun writeBulk(data: ByteArray): Boolean {
         if (!running.get()) return false
         // Bounded, like the bridge's write: the watchdog closes a stuck socket, which ends the write holding the lock.
@@ -330,11 +342,14 @@ class WifiBulkTransport private constructor(
         } catch (e: IOException) {
             lastError = lastError ?: "the Wi-Fi write failed: ${e.message}"
             log.w("wifi write FAILED: $lastError")
-            return false
+        } catch (t: Throwable) {
+            // Not the socket's: the records' order is lost with it (a counter taken, part of a frame out), so the link ends.
+            die(WifiLinkEnd.carlinkFailed("a write", t))
         } finally {
             writeSinceNs = 0L
             writeLock.unlock()
         }
+        return false
     }
 
     override fun stop() {

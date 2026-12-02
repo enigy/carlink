@@ -82,7 +82,20 @@ class WifiLinkEnd private constructor(
         fun keepaliveFailed(e: IOException): WifiLinkEnd = socketFailed("a keepalive's write", e)
 
         /** The read handler (the OCBM client's dispatch) threw [e]: Carlink's own failure, not the socket's. */
-        fun handlerFailed(e: IOException): WifiLinkEnd = WifiLinkEnd(By.CARLINK, "its own handling of the adapter's data failed (${named(e)})")
+        fun handlerFailed(e: IOException): WifiLinkEnd = WifiLinkEnd(By.CARLINK, "$HANDLING failed (${named(e)})")
+
+        /**
+         * Carlink's own code threw [t] where no socket did, a RuntimeException or an Error: in [what], its read loop, its
+         * handling of the adapter's data ([HANDLING]), a keepalive or a write (their sealing, say). Named by its class alone:
+         * the message may carry the adapter's data.
+         */
+        fun carlinkFailed(
+            what: String,
+            t: Throwable,
+        ): WifiLinkEnd = WifiLinkEnd(By.CARLINK, "$what failed (${t.javaClass.simpleName.ifEmpty { t.javaClass.name }})")
+
+        /** What the read handler does, for the lines that say it failed. */
+        const val HANDLING = "its own handling of the adapter's data"
 
         /** The read loop ended with no reason of the above. */
         fun loopEnded(): WifiLinkEnd = WifiLinkEnd(By.CARLINK, "its read loop ended unexpectedly")

@@ -1,6 +1,7 @@
 package com.carlink.ocbm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
@@ -56,6 +57,20 @@ class WifiLinkEndTest {
         )
         assertEquals(WifiLinkEnd.By.CONNECTION, WifiLinkEnd.keepaliveFailed(IOException("sendto failed: ENETUNREACH (Network is unreachable)")).by)
         assertEquals(WifiLinkEnd.By.CONNECTION, WifiLinkEnd.readFailed(IOException(), DEAD_MS).by)
+    }
+
+    @Test
+    fun `Carlink's own code failing where no socket did is Carlink's, named by the failure's class alone`() {
+        val parser = IllegalStateException("the adapter's data, as a parser quoted it")
+        val end = WifiLinkEnd.carlinkFailed(WifiLinkEnd.HANDLING, parser)
+        assertEquals(WifiLinkEnd.By.CARLINK, end.by)
+        assertEquals("closed by Carlink: its own handling of the adapter's data failed (IllegalStateException)", end.toString())
+        assertEquals("a keepalive failed (OutOfMemoryError)", WifiLinkEnd.carlinkFailed("a keepalive", OutOfMemoryError("heap")).why)
+        // A class with no simple name (an anonymous one) is named in full rather than not at all.
+        val anonymous = object : RuntimeException("its words") {}
+        val why = WifiLinkEnd.carlinkFailed("a write", anonymous).why
+        assertTrue(why, why.startsWith("a write failed (com.carlink.ocbm.WifiLinkEndTest"))
+        assertFalse(why, why.contains("its words"))
     }
 
     @Test
