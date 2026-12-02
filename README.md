@@ -296,7 +296,7 @@ When Carlink has a newer OCBM for the adapter, **Settings › Adapter Config** s
 
 OCBM 3.0.0 updates OCBM 2.7.1 or newer. An adapter on 2.7.0 or older takes it in two steps, each an update of its own, with its own question and its own trial:
 
-1. "Step 1 of 2" installs OCBM 2.7.1. It needs about 2.5 to 3.3 MB free on the adapter, depending on the version it runs.
+1. "Step 1 of 2" installs OCBM 2.7.1. It needs about 3.3 MB free on the adapter.
 2. Once the adapter runs 2.7.1, "Step 2 of 2" installs OCBM 3.0.0. It needs about 2 MB free.
 
 Step 2 never starts unasked. Carlink checks the room before each step: an adapter short of it is told how much it needs, and one still in its install trial (stock CarPlay kept) is asked to finish its install first, which makes the room.
