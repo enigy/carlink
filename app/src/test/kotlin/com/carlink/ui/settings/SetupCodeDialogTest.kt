@@ -19,6 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Settings › Adapter connection › Set up over the adapter's Wi-Fi: the one question, the code at a glance, its two answers.
+ * Not offered while [SETUP_NETWORK_OFFERED] is off (from 4.00: [SetupNetworkOfferTest]); its dialog is kept for when it is on.
  * On the truck's panel as Carlink logs it (2400x960 at 200 dpi: 1920x768 dp).
  */
 @RunWith(RobolectricTestRunner::class)

@@ -56,13 +56,41 @@ import kotlinx.coroutines.withContext
 private const val INFO_POLL_MS = 3_000L
 
 /**
+ * Whether Settings offers the set-up over the adapter's set-up Wi-Fi ("Set up over the adapter's Wi-Fi", M3:
+ * [SetupOverNetwork]) in either Wi-Fi mode while Carlink has no session with the adapter. Off from Carlink 4.00, the owner's
+ * decision of 2 Dec 2026: "hide that row. That's an edge use case that I think we do not have to worry about at this time."
+ * On the adapters OCBM ships on, with the NXP IW416 radio, the set-up Wi-Fi runs on 2.4 GHz, where that radio sends nothing
+ * until a Wi-Fi link exists, so a first set-up with no USB can't work there (README, "The first set-up needs USB"). Off,
+ * neither mode shows the row, its Set up, its dialog or the code's question ([HotspotSetupNetworkRow], [ApSetupNetworkRow]);
+ * the set-up's code, its words and its tests stay as they are. Turn it on once the firmware's set-up Wi-Fi is heard.
+ */
+internal const val SETUP_NETWORK_OFFERED = false
+
+/**
+ * The set-up over the adapter's set-up Wi-Fi as its rows ([HotspotSetupNetworkRow], [ApSetupNetworkRow]) take it from
+ * [CarlinkManager] ([of]): where a run stands ([setup]: its phase, its result and the code's question), the hotspot the
+ * adapter took last ([kept]), and each mode's run, on the manager's scope ([runHotspot], [runAp]).
+ */
+internal class SetupNetworkSide(
+    val setup: SetupOverNetwork,
+    val kept: () -> String,
+    val runHotspot: suspend (ssid: String, password: String) -> SetupOverNetwork.Result,
+    val runAp: suspend (band: ApBand) -> SetupOverNetwork.Result,
+) {
+    companion object {
+        fun of(m: CarlinkManager): SetupNetworkSide = SetupNetworkSide(m.setupNetwork, { m.wifiLink.current.ssid }, m::setUpOverSetupNetwork, m::setUpApOverSetupNetwork)
+    }
+}
+
+/**
  * Settings › Adapter Config › Adapter connection (the Wi-Fi link plan of 23 Nov, its ADDENDUM 24, and round 3): Wi-Fi, USB
  * direct or USB bridge. Wi-Fi has two modes, side by side ([LinkModeRow]), and a new set-up picks neither: a hotspot,
  * which the adapter and the head unit both join ([HotspotSetUp]: the hotspot's name and password, sent hashed),
  * or the adapter's own Wi-Fi, which the head unit joins ([AdapterWifiSetUp]: the band, then the network's name and
  * password with the steps to join it). Either set-up goes to the adapter over whatever session Carlink has
- * ([com.carlink.link.WifiLinkSetup]), or with none over the adapter's set-up network; set up in one mode, the other's
- * set-up replaces it on both sides. Offered whether or not an adapter is connected (addendum 1: a driver with no bridge
+ * ([com.carlink.link.WifiLinkSetup]), or with none over the adapter's set-up network while that is offered
+ * ([SETUP_NETWORK_OFFERED]: off from 4.00); set up in one mode, the other's set-up replaces it on both sides. Offered
+ * whether or not an adapter is connected (addendum 1: a driver with no bridge
  * has no session to read the capability from); the adapter's capability is checked once there is a session. Typing,
  * set-ups and the password are for parked. A driver who never chose Wi-Fi sees the choice and its line, as before, and
  * nothing else. A USB road chosen keeps the set-up here while the adapter's link is removed, and Wi-Fi chosen again sends
@@ -174,8 +202,8 @@ internal fun LinkModeRow(
 /**
  * The AP link (ADDENDUM 24): the band ([BandRow]: both on every head unit, none picked for a new set-up), Set up, then the
  * adapter's network to join and what the adapter and the last search say; with no session to set up through, the adapter's
- * own set-up network. Set up waits for a band, and asks first only when it would move the band of the AP link the adapter
- * runs (a move on the adapter's trial; a first set-up keeps its band).
+ * own set-up network while offered ([SETUP_NETWORK_OFFERED]). Set up waits for a band, and asks first only when it would
+ * move the band of the AP link the adapter runs (a move on the adapter's trial; a first set-up keeps its band).
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -230,8 +258,8 @@ private fun AdapterWifiSetUp(
         JoinCard(settings, live.parked, loadPassword = { carlinkManager.wifiLink.apPassword() }, openSettings = { WifiSettingsPage.open(context) })
     }
     StateLines(ApLinkText.stateLines(settings, adapterInfo, miss, linkedOver?.route, live.bridgeInstalled))
-    // M3: with no session to set up through, the adapter's own set-up network.
-    if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(carlinkManager, band, enabled = live.parked && !busy)
+    // M3: with no session to set up through, the adapter's own set-up network, while offered (SETUP_NETWORK_OFFERED).
+    if (blocked == WifiLinkSetup.Sent.NO_SESSION) ApSetupNetworkRow(SetupNetworkSide.of(carlinkManager), band, enabled = live.parked && !busy)
     asking?.let { to ->
         BandMoveDialog(to, onMove = {
             asking = null
@@ -333,17 +361,20 @@ internal object WifiSettingsPage {
 /**
  * The AP link's set-up over the adapter's set-up network: join it, set the adapter up on [band], let it go (parked only).
  * It waits for a band ([band] null): an adapter that offers this network has no link, and the set-up's band is its first.
+ * Nothing at all while it isn't [offered] ([SETUP_NETWORK_OFFERED]).
  */
 @Composable
-private fun ApSetupNetworkRow(
-    carlinkManager: CarlinkManager,
+internal fun ApSetupNetworkRow(
+    side: SetupNetworkSide,
     band: ApBand?,
     enabled: Boolean,
+    offered: Boolean = SETUP_NETWORK_OFFERED,
 ) {
+    if (!offered) return
     val scope = rememberCoroutineScope()
-    val phase by carlinkManager.setupNetwork.phase.collectAsState()
-    val result by carlinkManager.setupNetwork.result.collectAsState()
-    val confirm by carlinkManager.setupNetwork.confirm.collectAsState()
+    val phase by side.setup.phase.collectAsState()
+    val result by side.setup.result.collectAsState()
+    val confirm by side.setup.confirm.collectAsState()
     val running = phase != SetupOverNetwork.Phase.IDLE && phase != SetupOverNetwork.Phase.DONE
     GroupDivider()
     SettingRow(
@@ -354,12 +385,12 @@ private fun ApSetupNetworkRow(
         RowAction(ApLinkText.SET_UP_ACTION, enabled = enabled && !running && band != null, onClick = {
             val to = band ?: return@RowAction
             scope.launch {
-                val r = carlinkManager.setUpApOverSetupNetwork(to)
+                val r = side.runAp(to)
                 logInfo("[UI_ACTION] Set up over the adapter's Wi-Fi on ${to.code}: $r", tag = "UI")
             }
         })
     }
-    confirm?.let { asked -> SetupCodeDialog(asked) { match -> carlinkManager.setupNetwork.answer(match) } }
+    confirm?.let { asked -> SetupCodeDialog(asked) { match -> side.setup.answer(match) } }
 }
 
 /**

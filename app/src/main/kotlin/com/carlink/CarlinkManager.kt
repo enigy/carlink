@@ -333,9 +333,12 @@ class CarlinkManager(
         /** Between SUBSCRIBE and the phone: the box waking its radios, or (M2, over Wi-Fi) a session it already runs. */
         private const val STARTING_PROJECTION_STATUS = WifiAttach.STARTING_LINE
 
-        /** USB direct: Android said no, or never answered (the GM head unit). The bridge's own wording starts the first. */
-        private const val USB_DIRECT_DENIED_STATUS = "USB permission denied — unplug and replug the adapter, or use Wi-Fi"
-        private const val USB_DIRECT_NO_ANSWER_STATUS = "Android didn't let Carlink open the adapter — use Wi-Fi, or the USB bridge app"
+        /**
+         * USB direct: Android said no, or never answered (the GM head unit). The bridge's own wording starts the first. Neither
+         * points to Wi-Fi: its first set-up needs USB, the very road refused here (README, "The first set-up needs USB").
+         */
+        private const val USB_DIRECT_DENIED_STATUS = "USB permission denied — unplug and replug the adapter"
+        private const val USB_DIRECT_NO_ANSWER_STATUS = "Android didn't let Carlink open the adapter — use the USB bridge app"
 
         /** Under the conversion's panels, and on its own once the driver has dismissed them. */
         private const val STOCK_ADAPTER_STATUS = "Adapter runs Carlinkit firmware — Carlink needs an OCBM adapter"
@@ -1955,7 +1958,7 @@ class CarlinkManager(
     /**
      * USB direct: the adapter from the USB list, Android's own permission (asked once per attach, as the bridge asks;
      * an answer that comes late still connects: [UsbPermissionWait.watch]), then the adapter opened in Carlink's process.
-     * Where Android refuses, or never answers (the GM head unit), it says so and points to Wi-Fi ([directUsb]).
+     * Where Android refuses, or never answers (the GM head unit), it says so and what gets USB back ([directUsb]).
      */
     private suspend fun acquireDirectTransport(): RawBulkTransport? {
         val dev = awaitAdapterListed()
@@ -1990,7 +1993,7 @@ class CarlinkManager(
                 handleFailedStart(USB_DIRECT_DENIED_STATUS)
             }
             UsbPermissionWait.Outcome.GONE -> {
-                // The adapter left during the ask (the wait logged it): no refusal, so nothing points to the bridge or Wi-Fi.
+                // The adapter left during the ask (the wait logged it): no refusal, so nothing points to a replug or the bridge.
                 directUsbState.value = DirectUsb.IDLE
                 handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
             }

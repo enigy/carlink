@@ -235,7 +235,7 @@ The password shows only while parked. **Set up again** shows the name and passwo
 
 ### The first set-up needs USB
 
-Set the Wi-Fi link up the first time while Carlink is connected to the adapter over USB: through the bridge, or through **USB direct** where the head unit lets Carlink open the adapter itself. Choose **Wi-Fi** under **Adapter connection**, and follow [Set up with a hotspot](#set-up-with-a-hotspot) or [Set up on the adapter's Wi-Fi](#set-up-on-the-adapters-wi-fi). From then on Carlink reaches the adapter over Wi-Fi, and a change of mode goes over the Wi-Fi link itself.
+Set the Wi-Fi link up the first time while Carlink is connected to the adapter over USB: through the bridge, or through **USB direct** where the head unit lets Carlink open the adapter itself. Choose **Wi-Fi** under **Adapter connection**, and follow [Set up with a hotspot](#set-up-with-a-hotspot) or [Set up on the adapter's Wi-Fi](#set-up-on-the-adapters-wi-fi). From then on Carlink reaches the adapter over Wi-Fi, and a change of mode goes over the Wi-Fi link itself. With no connection to the adapter, either mode's set-up row says "Connect to the adapter first."
 
 ### Which connection is in use
 

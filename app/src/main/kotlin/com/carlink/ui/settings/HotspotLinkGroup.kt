@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 /*
  * The hotspot link's set-up (the original design, offered again in round 3: the adapter and the head unit both join a
  * hotspot, a phone's, the vehicle's own or another device's; the owner, 30 Nov: "Hotspot", not "iPhone hotspot"): the row
- * that opens the hotspot dialog, what the adapter and the last search say, and the set-up over the adapter's set-up network.
+ * that opens the hotspot dialog, what the adapter and the last search say, and the set-up over the adapter's set-up network
+ * while that is offered ([SETUP_NETWORK_OFFERED]: off from 4.00).
  * [WifiLinkGroup] shows it when the driver picks the hotspot. Round 1's, with what round 3 adds: the Wi-Fi link's mode named
  * above it instead of here, and a send that replaces the AP link names the network to forget. No band row: the device serving
  * the hotspot sets its band, and the dialog shows the bands the adapter hears each network on, with the hint where this head
@@ -44,7 +45,7 @@ import kotlinx.coroutines.withContext
  * offer a wifi scan and pick the wifi name that the user wants?"), sent exactly as that network has it; and the name and
  * password are given in the dialog, not here (the owner: "instead of the password picker being in the panel, let's bring it
  * into the wifi picker popup. So it flows more naturally"): the row says which hotspot is set up and opens the dialog
- * ([HotspotPickerRow]); with no session, the set-up over the set-up network opens it at the name to type.
+ * ([HotspotPickerRow]); with no session, the set-up over the set-up network, while offered, opens it at the name to type.
  */
 
 /** How often the hotspot's set-up reads again the names of the networks this head unit is on and sees. */
@@ -53,8 +54,8 @@ private const val NAMES_POLL_MS = 5_000L
 /**
  * The row that opens the hotspot dialog (Choose, or Change once a hotspot is set up here) with what it says
  * ([HotspotPickerText.summaryLine]: a send's outcome while it stands), what the adapter and the last search say, and with no
- * session the set-up over the adapter's set-up network. The dialog's Send ([sessionSend]) runs on this scope, so a dialog
- * closed mid-send doesn't cut it, and its outcome stays under the row.
+ * session the set-up over the adapter's set-up network while offered ([SETUP_NETWORK_OFFERED]). The dialog's Send
+ * ([sessionSend]) runs on this scope, so a dialog closed mid-send doesn't cut it, and its outcome stays under the row.
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -90,10 +91,11 @@ internal fun HotspotSetUp(
         send = sessionSend(carlinkManager, context, scope, settings, onOutcome),
     )
     StateLines(WifiLinkText.stateLines(settings, info.takeIf { live.box.adapterConnected }, miss, linkedOver?.route, live.bridgeInstalled, names.on))
-    // M3: with no session to send over, the adapter's own set-up network, its hotspot given in the dialog.
+    // M3: with no session to send over, the adapter's own set-up network, its hotspot given in the dialog, while offered
+    // (SETUP_NETWORK_OFFERED).
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) {
         val entry = HotspotEntrySide(WifiLinkText.SETUP_NETWORK_TITLE, ApLinkText.SET_UP_ACTION, settings.ssid, fiveGhz, nameRule)
-        HotspotSetupNetworkRow(carlinkManager, live.parked, enabled = live.parked && !busy, entry)
+        HotspotSetupNetworkRow(SetupNetworkSide.of(carlinkManager), live.parked, enabled = live.parked && !busy, entry)
     }
 }
 
@@ -202,20 +204,23 @@ private suspend fun offHotspotNow(
  * The set-up over the adapter's set-up network (no session to send over): its row says where the last run stands, and Set up
  * opens the hotspot dialog at the name to type ([entry]: its title and Set up); the dialog's Set up starts the run on this
  * row's scope and closes, the row and the code's question ([SetupCodeDialog]) taking it on from there (parked only). The name's
- * form is decided before Carlink joins the set-up network, while the head unit may be on the hotspot.
+ * form is decided before Carlink joins the set-up network, while the head unit may be on the hotspot. Nothing at all while
+ * it isn't [offered] ([SETUP_NETWORK_OFFERED]).
  */
 @Composable
 internal fun HotspotSetupNetworkRow(
-    carlinkManager: CarlinkManager,
+    side: SetupNetworkSide,
     parked: Boolean,
     enabled: Boolean,
     entry: HotspotEntrySide,
+    offered: Boolean = SETUP_NETWORK_OFFERED,
 ) {
+    if (!offered) return
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val phase by carlinkManager.setupNetwork.phase.collectAsState()
-    val result by carlinkManager.setupNetwork.result.collectAsState()
-    val confirm by carlinkManager.setupNetwork.confirm.collectAsState()
+    val phase by side.setup.phase.collectAsState()
+    val result by side.setup.result.collectAsState()
+    val confirm by side.setup.confirm.collectAsState()
     val running = phase != SetupOverNetwork.Phase.IDLE && phase != SetupOverNetwork.Phase.DONE
     // The hotspot the last run sent, for its line ("Sent. The adapter joins ...").
     var sent by remember { mutableStateOf(entry.kept) }
@@ -232,13 +237,13 @@ internal fun HotspotSetupNetworkRow(
     if (open) {
         HotspotDialog(HotspotDialogFlow.Start.TYPED, null, entry, onClose = { open = false }, send = { typed, picked, password ->
             scope.launch {
-                val sending = nameToSend(context, typed, carlinkManager.wifiLink.current.ssid, password, picked)
+                val sending = nameToSend(context, typed, side.kept(), password, picked)
                 sent = sending
-                val r = carlinkManager.setUpOverSetupNetwork(sending, password)
+                val r = side.runHotspot(sending, password)
                 logInfo("[UI_ACTION] Set up over the adapter's Wi-Fi: $r", tag = "UI")
             }
             HotspotDialogFlow.Outcome("", taken = false, handedOver = true)
         })
     }
-    confirm?.let { asked -> SetupCodeDialog(asked) { match -> carlinkManager.setupNetwork.answer(match) } }
+    confirm?.let { asked -> SetupCodeDialog(asked) { match -> side.setup.answer(match) } }
 }

@@ -28,6 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Settings shows and the driver joins in the car's Wi-Fi settings, where the Wi-Fi search finds the adapter at the
  * gateway; or the hotspot link's ([run], round 1's), after which the adapter joins the hotspot and the search
  * finds it there by its advert.
+ *
+ * Settings offers it only while [com.carlink.ui.settings.SETUP_NETWORK_OFFERED] is on, which it isn't from 4.00: on an
+ * adapter with the NXP IW416 radio, the one OCBM ships on, the set-up network isn't heard, so the first set-up needs USB.
  */
 class SetupOverNetwork(
     private val port: Port,
