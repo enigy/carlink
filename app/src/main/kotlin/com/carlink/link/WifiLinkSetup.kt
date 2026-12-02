@@ -3,7 +3,11 @@ package com.carlink.link
 import com.carlink.ocbm.ApNetwork
 import com.carlink.ocbm.WifiLinkInfo
 import com.carlink.ocbm.WifiLinkProvisioning
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +41,13 @@ class WifiLinkSetup(
     private val store: WifiLinkStore,
     /** The live session with the adapter, or null with none. */
     private val session: () -> Session?,
+    /**
+     * Where [send] and [sendAp] run, their caller only awaiting them: the manager's scope in the app, as Remove's
+     * ([com.carlink.CarlinkManager.removeWifiLink]), else one of this set-up's own. A pane left once MGMT_WIFI_LINK has gone
+     * out then ends the wait, never the keeping of the adapter's answer: run on the pane's own scope, the adapter took the
+     * link key, and answered with its own Wi-Fi's password, while this head unit kept nothing (the review of 2 Dec).
+     */
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val log: (String) -> Unit,
 ) {
     /** A link the adapter took (either mode, so a mode change too) or a removal: Wi-Fi's fair chance starts again ([WifiChance]). */
@@ -148,9 +159,11 @@ class WifiLinkSetup(
      * The AP link (ADDENDUM 24): the link key and [band] (MGMT_WIFI_LINK v2). The adapter's answer names its own Wi-Fi,
      * kept with the key ([WifiLinkStore.setUpAp]). The same key again with the same band changes nothing on the adapter:
      * it is how Settings asks for the network's name and password again. Sent while the hotspot link is set up, it moves
-     * the adapter to its own Wi-Fi (not on a band trial: the head unit joins that network by hand first).
+     * the adapter to its own Wi-Fi (not on a band trial: the head unit joins that network by hand first). On [scope].
      */
-    suspend fun sendAp(band: ApBand): Sent {
+    suspend fun sendAp(band: ApBand): Sent = owned("the AP link's set-up") { exchangeAp(band) }
+
+    private suspend fun exchangeAp(band: ApBand): Sent {
         val s = session() ?: return Sent.NO_SESSION
         if (!s.takesWifiLink) return Sent.NOT_SUPPORTED
         if (!sendingState.compareAndSet(false, true)) return Sent.BUSY
@@ -198,9 +211,14 @@ class WifiLinkSetup(
 
     /**
      * The hotspot link: send [ssid] and [password] (checked by the caller with [WifiLinkProvisioning.problem]), MGMT_WIFI_LINK
-     * v1 as round 1 sent it. Sent while the AP link is set up, it moves the adapter to the hotspot.
+     * v1 as round 1 sent it. Sent while the AP link is set up, it moves the adapter to the hotspot. On [scope].
      */
     suspend fun send(
+        ssid: String,
+        password: String,
+    ): Sent = owned("the hotspot link's set-up") { exchangeHotspot(ssid, password) }
+
+    private suspend fun exchangeHotspot(
         ssid: String,
         password: String,
     ): Sent {
@@ -248,6 +266,24 @@ class WifiLinkSetup(
         log("[WIFI] the adapter took the link but the key couldn't be kept here: ${store.lastSealFailure}")
         return Sent.KEY_STORE
     }
+
+    /** [block] on [scope], the caller only awaiting it; a failure is logged here too, since the caller may be gone by then. */
+    @Suppress("TooGenericExceptionCaught") // logged and thrown on, as the manager's own detached runs do
+    private suspend fun <T> owned(
+        what: String,
+        block: suspend () -> T,
+    ): T =
+        scope
+            .async {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("[WIFI] $what failed: ${e.javaClass.simpleName}")
+                    throw e
+                }
+            }.await()
 
     /** What this adapter can't take: the verb, or (MGMT_INFO "unsupported") a hotspot at all; null when it can. */
     private fun refusal(s: Session): Sent? =

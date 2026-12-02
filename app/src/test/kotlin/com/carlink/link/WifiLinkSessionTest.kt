@@ -65,7 +65,7 @@ class WifiLinkSessionTest {
 
                     override fun wifiLink(body: ByteArray): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_LINK, body, 5_000)
                 }
-            }, {})
+            }) {}
         assertEquals(WifiLinkSetup.Sent.SENT_RECONNECTING, runBlocking { setup.send("MyCar", "password") })
         val body = wifiLinkBodies.poll(5, TimeUnit.SECONDS)!!
         assertEquals(WifiLinkProvisioning.BODY_VERSION, body[0])
@@ -102,7 +102,7 @@ class WifiLinkSessionTest {
 
                     override fun wifiLink(body: ByteArray): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_LINK, body, 5_000)
                 }
-            }, {})
+            }) {}
         assertEquals(WifiLinkSetup.Sent.NOT_SUPPORTED, runBlocking { setup.send("MyCar", "password") })
         assertEquals(null, wifiLinkBodies.poll(300, TimeUnit.MILLISECONDS))
         assertNotEquals(true, store.current.setUp)
@@ -117,7 +117,7 @@ class WifiLinkSessionTest {
         assertEquals(WifiLinkInfo.Mode.AP, info.mode)
         assertEquals("5", info.apBand)
         val store = WifiLinkStore(context, FakeSealer(), "wifi_link_session_test_ap")
-        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = true) }, {})
+        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = true) }) {}
         assertEquals(WifiLinkSetup.Sent.SENT_RECONNECTING, runBlocking { setup.sendAp(ApBand.GHZ_5) })
         val body = wifiLinkBodies.poll(5, TimeUnit.SECONDS)!!
         // [ver 2][key 32][band]: 34 bytes after the verb.
@@ -137,7 +137,7 @@ class WifiLinkSessionTest {
         val c = connect()
         assertTrue(c.hello(5_000, untilLinkDead = true))
         val store = WifiLinkStore(context, FakeSealer(), "wifi_link_session_test_ap_refused")
-        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = false) }, {})
+        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = false) }) {}
         assertEquals(WifiLinkSetup.Sent.REFUSED, runBlocking { setup.sendAp(ApBand.GHZ_2_4) })
         assertFalse(store.current.setUp)
         assertEquals(WifiLinkProvisioning.BAND_2_4, wifiLinkBodies.poll(5, TimeUnit.SECONDS)!![33])
@@ -149,7 +149,7 @@ class WifiLinkSessionTest {
         val c = connect()
         assertTrue(c.hello(5_000, untilLinkDead = true))
         val store = WifiLinkStore(context, FakeSealer(), "wifi_link_session_test_ap_unnamed")
-        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = false) }, {})
+        val setup = WifiLinkSetup(store, { sessionOf(c, overWifi = false) }) {}
         assertEquals(WifiLinkSetup.Sent.SENT, runBlocking { setup.sendAp(ApBand.GHZ_2_4) })
         val body = wifiLinkBodies.poll(5, TimeUnit.SECONDS)!!
         assertTrue(store.current.apLink)

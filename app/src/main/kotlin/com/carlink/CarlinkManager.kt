@@ -831,9 +831,13 @@ class CarlinkManager(
         WifiBoxSearch(WifiBoxFinder(context, wifiLink, wifiLog, logLine = { logInfo(it, tag = Logger.Tags.USB) }, waitForWifi = wifiWatch::await))
     }
 
-    /** Sends the link key to the adapter over whatever session is up (the AP link, or the hotspot link), and removes it. */
+    /**
+     * Sends the link key to the adapter over whatever session is up (the AP link, or the hotspot link), and removes it. A
+     * set-up runs on this manager's scope, Settings only awaiting it: a pane left mid-way can't cut it between the adapter
+     * taking the key and this head unit keeping it.
+     */
     val wifiSetup =
-        WifiLinkSetup(wifiLink, ::wifiSetupSession) { logInfo(it, tag = Logger.Tags.ADAPTR) }.also {
+        WifiLinkSetup(wifiLink, ::wifiSetupSession, scope) { logInfo(it, tag = Logger.Tags.ADAPTR) }.also {
             // A link the adapter took, of either mode, or one removed: Wi-Fi's fair chance starts again.
             it.onChanged = { beginWifiChance(WifiChance.Trigger.LINK_CHANGED) }
         }
