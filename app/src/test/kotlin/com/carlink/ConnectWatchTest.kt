@@ -138,6 +138,46 @@ class ConnectWatchTest {
         }
     }
 
+    // ---- the reconnect chain's give-up (the review of 2 Dec: 3.31's give-up stood until a trigger, the net restarted it) ----
+
+    @Test
+    fun `once the chain gave up, an adapter on USB starts nothing however long, until a trigger starts Carlink, as in 3_31`() {
+        val watch = ConnectWatch(FakeHost())
+        watch.chainGaveUp()
+        // An owner who never set up Wi-Fi, the adapter attached and not answering: the advice stands while the display is on.
+        repeat(40) { assertNull("ten minutes of looks", watch.look(idleOnUsb)) }
+        assertNull(ConnectWatch.idle(idleOnUsb, chainGaveUp = true))
+        // A trigger started Carlink (the adapter attaching, the display on, Reset connection, a change of road or link)...
+        watch.started()
+        // ...and that start ended with nothing scheduled: the net covers it again, within two looks.
+        assertNull(watch.look(idleOnUsb))
+        assertEquals("the adapter is attached on USB", watch.look(idleOnUsb))
+    }
+
+    @Test
+    fun `once the chain gave up, Wi-Fi chosen and set up still tries again`() {
+        val watch = ConnectWatch(FakeHost())
+        watch.chainGaveUp()
+        val wifi = idleOnUsb.copy(adapterOnUsb = false, wifiActive = true)
+        assertNull(watch.look(wifi))
+        assertEquals("Wi-Fi is chosen and set up", watch.look(wifi))
+        // The adapter on USB as well changes nothing: Wi-Fi's fair chance runs first in any start.
+        assertNull(watch.look(wifi.copy(adapterOnUsb = true)))
+        assertEquals("the adapter is attached on USB", watch.look(wifi.copy(adapterOnUsb = true)))
+    }
+
+    @Test
+    fun `a give-up holds back neither the 30 Nov cure nor any other change of the link`() =
+        runBlocking {
+            val host = FakeHost()
+            val watch = ConnectWatch(host)
+            watch.chainGaveUp()
+            watch.linkChanged(waiting, removed)
+            assertEquals(listOf("end the old wait", "start: the Wi-Fi link was removed"), host.did.takeLast(2))
+            watch.linkChanged(removed, WifiLinkSettings(link = AdapterLink.USB_DIRECT))
+            assertTrue(host.did.toString(), host.did.last().startsWith("start: "))
+        }
+
     @Test
     fun `it can't spin - one start per two looks at most, and any look that finds otherwise starts the count over`() {
         val watch = ConnectWatch(FakeHost())

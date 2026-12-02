@@ -24,6 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *   failure schedules never counts), its count starts over at each start it makes, and that start is startIfDisconnected
  *   under the lifecycle lock, which looks at DISCONNECTED again: at most one start per [IDLE_LOOKS] × [PERIOD_MS], each one
  *   attempt whose failure lands in the usual waits (the chain, the quiet search), which keep it quiet.
+ *
+ * Once the reconnect chain has given up ([chainGaveUp]), an adapter on USB is no reason to start until a trigger has started
+ * Carlink ([started]), as in 3.31: the review of 2 Dec found the net starting a fresh chain 30 s after each give-up, for as
+ * long as the display was on, each one writing over the give-up's advice. Wi-Fi chosen and set up still is one.
  */
 class ConnectWatch(
     private val host: Host,
@@ -70,6 +74,25 @@ class ConnectWatch(
     // Looks in a row that found Carlink idle with an adapter to reach. One looker: CarlinkManager's loop.
     private var idleLooks = 0
 
+    // The reconnect chain gave up, and no start has begun since ([chainGaveUp], [started]).
+    @Volatile private var gaveUp = false
+
+    /**
+     * The reconnect chain gave up (CarlinkManager.scheduleReconnect: its five attempts over 2 to 30 s, then the advice, such
+     * as "Adapter not responding — reboot adapter"). Until a trigger starts Carlink ([started]), the adapter attaching, the
+     * display on, Reset connection, a change of the road or of the Wi-Fi link, or the app's start, an adapter on USB is no
+     * reason for this net to start: the give-up stands, as in 3.31. Wi-Fi chosen and set up still is: its fair chance tries
+     * again.
+     */
+    fun chainGaveUp() {
+        gaveUp = true
+    }
+
+    /** A start began (CarlinkManager.startImpl): whatever began it was a trigger, so a give-up before it no longer holds. */
+    fun started() {
+        gaveUp = false
+    }
+
     /**
      * The link's settings went from [before] to [after]. One that connects the same (an address kept, the driver's pick of a
      * mode or a band) does nothing; with a session up the session stays on its road, and the log says the change applies
@@ -101,7 +124,7 @@ class ConnectWatch(
      * finds otherwise.
      */
     fun look(look: Look): String? {
-        val why = idle(look)
+        val why = idle(look, gaveUp)
         if (why == null) {
             idleLooks = 0
             return null
@@ -120,11 +143,16 @@ class ConnectWatch(
 
         /**
          * Carlink idle with an adapter to reach: the display on, not connected, nothing under way or scheduled, nothing
-         * holding it off; why it can connect ("the adapter is attached on USB"), or null.
+         * holding it off; why it can connect ("the adapter is attached on USB"), or null. After the chain gave up
+         * ([chainGaveUp]), only Wi-Fi chosen and set up.
          */
-        fun idle(look: Look): String? =
+        fun idle(
+            look: Look,
+            chainGaveUp: Boolean = false,
+        ): String? =
             when {
                 !look.displayOn || !look.disconnected || look.scheduled != null || look.held != null -> null
+                chainGaveUp && !look.wifiActive -> null
                 look.adapterOnUsb -> "the adapter is attached on USB"
                 look.wifiActive -> "Wi-Fi is chosen and set up"
                 else -> null

@@ -2624,6 +2624,7 @@ class CarlinkManager(
         }
         // A start is the next trigger after whatever held Carlink off: this one sets it again if it still holds.
         heldOff = null
+        connectWatch.started()
         connectTimer.startBegan(SystemClock.elapsedRealtime()) // ledger
         pictureGate.expect() // a session of its own: no picture until its phone draws one
         // The coroutine running this start, for [disconnect] to cancel: it may sit ~30 s looking for the adapter.
@@ -6144,6 +6145,8 @@ class CarlinkManager(
             // reconnect after give-up should still see the right advice on the first failure.
             setStatusText(giveUpMessage)
             CarlinkMediaBrowserService.stopConnectionForeground(context)
+            // The give-up and its advice stand until a trigger starts Carlink: the connect watch starts no fresh chain over USB.
+            connectWatch.chainGaveUp()
             return
         }
 
