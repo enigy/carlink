@@ -8,7 +8,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -23,10 +22,10 @@ import com.carlink.link.WifiLinkSetup
 import com.carlink.logging.logInfo
 import com.carlink.ocbm.WifiLinkProvisioning
 import com.carlink.ui.components.OnSettingsHidden
+import com.carlink.ui.components.WhileSettingsShows
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -159,18 +158,15 @@ private fun LiveHotspotPicker(
 }
 
 /**
- * The networks this head unit is on and sees, read again while the set-up shows (the driver may join the hotspot
- * meanwhile): a typed name's apostrophes take their form ([WifiLinkProvisioning.hotspotName]). Never logged.
+ * The networks this head unit is on and sees, read again while the set-up shows in an open Settings (the driver may join
+ * the hotspot meanwhile; the set-up stays composed while Settings is closed): a typed name's apostrophes take their form
+ * ([WifiLinkProvisioning.hotspotName]). Never logged.
  */
 @Composable
 private fun headUnitNames(): HeadUnitWifi.Names {
     val context = LocalContext.current
-    val names by produceState(HeadUnitWifi.Names()) {
-        while (true) {
-            value = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) }
-            delay(NAMES_POLL_MS)
-        }
-    }
+    var names by remember { mutableStateOf(HeadUnitWifi.Names()) }
+    WhileSettingsShows(on = true, everyMs = NAMES_POLL_MS) { names = withContext(Dispatchers.IO) { HeadUnitWifi.names(context) } }
     return names
 }
 

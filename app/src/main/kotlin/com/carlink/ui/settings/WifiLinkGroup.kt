@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,8 +46,8 @@ import com.carlink.link.WifiLinkSetup
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
 import com.carlink.ui.components.CarlinkDialog
+import com.carlink.ui.components.WhileSettingsShows
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -110,13 +109,9 @@ internal fun WifiLinkGroup(
     var outcome by remember { mutableStateOf<String?>(null) }
     // The kept set-up sent again by Carlink itself, Wi-Fi chosen again (A3): its one line, as a set-up's outcome shows.
     val shown = WifiLinkText.setUpOutcome(outcome, restored, settings)
-    val polling = live.box.adapterConnected && settings.wifiChosen
-    LaunchedEffect(polling) {
-        while (polling) {
-            carlinkManager.refreshAdapterInfo()
-            delay(INFO_POLL_MS)
-        }
-    }
+    // While Settings shows, with a session by the manager's own word: Settings' snapshot (live.box) stops following the
+    // manager while Settings is closed, and froze at "connected" for every session after.
+    WhileSettingsShows(on = linkedOver != null && settings.wifiChosen, everyMs = INFO_POLL_MS) { carlinkManager.refreshAdapterInfo() }
     // The adapter's own link with no key here (a Remove that reached only this head unit, or another's set-up): Remove
     // reaches it while connected, as Removed here's line says.
     val stray = WifiLinkText.strayLink(settings, info.takeIf { live.box.adapterConnected })
