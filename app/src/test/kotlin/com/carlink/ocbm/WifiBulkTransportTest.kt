@@ -430,6 +430,56 @@ class WifiBulkTransportTest {
         assertFalse("and nothing goes out on it after", t.writeBulk(byteArrayOf(1)))
     }
 
+    // ---- a writing thread being stopped (the review of 2 Dec: OcbmClient.stop interrupts its heartbeat and tx threads first) ----
+
+    @Test
+    fun `a write on a thread already told to stop answers false and keeps the interrupt, and the link stays up`() {
+        fakeBox { s, session ->
+            repeat(40) {
+                s.getOutputStream().write(session.tx.keepalive())
+                Thread.sleep(fast.keepaliveMs)
+            }
+        }
+        val t = link()
+        t.start()
+        var outcome: Any? = null
+        val heartbeat =
+            thread {
+                // OcbmClient.stop's interrupt, come just after the heartbeat passed its running check: the lock is free.
+                Thread.currentThread().interrupt()
+                outcome = writeOnce(t, "hello box".toByteArray())
+            }
+        heartbeat.join(3_000)
+        assertEquals("false, the interrupt kept for the caller's own wait", false to true, outcome)
+        assertTrue("that write ended, not the link", t.writeBulk("hello box".toByteArray()))
+        assertNull(t.howItEnded)
+    }
+
+    @Test
+    fun `a write waiting behind another, its thread stopped meanwhile, answers false and keeps the interrupt`() {
+        val firstRecord = CountDownLatch(1)
+        fakeBox { s, session ->
+            session.rx.read(DataInputStream(s.getInputStream())) // the long write's first record, then nothing more is read
+            firstRecord.countDown()
+            repeat(200) {
+                s.getOutputStream().write(session.tx.keepalive()) // keeps the host's read side alive
+                Thread.sleep(25)
+            }
+        }
+        // A stuck write the watchdog leaves be for the test's length: it holds the line meanwhile. No keepalive of the host's
+        // in that time either, so the box's first record is the long write's, whose writer holds the line by then.
+        val t = link(fast.copy(writeStallMs = 30_000, keepaliveMs = 60_000))
+        t.start()
+        thread(isDaemon = true) { t.writeBulk(ByteArray(LONG_WRITE)) }
+        assertTrue(firstRecord.await(5, TimeUnit.SECONDS))
+        var outcome: Any? = null
+        val heartbeat = thread(isDaemon = true) { outcome = writeOnce(t, byteArrayOf(1)) }
+        waitUntil(3_000) { heartbeat.state == Thread.State.TIMED_WAITING } // waiting for the line
+        heartbeat.interrupt() // OcbmClient.stop
+        heartbeat.join(3_000)
+        assertEquals(false to true, outcome)
+    }
+
     @Test
     fun `a link Carlink stops in order names no end`() {
         fakeBox { s, session ->
@@ -470,6 +520,17 @@ class WifiBulkTransportTest {
             .open(InetSocketAddress("127.0.0.1", server.localPort), ProbeLog.silent(), timing = timing) { i, o ->
                 swap(OcbwLink.hostHandshake(i, o, key))
             }.also { open.add(it) }
+
+    /** One write on this thread: what it answered and whether the thread's interrupt is still set, or what it threw. */
+    private fun writeOnce(
+        t: WifiBulkTransport,
+        data: ByteArray,
+    ): Any =
+        try {
+            t.writeBulk(data) to Thread.currentThread().isInterrupted
+        } catch (e: InterruptedException) {
+            "threw ${e.javaClass.simpleName}"
+        }
 
     /** The threads that died of an exception nobody caught while [body] ran: on Android each one ends the whole app. */
     private fun diedUncaught(body: () -> Unit): List<String> {
@@ -519,5 +580,8 @@ class WifiBulkTransportTest {
 
         /** A key ChaCha20-Poly1305 refuses (it takes 32 bytes): its init throws InvalidKeyException, which no socket throws. */
         const val BROKEN_KEY_LEN = 5
+
+        /** One write far past what loopback's socket buffers take, so it holds the line while the box doesn't read. */
+        const val LONG_WRITE = 32 shl 20
     }
 }

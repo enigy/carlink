@@ -325,7 +325,17 @@ class WifiBulkTransport private constructor(
     override fun writeBulk(data: ByteArray): Boolean {
         if (!running.get()) return false
         // Bounded, like the bridge's write: the watchdog closes a stuck socket, which ends the write holding the lock.
-        if (!writeLock.tryLock(timing.writeStallMs * 2, TimeUnit.MILLISECONDS)) return false
+        val locked =
+            try {
+                writeLock.tryLock(timing.writeStallMs * 2, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                // The writing thread is being stopped: OcbmClient.stop interrupts its heartbeat and tx threads before the
+                // transport stops, and the wait throws then, the lock free or not. The orderly end of this write; thrown on,
+                // it ended the app (the review of 2 Dec). The interrupt stays set for the caller's own waits.
+                Thread.currentThread().interrupt()
+                false
+            }
+        if (!locked) return false
         try {
             if (!running.get()) return false
             writeSinceNs = System.nanoTime()
