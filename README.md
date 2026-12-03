@@ -215,7 +215,7 @@ While parked, with Carlink connected to the adapter:
 1. Turn the hotspot on, and join it in the car's Wi-Fi settings.
 2. Under **Adapter connection** choose **Wi-Fi**, and under **Wi-Fi link** choose **Hotspot**.
 3. On **Choose a network**, tap **Choose**. The dialog lists the Wi-Fi networks the adapter hears, with their bands and signal. Tap the hotspot, enter its Wi-Fi password, and tap **Send**. For a hotspot the list doesn't show, tap **Not listed? Type its name.** Only a hash of the password is sent, never the password itself.
-4. The dialog says what happens next. A session on USB stays on USB: "Sent. The adapter joins "…". This session stays on USB; Reset connection switches to Wi-Fi." Tap **OK**, then **Reset connection** in **Settings › Troubleshoot**, and Carlink connects over the hotspot.
+4. The dialog says what happens next. Over a session on USB it says before **Send** that "CarPlay then restarts to use the Wi-Fi link.", and once the adapter has taken the hotspot, Carlink restarts CarPlay by itself, once, the way **Reset connection** does: "Sent. The adapter joins "…". Restarting CarPlay to use the Wi-Fi link." Tap **OK**: after about 20 seconds without CarPlay, Carlink connects over the hotspot. If the head unit isn't on the hotspot, the dialog says to join it in the car's Wi-Fi settings first, and CarPlay restarts once the head unit is on it. During a phone call nothing restarts: the session stays on USB, the dialog says "… This session stays on USB; Reset connection switches to Wi-Fi.", and **Reset connection** in **Settings › Troubleshoot** moves it when you choose ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)).
 
 Joining the hotspot in the car's Wi-Fi settings isn't enough by itself: the adapter learns the hotspot only from Carlink, sent once from this head unit. Once a hotspot is set up, **Choose** reads **Change**: it picks another hotspot, or sends this one again, with its new password if that changed.
 
@@ -229,9 +229,9 @@ While parked, with Carlink connected to the adapter:
 2. Under **Adapter Wi-Fi band**, pick **2.4 GHz** or **5 GHz**, one the head unit can join. Neither is picked for you, and Settings says when Android doesn't report 5 GHz on the head unit.
 3. On **Set up the adapter's Wi-Fi**, tap **Set up**. Carlink sends this head unit's key to the adapter, and shows the adapter's Wi-Fi name and password under **Join the adapter's Wi-Fi**.
 4. Open the car's Wi-Fi settings (**Open Wi-Fi settings** goes there where the head unit lets it), join that network with that password, and come back to Carlink: it finds the adapter there by itself. The head unit has no internet over this network.
-5. A session on USB stays on USB: **Reset connection** then moves it to Wi-Fi.
+5. Over a session on USB, Carlink then restarts CarPlay by itself, once, the way **Reset connection** does, and connects over the adapter's Wi-Fi: right after **Set up** when the head unit is on that network already, otherwise once it has joined it. **Set up** says so before you tap it, "CarPlay then restarts to use the Wi-Fi link.", and the line under it says where the restart stands. During a phone call nothing restarts, and **Reset connection** moves the session to Wi-Fi when you choose ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)).
 
-The password shows only while parked. **Set up again** shows the name and password again, or moves the adapter's Wi-Fi to the other band once you pick it. A move asks first: the adapter restarts its Wi-Fi on the new band and your iPhone reconnects to it, and if this head unit can't reach the adapter on the new band within 3 minutes, the adapter goes back to the old one by itself. The first set-up keeps its band, with no going back.
+The password shows only while parked. **Set up again** shows the name and password again, or moves the adapter's Wi-Fi to the other band once you pick it. A move asks first: the adapter restarts its Wi-Fi on the new band and your iPhone reconnects to it, and if this head unit can't reach the adapter on the new band within 3 minutes, the adapter goes back to the old one by itself. Over a session on USB, Carlink restarts CarPlay on the new band by itself, and the question says so. The first set-up keeps its band, with no going back.
 
 ### The first set-up needs USB
 
@@ -247,10 +247,10 @@ With Wi-Fi chosen and the session on USB, the line also says why, and what gets 
 | --- | --- |
 | "this head unit wasn't on Wi-Fi", "this head unit wasn't on the hotspot" or "this head unit wasn't on the adapter's Wi-Fi" | Join the hotspot, or the adapter's Wi-Fi, in the car's Wi-Fi settings; then **Reset connection**. |
 | "the adapter wasn't found on Wi-Fi", "the adapter didn't answer on Wi-Fi", "the adapter's Wi-Fi link was off: USB was used in this adapter start" or "this head unit couldn't read its Wi-Fi key just now" | **Reset connection**. |
-| "the adapter refused this head unit's Wi-Fi key" or "this head unit can no longer read its Wi-Fi key" | Send the hotspot again, or tap **Set up again** for the adapter's Wi-Fi. |
+| "the adapter refused this head unit's Wi-Fi key" or "this head unit can no longer read its Wi-Fi key" | Send the hotspot again, or tap **Set up again** for the adapter's Wi-Fi: Carlink then restarts CarPlay on the link by itself. |
 | "Wi-Fi isn't set up on this head unit yet" | The set-up, above. |
 | "Carlink sets Wi-Fi up again at the next connection" | Nothing: Carlink sends it by itself ([Switching to USB and back](#switching-to-usb-and-back)). |
-| "Wi-Fi from the next connection" | **Reset connection** applies it now. |
+| "Wi-Fi from the next connection" | After a set-up of yours, nothing: Carlink restarts CarPlay on the Wi-Fi link by itself, and the line says "Restarting CarPlay to use the Wi-Fi link.", or which network to join first. Otherwise, or during a call, **Reset connection** applies it now. |
 
 ### Wi-Fi first, then USB
 
@@ -262,13 +262,19 @@ A link that drops mid-drive, when the hotspot is turned off for example, is noti
 
 ### Reset connection
 
-**Settings › Troubleshoot › Reset connection** ends the phone's session and the link to the adapter, waits for the adapter to finish ending it, and connects again: about 20 seconds without CarPlay. The new connection looks on Wi-Fi first, as every start does. After a session on USB, Carlink sends the adapter nothing over USB for 20 s, so the adapter can turn its Wi-Fi link back on; it does the same after **Close app** and when the display goes off. That makes Reset connection the way to move a session from USB to Wi-Fi: Carlink never moves a running session by itself.
+**Settings › Troubleshoot › Reset connection** ends the phone's session and the link to the adapter, waits for the adapter to finish ending it, and connects again: about 20 seconds without CarPlay. The new connection looks on Wi-Fi first, as every start does. After a session on USB, Carlink sends the adapter nothing over USB for 20 s, so the adapter can turn its Wi-Fi link back on; it does the same after **Close app** and when the display goes off. That makes Reset connection the way to move a session from USB to Wi-Fi. Carlink moves a running session by itself only right after a Wi-Fi set-up of yours, with this same reset ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)).
+
+### After a Wi-Fi set-up
+
+When the adapter takes a Wi-Fi set-up of yours over a session on USB (a hotspot sent, the adapter's Wi-Fi set up or moved to the other band, or **Wi-Fi** chosen again with its set-up kept), Carlink runs **Reset connection** by itself, once, and CarPlay comes back on the Wi-Fi link. The set-up says so before you tap it, "CarPlay then restarts to use the Wi-Fi link.", and while it runs the line under the set-up and **Adapter connection** say "Restarting CarPlay to use the Wi-Fi link." When the head unit isn't on the link's network yet, Carlink waits for you to join it in the car's Wi-Fi settings, for up to 10 minutes, and says so: "Join the hotspot in the car's Wi-Fi settings; CarPlay then restarts on the Wi-Fi link by itself."
+
+Nothing restarts by itself during a phone call, while the vehicle isn't known to be parked, or while a reset is already running, and nothing is kept for later: the session stays on USB, the line says so and that Reset connection switches it to Wi-Fi, as before, and **Reset connection** moves it when you choose. The same words come back when the head unit hasn't joined the link's network within the 10 minutes. A set-up over the Wi-Fi link restarts nothing more: the adapter restarts that link itself, and Carlink reconnects. A set-up Carlink sends again by itself, at the start of a session, never restarts CarPlay. **Reset connection** works all along; while a reset runs, Carlink's or yours, its row waits for that one to finish.
 
 ### Switching to USB and back
 
 Choosing **USB bridge** or **USB direct** under **Adapter connection** keeps the Wi-Fi set-up. Over the next session on USB, Carlink takes the link off the adapter, whose Wi-Fi goes back to how it was before the set-up, and keeps the set-up on this head unit. A session on the Wi-Fi link stays on it until the next connection, which is on USB.
 
-Choose **Wi-Fi** again, and Carlink sends the kept set-up back to the adapter by itself, with no dialog, over the session on USB. Until then **Adapter connection** says "Carlink sets Wi-Fi up again at the next connection"; once the adapter has taken it, the line under the set-up says "Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi."
+Choose **Wi-Fi** again, and Carlink sends the kept set-up back to the adapter by itself, with no dialog, over the session on USB, then restarts CarPlay on it, once ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)). With USB chosen, **Adapter connection** says so before you tap: "Choosing Wi-Fi sets the Wi-Fi link up again; CarPlay then restarts to use the Wi-Fi link." Until the adapter has taken it, the line says "Carlink sets Wi-Fi up again at the next connection"; then the line under the set-up says "Wi-Fi set up again as it was. Restarting CarPlay to use the Wi-Fi link." Chosen with no session up, or during a call, the session that takes it stays on USB, and the line says "Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi."
 
 Carlink sends a kept set-up only to the adapter it took it off, and never changes another adapter's link. If that adapter refuses it or no longer has the Wi-Fi link, or this head unit can't read it any more, Carlink forgets it, and Settings asks for the set-up again.
 
@@ -307,7 +313,7 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 - **A hotspot that appears on another channel mid-drive** doesn't interrupt CarPlay. The Wi-Fi link waits for the next start, and Carlink uses USB through the bridge meanwhile ([Hotspot and channels](#hotspot-and-channels)).
 - **Listing networks** takes the adapter's one radio off CarPlay's channel: Refresh may pause CarPlay for a few seconds.
 - **No internet over the adapter's Wi-Fi** for the head unit.
-- **A session on USB stays on USB** until Reset connection or the next start.
+- **A session on USB stays on USB** until Reset connection, the next start, or a Wi-Fi set-up of yours, after which Carlink restarts CarPlay on the link by itself (not during a call).
 - **No turn icons** on the cluster and HUD without the USB bridge.
 - **The first set-up needs USB:** the bridge, or USB direct where the head unit lets Carlink open the adapter ([The first set-up needs USB](#the-first-set-up-needs-usb)).
 
