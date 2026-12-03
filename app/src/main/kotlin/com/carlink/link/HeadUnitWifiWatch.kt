@@ -166,6 +166,21 @@ class HeadUnitWifiWatch(
         /** The head unit is on a Wi-Fi network now, by Android's word (no location needed); false when it can't say. */
         fun onWifiNow(cm: ConnectivityManager?): Boolean = cm != null && current(cm).isNotEmpty()
 
+        /**
+         * The head unit is known to be off the link's network of [s] now ([LinkNetwork.offLink]: on no Wi-Fi network, or on
+         * another), judged afresh rather than as of a watch's last change: right after a set-up the link's network may have
+         * changed a moment ago ([LinkRestart]). [ssid] as for the watch. Blocking: binder calls.
+         */
+        fun offLinkNow(
+            cm: ConnectivityManager?,
+            s: WifiLinkSettings,
+            ssid: () -> String?,
+        ): Boolean {
+            val networks = cm?.let(::current).orEmpty()
+            val on = networks.isNotEmpty()
+            return LinkNetwork.offLink(on, if (on) LinkNetwork.judge(s, ssid(), networks.values.any { it }) else LinkNetwork.Is.UNKNOWN)
+        }
+
         /** The Wi-Fi networks the head unit is on now, each with whether Android found internet on it. */
         @Suppress("DEPRECATION") // allNetworks: on API 32 still the one call that lists every network at once
         private fun current(cm: ConnectivityManager): Map<Network, Boolean> =

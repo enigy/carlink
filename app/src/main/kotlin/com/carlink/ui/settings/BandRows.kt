@@ -43,16 +43,18 @@ internal fun BandRow(
 /**
  * The question before a set-up moves the adapter's Wi-Fi to [to] within the AP link ([ApBandText.movesBand]): such a move
  * is on the adapter's 3-minute trial, and the question says so. A first set-up, or a move from the hotspot, asks nothing.
+ * Where Carlink then restarts CarPlay on the link by itself ([restarts]), it says that too, before the tap.
  */
 @Composable
 internal fun BandMoveDialog(
     to: ApBand,
     onMove: () -> Unit,
     onDismiss: () -> Unit,
+    restarts: Boolean = false,
 ) {
     CarlinkDialog(
         title = ApBandText.dialogTitle(to),
-        text = ApBandText.dialogText(to),
+        text = ApBandText.dialogText(to, restarts),
         confirmLabel = ApBandText.CONFIRM,
         weight = DialogWeight.CAUTION,
         icon = Icons.Default.Router,

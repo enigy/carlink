@@ -54,7 +54,8 @@ private const val NAMES_POLL_MS = 5_000L
  * The row that opens the hotspot dialog (Choose, or Change once a hotspot is set up here) with what it says
  * ([HotspotPickerText.summaryLine]: a send's outcome while it stands), what the adapter and the last search say, and with no
  * session the set-up over the adapter's set-up network while offered ([SETUP_NETWORK_OFFERED]). The dialog's Send
- * ([sessionSend]) runs on this scope, so a dialog closed mid-send doesn't cut it, and its outcome stays under the row.
+ * ([sessionSend]) runs on this scope, so a dialog closed mid-send doesn't cut it, and its outcome stays under the row. Where
+ * a send taken now restarts CarPlay on the link by itself ([restarts]), the dialog says so before Send.
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -64,7 +65,8 @@ internal fun HotspotSetUp(
     settings: WifiLinkSettings,
     busy: Boolean,
     outcome: String?,
-    onOutcome: (String?) -> Unit,
+    restarts: Boolean,
+    onOutcome: (SetUpOutcome?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -79,6 +81,8 @@ internal fun HotspotSetUp(
     // A typed name's apostrophes in the form of the networks the head unit is on and sees, else the hotspot set up.
     val nameRule: (String) -> String = { WifiLinkProvisioning.hotspotName(it, names.on, names.scanned, settings.ssid) }
     val kept = settings.ssid.takeIf { settings.hotspotLink }
+    // Said in the dialog before Send, where a send taken now restarts CarPlay on the link by itself.
+    val note = RouteText.RESTARTS_AFTER.takeIf { restarts }
     LiveHotspotPicker(
         carlinkManager,
         live,
@@ -86,40 +90,44 @@ internal fun HotspotSetUp(
         action = if (kept != null) HotspotPickerText.CHANGE else HotspotPickerText.CHOOSE,
         enabled = live.parked && !busy && blocked == null,
         on = names.on,
-        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, settings.ssid, fiveGhz, nameRule),
+        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, settings.ssid, fiveGhz, note, nameRule),
         send = sessionSend(carlinkManager, context, scope, settings, onOutcome),
     )
     StateLines(WifiLinkText.stateLines(settings, info.takeIf { live.box.adapterConnected }, miss, linkedOver?.route, live.bridgeInstalled, names.on))
     // M3: with no session to send over, the adapter's own set-up network, its hotspot given in the dialog, while offered
     // (SETUP_NETWORK_OFFERED).
     if (blocked == WifiLinkSetup.Sent.NO_SESSION) {
-        val entry = HotspotEntrySide(WifiLinkText.SETUP_NETWORK_TITLE, ApLinkText.SET_UP_ACTION, settings.ssid, fiveGhz, nameRule)
+        val entry = HotspotEntrySide(WifiLinkText.SETUP_NETWORK_TITLE, ApLinkText.SET_UP_ACTION, settings.ssid, fiveGhz, nameRule = nameRule)
         HotspotSetupNetworkRow(SetupNetworkSide.of(carlinkManager), live.parked, enabled = live.parked && !busy, entry)
     }
 }
 
 /**
- * The dialog's Send over the live session ([CarlinkManager.wifiSetup]), as the panel's Send did: the name in the form sent
- * ([nameToSend]), the same request, the same words for its outcome ([WifiLinkText.sentLine]: over USB, what gets Wi-Fi back),
- * which also go under the row ([onOutcome]). On [scope], the panel's: a dialog closed meanwhile doesn't cut it. The AP link a
- * send replaces is worked out before it: the head unit may still join that network.
+ * The dialog's Send over the live session ([CarlinkManager.sendHotspotLink]), as the panel's Send did: the name in the form
+ * sent ([nameToSend]), the same request, the same words for its outcome ([WifiLinkText.sentOutcome]: over USB, Carlink
+ * restarting CarPlay on the link by itself, or, where it doesn't, what gets Wi-Fi back), which also go under the row
+ * ([onOutcome]). On [scope], the panel's: a dialog closed meanwhile doesn't cut it, and the send and the restart run on the
+ * manager's. The AP link a send replaces is worked out before it: the head unit may still join that network.
  */
 private fun sessionSend(
     carlinkManager: CarlinkManager,
     context: Context,
     scope: CoroutineScope,
     settings: WifiLinkSettings,
-    onOutcome: (String?) -> Unit,
+    onOutcome: (SetUpOutcome?) -> Unit,
 ) = HotspotSend { typed, picked, password ->
     val leftAp = settings.apName.takeIf { settings.apLink }
     onOutcome(null)
     scope
         .async {
             val sending = nameToSend(context, typed, settings.ssid, password, picked)
-            val sent = carlinkManager.wifiSetup.send(sending, password)
-            val line = WifiLinkText.sentLine(sent, sending, leftAp, offHotspotNow(context, sending))
-            onOutcome(line)
-            logInfo("[UI_ACTION] Wi-Fi link sent: $sent${if (leftAp != null) " (in place of the adapter's Wi-Fi)" else ""}", tag = "UI")
+            val answer = carlinkManager.sendHotspotLink(sending, password)
+            val sent = answer.sent
+            val offHotspot = offHotspotNow(context, sending)
+            val outcome = WifiLinkText.sentOutcome(answer, sending, leftAp, offHotspot)
+            onOutcome(outcome)
+            logInfo("[UI_ACTION] Wi-Fi link sent: $sent, restart ${answer.restart}${if (leftAp != null) " (in place of the adapter's Wi-Fi)" else ""}", tag = "UI")
+            val line = outcome.line(carlinkManager.linkRestart.status.value, offHotspot)
             HotspotDialogFlow.Outcome(line, taken = sent == WifiLinkSetup.Sent.SENT || sent == WifiLinkSetup.Sent.SENT_RECONNECTING)
         }.await()
 }
@@ -189,7 +197,8 @@ private suspend fun nameToSend(
 
 /**
  * After a send taken over USB: whether the head unit is off the hotspot [ssid] now ([LinkNetwork.offHotspot]), so the line
- * says to join it before Reset connection gets Wi-Fi back. Read off the main thread: binder calls.
+ * says to join it before Reset connection gets Wi-Fi back, where Carlink doesn't restart CarPlay by itself. Read off the
+ * main thread: binder calls.
  */
 private suspend fun offHotspotNow(
     context: Context,

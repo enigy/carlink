@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.WifiLinkSettings
 import org.junit.Rule
@@ -62,5 +63,15 @@ class AdapterConnectionRowTest {
         show(WifiLinkSettings(), SessionRoute(ConnectOrder.Route.USB_BRIDGE, SessionRoute.WifiSkip.NOT_CHOSEN))
         compose.onNodeWithText("Connected over USB (bridge).").assertIsDisplayed()
         compose.onNodeWithText(AdapterLink.USB_BRIDGE.label).assertIsSelected()
+    }
+
+    @Test
+    fun `after a set-up taken over USB the row says CarPlay restarts on the Wi-Fi link, in place of Reset connection`() {
+        val s = WifiLinkSettings(link = AdapterLink.WIFI, ssid = "Test Hotspot 0000", keyStored = true, mode = LinkMode.HOTSPOT)
+        val session = SessionRoute(ConnectOrder.Route.USB_BRIDGE, SessionRoute.WifiSkip.NOT_SET_UP)
+        compose.setContent { MaterialTheme { Column { AdapterConnectionRow(s, session, true, restart = LinkRestart.Status.RESTARTING) {} } } }
+        compose
+            .onNodeWithText("Connected over USB (bridge) — Wi-Fi from the next connection. Restarting CarPlay to use the Wi-Fi link.")
+            .assertIsDisplayed()
     }
 }

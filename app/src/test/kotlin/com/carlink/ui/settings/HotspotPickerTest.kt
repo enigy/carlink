@@ -237,6 +237,21 @@ class HotspotPickerTest : HotspotPickerHarness() {
         assertEquals(HOTSPOT, typedIn(fields().first()))
         compose.onNodeWithText(HotspotPickerText.BACK).assertDoesNotExist()
         assertEquals("the list isn't asked for", 0, source.lastsAsked)
+        compose.onNodeWithText(RouteText.RESTARTS_AFTER).assertDoesNotExist()
+        password().performTextReplacement(PASSWORD)
+        compose.onNodeWithText(HotspotPickerText.SEND).performClick()
+        assertSent(HOTSPOT, picked = null)
+    }
+
+    @Test
+    fun `where a send taken now restarts CarPlay on the link by itself, the step says so before Send`() {
+        // The owner, 2 Dec (LinkRestart): a session on USB, no call, parked.
+        available = false
+        note = RouteText.RESTARTS_AFTER
+        show(FakeHotspotSource(listOf(Reply.NotSupported)), start = HotspotDialogFlow.Start.TYPED, kept = HOTSPOT)
+        open()
+        waitForText(HotspotPickerText.SEND_TITLE)
+        compose.onNodeWithText("CarPlay then restarts to use the Wi-Fi link.").assertIsDisplayed()
         password().performTextReplacement(PASSWORD)
         compose.onNodeWithText(HotspotPickerText.SEND).performClick()
         assertSent(HOTSPOT, picked = null)

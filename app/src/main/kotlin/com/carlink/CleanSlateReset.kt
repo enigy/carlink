@@ -45,7 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Single-flight: a second [run] while one is in progress returns false and does nothing. A caller that queues the sequence
  * behind a lock of its own claims it first ([claim], then [sequence], then [release]): one asked while another waits for
  * that lock is refused at once, rather than running a second reset after the first (CarlinkManager: Settings' Reset
- * connection and Reset Device).
+ * connection and the automatic one after a Wi-Fi set-up, [com.carlink.link.LinkRestart]).
  */
 class CleanSlateReset(
     private val steps: Steps,

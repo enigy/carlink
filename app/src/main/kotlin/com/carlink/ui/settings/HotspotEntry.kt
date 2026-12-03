@@ -57,7 +57,8 @@ import kotlinx.coroutines.launch
  * ([HotspotPickerText.entryHints]: the adapter's own already, 5 GHz only on a head unit without it), then its password; or
  * typed, the name's field first (an apostrophe in the form sent, [WifiLinkText.APOSTROPHE_NOTE]). Send waits for a name and
  * password the link can take ([HotspotDialogFlow.problem], said under the field); while [sending], nothing can be tapped
- * and Send says it sends. Back to the list where it came from, and Cancel. The first field takes the focus as the step
+ * and Send says it sends. What Send then does beyond the send ([HotspotEntrySide.note]: CarPlay restarting on the link) is
+ * said last, before the tap. Back to the list where it came from, and Cancel. The first field takes the focus as the step
  * opens, and hands it to Send.
  */
 @Suppress("LongParameterList") // the step, its side and fields, whether it sends, and its three ways out
@@ -108,6 +109,7 @@ internal fun NetworkStepDialog(
             PasswordField(fields.password, enabled = !sending, focus = first.takeIf { picked != null }, next = toSend, onPassword = fields.onPassword, onDone = send)
             problem?.let { Text(it, style = SettingsStyle.RowSubtitle, color = muted) }
             Text(WifiLinkText.HOTSPOT_EXAMPLE, style = SettingsStyle.RowSubtitle, color = muted)
+            entry.note?.let { Text(it, style = SettingsStyle.RowSubtitle, color = muted) }
         }
     }
 }

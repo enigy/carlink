@@ -92,14 +92,17 @@ internal class HotspotListSide(
 /**
  * The network step's side: its [title] and Send's label ([sendLabel]: Send, or Set up for the set-up over the adapter's set-up
  * Wi-Fi), the hotspot the adapter took last ([kept]: the typed name starts as it, for a send again), whether Android reports
- * 5 GHz on this head unit ([fiveGhz]: a network heard on 5 GHz only gets the hint), and the typed name's apostrophes in the
- * form of the networks the head unit is on and sees ([nameRule]: [WifiLinkProvisioning.hotspotName]).
+ * 5 GHz on this head unit ([fiveGhz]: a network heard on 5 GHz only gets the hint), the typed name's apostrophes in the
+ * form of the networks the head unit is on and sees ([nameRule]: [WifiLinkProvisioning.hotspotName]), and what Send then
+ * does beyond the send, said before the tap ([note]: that CarPlay restarts on the link, where it will; null for nothing).
  */
+@Suppress("LongParameterList") // the step's words, the name's start, the band's hint, Send's note and the name's rule
 internal class HotspotEntrySide(
     val title: String,
     val sendLabel: String,
     val kept: String = "",
     val fiveGhz: Boolean = true,
+    val note: String? = null,
     val nameRule: (String) -> String = { it },
 ) {
     override fun toString(): String = "HotspotEntrySide(not shown)"

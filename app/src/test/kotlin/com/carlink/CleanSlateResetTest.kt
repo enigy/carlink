@@ -119,8 +119,8 @@ class CleanSlateResetTest {
     @Test
     fun `a reset claimed as it is asked refuses another until it is released, and its flow says so`() =
         runBlocking {
-            // CarlinkManager claims as Reset connection is asked, before the lifecycle lock: one asked again meanwhile is
-            // refused, never queued behind the first.
+            // CarlinkManager claims as Reset connection is asked, before the lifecycle lock: Settings' row and the automatic
+            // reset after a Wi-Fi set-up never queue a second one behind the first (LinkRestart).
             val steps = RecordingSteps()
             val reset = CleanSlateReset(steps, wait = {})
             assertTrue(reset.claim())

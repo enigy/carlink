@@ -58,7 +58,7 @@ internal fun TroubleshootPane(
 ) {
     var confirm by remember { mutableStateOf<Fix?>(null) }
     OnSettingsHidden { confirm = null }
-    // The manager's own word, whoever asked the reset (this row, or Reset Device):
+    // The manager's own word, whoever asked the reset (this row, Reset Device, or the automatic one after a Wi-Fi set-up):
     // a copy taken as the pane opens stayed true for good when that reset wasn't this pane's to end, and greyed the row out.
     val resetting by carlinkManager.resetRunning.collectAsState()
 
@@ -141,7 +141,7 @@ private fun FixConfirmation(
                 logWarn("[UI_ACTION] Reset Connection confirmed", tag = "UI")
                 onDone()
                 scope.launch {
-                    // One at a time: a reset already asked or running is the one.
+                    // One at a time: a reset already asked or running (the automatic one after a Wi-Fi set-up, say) is the one.
                     if (!carlinkManager.cleanSlateReset()) logInfo("[UI_ACTION] Reset Connection: a reset is already under way", tag = "UI")
                 }
             })

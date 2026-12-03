@@ -71,6 +71,7 @@ import com.carlink.link.ConnectOrder
 import com.carlink.link.DirectUsb
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.HeadUnitWifiWatch
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupNetworkPort
 import com.carlink.link.SetupOverNetwork
@@ -843,6 +844,44 @@ class CarlinkManager(
         }
 
     /**
+     * Reset connection by itself, once, after a Wi-Fi link set-up the driver made in Settings and the adapter took over USB
+     * (the owner, 2 Dec; [LinkRestart]): the driver's Send and Set up ([sendHotspotLink], [setUpAdapterWifi]) and Wi-Fi chosen
+     * again with its set-up kept here ([chooseLink], [followWifiRoad]). The reset is Settings' own ([cleanSlateReset]'s).
+     */
+    val linkRestart =
+        LinkRestart(
+            object : LinkRestart.Host {
+                override fun session(): Int? = client?.takeIf { it.helloAcked && it.isRunning }?.let { clientGeneration }
+
+                override fun overWifi(): Boolean = transport is WifiBulkTransport
+
+                override fun wifiActive(): Boolean = wifiLink.current.wifiActive
+
+                override fun offLink(): Boolean =
+                    HeadUnitWifiWatch.offLinkNow(context.getSystemService(ConnectivityManager::class.java), wifiLink.current) { HeadUnitWifi.currentSsid(context) }
+
+                override fun callOn(): Boolean = phoneCallActive
+
+                override fun parked(): Boolean = isParked
+
+                override fun reset(done: () -> Unit): Boolean = resetForLink(done)
+
+                override fun after(
+                    ms: Long,
+                    block: () -> Unit,
+                ) {
+                    scope.launch(Dispatchers.IO) {
+                        delay(ms)
+                        block()
+                    }
+                }
+
+                override fun log(line: String) = logInfo(line, tag = Logger.Tags.ADAPTR)
+            },
+            SystemClock::elapsedRealtime,
+        )
+
+    /**
      * The AP link's network asked of Android, internet not required (the plan's ADDENDUM 24 item 8): held while the AP link
      * is chosen and set up ([holdAdapterNetwork]), let go otherwise and at [release]. Nobody else ever holds it.
      */
@@ -966,9 +1005,15 @@ class CarlinkManager(
 
     /**
      * Settings › Adapter Config › Adapter connection: the driver's road. Choosing Wi-Fi gives it a fair chance from now; with
-     * no session up, an attempt on the new road starts at once ([followLinkChanges]).
+     * no session up, an attempt on the new road starts at once ([followLinkChanges]). Wi-Fi chosen again with its set-up kept
+     * here (A3) restarts a session on USB on it once the adapter takes that set-up back ([LinkRestart.chosen]); any other road
+     * ends what an earlier set-up left waiting.
      */
     fun chooseLink(link: AdapterLink) {
+        val before = wifiLink.current
+        if (link != before.link) {
+            if (link == AdapterLink.WIFI && before.remembered) linkRestart.chosen() else linkRestart.replaced("${link.code} chosen")
+        }
         wifiLink.setLink(link)
         if (link == AdapterLink.WIFI) beginWifiChance(WifiChance.Trigger.CHOSEN)
     }
@@ -977,7 +1022,32 @@ class CarlinkManager(
      * Settings' Remove of the Wi-Fi link ([WifiLinkSetup.remove]), on this manager's scope: the question closing, or Settings
      * closing with the session a Remove over Wi-Fi ends, can't cut it before it forgets (the owner, 1 Dec, A4).
      */
-    suspend fun removeWifiLink(): WifiLinkSetup.Removed = detached("the Wi-Fi link's removal") { wifiSetup.remove() }
+    suspend fun removeWifiLink(): WifiLinkSetup.Removed =
+        detached("the Wi-Fi link's removal") {
+            linkRestart.replaced("the Wi-Fi link removed")
+            wifiSetup.remove()
+        }
+
+    /**
+     * The hotspot dialog's Send over the live session ([WifiLinkSetup.send]), then what Carlink does about that session
+     * ([LinkRestart.setUp]: the reset once the adapter took it over USB), both on this manager's scope: a pane left
+     * mid-way cuts neither.
+     */
+    suspend fun sendHotspotLink(
+        ssid: String,
+        password: String,
+    ): LinkRestart.Answer =
+        detached("the hotspot link's set-up") {
+            val sent = wifiSetup.send(ssid, password)
+            LinkRestart.Answer(sent, withContext(Dispatchers.IO) { linkRestart.setUp(LinkRestart.Action.HOTSPOT, sent) })
+        }
+
+    /** Set up of the adapter's Wi-Fi on [band] ([WifiLinkSetup.sendAp]), as [sendHotspotLink]. */
+    suspend fun setUpAdapterWifi(band: ApBand): LinkRestart.Answer =
+        detached("the AP link's set-up") {
+            val sent = wifiSetup.sendAp(band)
+            LinkRestart.Answer(sent, withContext(Dispatchers.IO) { linkRestart.setUp(LinkRestart.Action.AP, sent) })
+        }
 
     /** Android's own USB prompt, for USB direct. */
     private val directUsbPermission by lazy { DirectUsbPermission(context) }
@@ -2754,10 +2824,14 @@ class CarlinkManager(
         transport = null
     }
 
-    /** The session is gone: how it reached the adapter, and what the adapter said of its Wi-Fi, with it. */
+    /**
+     * The session is gone: how it reached the adapter, and what the adapter said of its Wi-Fi, with it, and what a set-up of
+     * the driver's left waiting in it ([LinkRestart.sessionEnded]).
+     */
     private fun linkEnded() {
         linkedOverState.value = null
         wifiSetup.sessionEnded()
+        linkRestart.sessionEnded()
     }
 
     /**
@@ -2870,11 +2944,13 @@ class CarlinkManager(
     /**
      * The adapter's Wi-Fi link follows the road chosen (the owner, 1 Dec, A3; [WifiLinkSetup.followRoad]): with USB chosen it
      * is removed from the adapter and its set-up kept here, and with Wi-Fi chosen again the kept set-up goes back to that
-     * adapter by itself. Off the caller's thread: MGMT_INFO's hearer runs on whichever asked for it.
+     * adapter by itself. Off the caller's thread: MGMT_INFO's hearer runs on whichever asked for it. What it did goes to
+     * [linkRestart], which restarts the session only for Wi-Fi chosen by the driver in this very session, never for a
+     * session's own start.
      */
     private fun followWifiRoad() {
         if (released || client?.helloAcked != true) return
-        scope.launch(Dispatchers.IO) { wifiSetup.followRoad() }
+        scope.launch(Dispatchers.IO) { linkRestart.followed(wifiSetup.followRoad()) }
     }
 
     /**
@@ -3457,7 +3533,7 @@ class CarlinkManager(
      */
     suspend fun cleanSlateReset(): Boolean {
         // One at a time, claimed as it is asked: a second one asked while the first waits for the lifecycle lock or runs is
-        // refused at once, rather than running again after it (Reset connection asked again meanwhile, say).
+        // refused at once, rather than running again after it (Reset connection tapped during the automatic one, say).
         if (released || !cleanSlate.claim()) return false
         // On the manager's scope, the caller only awaiting it: a Troubleshoot pane left mid-reset cancelled the reset's
         // own coroutine, so the session it ended never came back (the 13 Nov lifecycle review). release() still stops it.
@@ -3465,6 +3541,22 @@ class CarlinkManager(
             runClaimedReset()
             true
         }
+    }
+
+    /**
+     * The automatic reset after a Wi-Fi set-up ([linkRestart]): [cleanSlateReset]'s, started on this manager's scope with
+     * nobody awaiting it, [done] once it is over however it ends; false, with nothing started, while one is asked or runs.
+     */
+    private fun resetForLink(done: () -> Unit): Boolean {
+        if (released || !cleanSlate.claim()) return false
+        scope.launch {
+            try {
+                runClaimedReset()
+            } finally {
+                done()
+            }
+        }
+        return true
     }
 
     /** The claimed reset's sequence under the lifecycle lock, its claim let go however it ends. */
@@ -3500,7 +3592,7 @@ class CarlinkManager(
     /** True while [cleanSlateReset] or [endForRebuild] is in flight — the UI keeps its spinner on this. */
     val resetInFlight: Boolean get() = cleanSlate.isInFlight || endingForRebuild
 
-    /** Reset connection is asked or runs, whoever asked it: Troubleshoot's rows follow it. */
+    /** Reset connection is asked or runs, Settings' or the automatic one after a Wi-Fi set-up: Troubleshoot's rows follow it. */
     val resetRunning: StateFlow<Boolean> get() = cleanSlate.inFlight
 
     private val cleanSlate =

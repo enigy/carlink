@@ -69,6 +69,9 @@ open class HotspotPickerHarness {
 
     internal val send = FakeHotspotSend()
 
+    /** What the network's step says Send does beyond the send ([HotspotEntrySide.note]): none unless a test sets it. */
+    internal var note: String? = null
+
     internal fun show(
         source: HotspotNetworks.Source,
         on: String? = null,
@@ -87,7 +90,7 @@ open class HotspotPickerHarness {
                         // As the panel has it: at the list while the adapter lists networks, at the name to type otherwise.
                         start = start ?: if (available) HotspotDialogFlow.Start.LIST else HotspotDialogFlow.Start.TYPED,
                         list = HotspotListSide(source, available, callActive, phoneInCarPlay, on, QUICK),
-                        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, kept, fiveGhz) { WifiLinkProvisioning.hotspotName(it) },
+                        entry = HotspotEntrySide(HotspotPickerText.SEND_TITLE, HotspotPickerText.SEND, kept, fiveGhz, note) { WifiLinkProvisioning.hotspotName(it) },
                         send = send,
                     )
                 }

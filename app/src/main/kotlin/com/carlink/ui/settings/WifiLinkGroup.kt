@@ -37,8 +37,10 @@ import androidx.compose.ui.unit.sp
 import com.carlink.CarlinkManager
 import com.carlink.link.AdapterLink
 import com.carlink.link.ApBand
+import com.carlink.link.ConnectOrder
 import com.carlink.link.HeadUnitWifi
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
@@ -94,7 +96,9 @@ internal class SetupNetworkSide(
  * set-ups and the password are for parked. A driver who never chose Wi-Fi sees the choice and its line, as before, and
  * nothing else. A USB road chosen keeps the set-up here while the adapter's link is removed, and Wi-Fi chosen again sends
  * it back by itself (the owner, 1 Dec, A3; [WifiLinkSetup.followRoad]), which one line under the set-up says
- * ([WifiLinkText.RESTORED]).
+ * ([WifiLinkText.RESTORED]). A set-up the adapter takes over a session on USB restarts CarPlay on the link by itself, once
+ * ([LinkRestart], the owner, 2 Dec): said before the tap where it will ([LinkRestart.restartsAfterSetUp]), and where it
+ * stands after, under the set-up and in the road's line, in place of the words that sent the driver to Reset connection.
  */
 @Composable
 internal fun WifiLinkGroup(
@@ -106,9 +110,18 @@ internal fun WifiLinkGroup(
     val busy by carlinkManager.wifiSetup.busy.collectAsState()
     val info by carlinkManager.wifiSetup.info.collectAsState()
     val restored by carlinkManager.wifiSetup.restored.collectAsState()
-    var outcome by remember { mutableStateOf<String?>(null) }
-    // The kept set-up sent again by Carlink itself, Wi-Fi chosen again (A3): its one line, as a set-up's outcome shows.
-    val shown = WifiLinkText.setUpOutcome(outcome, restored, settings)
+    val restart by carlinkManager.linkRestart.status.collectAsState()
+    var outcome by remember { mutableStateOf<SetUpOutcome?>(null) }
+    // The kept set-up sent again by Carlink itself, Wi-Fi chosen again (A3): its one line, as a set-up's outcome shows. Both
+    // say where Carlink's own restart stands, while it waits or runs.
+    val shown = WifiLinkText.setUpOutcome(outcome?.line(restart, live.headUnitOffLink), restored, settings, restart)
+    // Whether a set-up taken now restarts CarPlay by itself: a session on USB, no phone call, parked.
+    val restarts =
+        LinkRestart.restartsAfterSetUp(
+            sessionOnUsb = linkedOver.let { it != null && it.route != ConnectOrder.Route.WIFI },
+            callOn = live.callActive,
+            parked = live.parked,
+        )
     // While Settings shows, with a session by the manager's own word: Settings' snapshot (live.box) stops following the
     // manager while Settings is closed, and froze at "connected" for every session after.
     WhileSettingsShows(on = linkedOver != null && settings.wifiChosen, everyMs = INFO_POLL_MS) { carlinkManager.refreshAdapterInfo() }
@@ -116,7 +129,9 @@ internal fun WifiLinkGroup(
     // reaches it while connected, as Removed here's line says.
     val stray = WifiLinkText.strayLink(settings, info.takeIf { live.box.adapterConnected })
     SettingsGroup {
-        AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled, info.takeIf { live.box.adapterConnected }?.usbOnly, live.headUnitOffLink) {
+        AdapterConnectionRow(settings, linkedOver, live.bridgeInstalled, info.takeIf { live.box.adapterConnected }?.usbOnly, live.headUnitOffLink, restart, restarts) {
+            // A line about the last set-up would read as one about the road chosen now.
+            if (it != settings.link) outcome = null
             carlinkManager.chooseLink(it)
             logInfo("[UI_ACTION] Adapter connection: ${it.code}", tag = "UI")
         }
@@ -132,11 +147,11 @@ internal fun WifiLinkGroup(
             when (settings.modeChoice) {
                 LinkMode.HOTSPOT -> {
                     GroupDivider()
-                    HotspotSetUp(carlinkManager, live, settings, busy, shown) { outcome = it }
+                    HotspotSetUp(carlinkManager, live, settings, busy, shown, restarts) { outcome = it }
                 }
                 LinkMode.AP -> {
                     GroupDivider()
-                    AdapterWifiSetUp(carlinkManager, live, settings, busy, shown) { outcome = it }
+                    AdapterWifiSetUp(carlinkManager, live, settings, busy, shown, restarts) { outcome = it }
                 }
                 null -> Unit
             }
@@ -150,9 +165,11 @@ internal fun WifiLinkGroup(
  * setting's, and on USB with Wi-Fi chosen why, with the adapter's own word that its Wi-Fi link is off ([usbOnly]). With
  * Wi-Fi chosen but not set up on this head unit (the owner's 29 Nov truck test) the line says so and that Carlink uses USB
  * meanwhile, and the icon shows Wi-Fi off in the caution colour; the set-up it needs is right below. With the head unit off
- * the link's network ([offLink]), what gets Wi-Fi back starts with joining it.
+ * the link's network ([offLink]), what gets Wi-Fi back starts with joining it. After a set-up of the driver's, where
+ * Carlink's own restart stands ([restart]); with USB chosen and the set-up kept here, that choosing Wi-Fi restarts CarPlay
+ * on it, where it would ([restartsOnWifi]).
  */
-@Suppress("LongParameterList") // the settings, the session, what Settings polls of the adapter and the head unit, and the choice
+@Suppress("LongParameterList") // the settings, the session, what Settings polls of the adapter, the head unit and the restart, and the choice
 @Composable
 internal fun AdapterConnectionRow(
     settings: WifiLinkSettings,
@@ -160,6 +177,8 @@ internal fun AdapterConnectionRow(
     bridgeInstalled: Boolean,
     usbOnly: Boolean? = null,
     offLink: Boolean = false,
+    restart: LinkRestart.Status? = null,
+    restartsOnWifi: Boolean = false,
     onSelect: (AdapterLink) -> Unit,
 ) {
     // A set-up kept for the adapter (A3) isn't one to take: Carlink sends it again by itself.
@@ -169,7 +188,7 @@ internal fun AdapterConnectionRow(
         options = AdapterLink.entries,
         selected = settings.link,
         onSelect = onSelect,
-        subtitle = WifiLinkText.connectionLine(settings, session, bridgeInstalled, usbOnly, offLink),
+        subtitle = WifiLinkText.connectionLine(settings, session, bridgeInstalled, usbOnly, offLink, restart, restartsOnWifi),
         icon = if (notSetUp) Icons.Default.WifiOff else Icons.Default.Wifi,
         tint = if (notSetUp) MaterialTheme.colorScheme.tertiary else Color.Unspecified,
     )
@@ -198,7 +217,9 @@ internal fun LinkModeRow(
  * The AP link (ADDENDUM 24): the band ([BandRow]: both on every head unit, none picked for a new set-up), Set up, then the
  * adapter's network to join and what the adapter and the last search say; with no session to set up through, the adapter's
  * own set-up network while offered ([SETUP_NETWORK_OFFERED]). Set up waits for a band, and asks first only when it would
- * move the band of the AP link the adapter runs (a move on the adapter's trial; a first set-up keeps its band).
+ * move the band of the AP link the adapter runs (a move on the adapter's trial; a first set-up keeps its band). Set up runs
+ * on the manager's scope ([CarlinkManager.setUpAdapterWifi]), then the restart where the adapter took it over USB, which the
+ * row's line and the band's question say before the tap ([restarts]).
  */
 @Suppress("LongParameterList") // the group's state, handed down whole
 @Composable
@@ -208,7 +229,8 @@ private fun AdapterWifiSetUp(
     settings: WifiLinkSettings,
     busy: Boolean,
     outcome: String?,
-    onOutcome: (String?) -> Unit,
+    restarts: Boolean,
+    onOutcome: (SetUpOutcome?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -234,14 +256,14 @@ private fun AdapterWifiSetUp(
         scope.launch {
             // A set-up the adapter took drops its MGMT_INFO from before (WifiLinkSetup.info): the band row shows the band it
             // took until the group's next poll brings the adapter's own word.
-            val sent = carlinkManager.wifiSetup.sendAp(to)
-            onOutcome(ApLinkText.sentLine(sent, adapterInfo, change))
-            logInfo("[UI_ACTION] Adapter Wi-Fi set up on ${to.code}: $sent (5 GHz on this head unit: $fiveGhz)", tag = "UI")
+            val answer = carlinkManager.setUpAdapterWifi(to)
+            onOutcome(ApLinkText.sentOutcome(answer, adapterInfo, change))
+            logInfo("[UI_ACTION] Adapter Wi-Fi set up on ${to.code}: ${answer.sent}, restart ${answer.restart} (5 GHz on this head unit: $fiveGhz)", tag = "UI")
         }
     }
     SettingRow(
         title = if (settings.apLink) ApLinkText.SET_UP_AGAIN_TITLE else ApLinkText.SET_UP_TITLE,
-        subtitle = if (busy) ApLinkText.SETTING_UP else outcome ?: ApLinkText.readyLine(blocked, live.parked, bandChosen = band != null),
+        subtitle = if (busy) ApLinkText.SETTING_UP else outcome ?: ApLinkText.readyLine(blocked, live.parked, bandChosen = band != null, restarts = restarts),
         icon = Icons.Default.WifiTethering,
     ) {
         RowAction(ApLinkText.SET_UP_ACTION, enabled = !busy && blocked == null && live.parked && band != null, onClick = {
@@ -259,7 +281,7 @@ private fun AdapterWifiSetUp(
         BandMoveDialog(to, onMove = {
             asking = null
             setUp(to)
-        }, onDismiss = { asking = null })
+        }, onDismiss = { asking = null }, restarts = restarts)
     }
 }
 

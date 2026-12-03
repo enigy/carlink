@@ -86,4 +86,11 @@ class BandRowTest {
         compose.onNodeWithText("5 GHz").assertIsSelected()
         compose.onNodeWithText("2.4 GHz").assertIsNotSelected()
     }
+
+    @Test
+    fun `the band move's question says CarPlay then restarts on the link, where Carlink restarts it by itself`() {
+        compose.setContent { MaterialTheme { BandMoveDialog(ApBand.GHZ_5, onMove = {}, onDismiss = {}, restarts = true) } }
+        compose.onNodeWithText(ApBandText.dialogText(ApBand.GHZ_5, restarts = true)).assertIsDisplayed()
+        compose.onNodeWithText(ApBandText.CONFIRM).assertHasClickAction()
+    }
 }
