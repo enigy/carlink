@@ -20,7 +20,7 @@ It runs on GM's AAOS head unit (GM Info 3.7) with a Carlinkit CPC200-CCPA adapte
 
 ![How Carlink works: iPhone to every screen](docs/readme/how-it-works.svg)
 
-The iPhone talks to the adapter wirelessly, and the adapter plugs in over USB. On the GM head unit Android won't let the app open USB itself, so the sideloaded bridge relays the raw stream to it over a socket. Carlink can also reach the adapter over Wi-Fi, with no bridge at all: the adapter and the head unit both join a hotspot, or the head unit joins the adapter's own Wi-Fi, the one the iPhone uses for CarPlay ([The Wi-Fi link](#the-wi-fi-link)). Carlink renders CarPlay, runs the media card and feeds GM's Templates Host, which draws the cluster and HUD.
+The iPhone talks to the adapter wirelessly, and the adapter plugs into the head unit's USB port. Carlink reaches the adapter over the **Wi-Fi link**, where the adapter and the head unit both join a hotspot, or the head unit joins the adapter's own Wi-Fi, the one the iPhone uses for CarPlay ([The Wi-Fi link](#the-wi-fi-link)); over **USB direct**, where Carlink opens the adapter itself once you allow it in Android's USB prompt; or through the optional, sideloaded **USB bridge**, which gets the adapter's USB permission silently and relays the raw stream to Carlink over a socket. The Wi-Fi link is set up once over USB, then needs no USB but the adapter's power, and no bridge. Carlink renders CarPlay, runs the media card and feeds GM's Templates Host, which draws the cluster and HUD; the turn icons there need the bridge ([What the USB bridge adds](#what-the-usb-bridge-adds)).
 
 ## Your Carplay, upgraded
 
@@ -32,7 +32,7 @@ In addition, you now have the capability of adding a media pane on the side, sim
 
 ## Your cluster and HUD, upgraded
 
-Turn on **Settings › Cluster & HUD › Directions on cluster** and CarPlay's route lands on GM's driver display: turn card, distance, road and lanes, drawn by GM itself.
+Turn on **Settings › Cluster & HUD › Directions on cluster** and CarPlay's route lands on GM's driver display: turn card, distance, road and lanes, drawn by GM itself. The turn icons need the USB bridge ([What the USB bridge adds](#what-the-usb-bridge-adds)).
 
 GM's native Carplay experience strips lane guidance from the vehicle's Cluster and HUD screens.  But with Carlink, we can deliver this capability to the Cluster and HUD
 
@@ -124,7 +124,7 @@ The call microphone, the call audio buffer, and echo and voice tests.
 
 ### Adapter Config
 
-**Connect time** says how long CarPlay took from the display coming on to the picture, over your last 20 wakes. On an adapter newly converted to OCBM, stock CarPlay stays as its fallback until you tap **Remove stock CarPlay**, which asks first; after that, the USB stick from the install holds the way back. **Adapter connection** picks how Carlink reaches the adapter: **Wi-Fi** (the Wi-Fi link: **Wi-Fi link** picks **Hotspot** or **Adapter's Wi-Fi**, and the rows below it set that up; see [The Wi-Fi link](#the-wi-fi-link)), **USB direct** (Carlink opens the adapter itself, where Android lets it) or **USB bridge**, the default. While connected, the line under the choice says which of these the session actually uses, and why it isn't Wi-Fi when you chose Wi-Fi; with Wi-Fi chosen but not set up on this head unit, it says so, and that Carlink uses USB meanwhile. With Wi-Fi set up the bridge is optional (the first set-up needs USB); without it the cluster and HUD show no turn icons. Under **USB bridge**: the bridge's version, and **Let other apps use the adapter** ([Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)).
+**Connect time** says how long CarPlay took from the display coming on to the picture, over your last 20 wakes. On an adapter newly converted to OCBM, stock CarPlay stays as its fallback until you tap **Remove stock CarPlay**, which asks first; after that, the USB stick from the install holds the way back. **Adapter connection** picks how Carlink reaches the adapter: **Wi-Fi** (the Wi-Fi link: **Wi-Fi link** picks **Hotspot** or **Adapter's Wi-Fi**, and the rows below it set that up; see [The Wi-Fi link](#the-wi-fi-link)), **USB direct** (Carlink opens the adapter itself, once you allow USB access when Android asks) or **USB bridge**, the default (through the bridge; with no bridge installed, Carlink opens the adapter itself, as USB direct does). While connected, the line under the choice says which of these the session actually uses, and why it isn't Wi-Fi when you chose Wi-Fi; with Wi-Fi chosen but not set up on this head unit, it says so, and that Carlink uses USB for the set-up meanwhile, which Android may ask you to allow. The bridge is optional with every choice; without it the cluster and HUD show no turn icons ([What the USB bridge adds](#what-the-usb-bridge-adds)). Under **USB bridge**: the bridge's version, and **Let other apps use the adapter** ([Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)).
 
 ### Bridge Config
 
@@ -151,16 +151,45 @@ Below them are the logs:
 - **Copy logs to USB** (parked only)
 - **Save logs:** saved logs hide phone names and Bluetooth addresses.
 
-## Install in four steps
+## Install
 
-First, the adapter needs lvalen91's OCBM userspace, installed per his documentation (`ocbm/docs/ops/`). Then:
+<a id="install-in-four-steps"></a>
+
+First, the adapter needs lvalen91's OCBM userspace, installed per his documentation (`ocbm/docs/ops/`); the Wi-Fi link needs OCBM 3.0.0 or newer on it ([Updating the adapter](#updating-the-adapter)). Then install Carlink3 from Google Play. That is all Carlink needs: it opens the adapter itself over USB direct, or reaches it over the Wi-Fi link.
+
+- **Wi-Fi, with nothing to sideload:** the first set-up runs over USB direct, where you allow USB access when Android asks; from then on Carlink reaches the adapter over Wi-Fi, with no USB. See [Install for Wi-Fi](#install-for-wi-fi).
+- **The USB bridge, optional:** a small app sideloaded from a USB drive, for turn icons on the cluster and HUD and the rest of [What the USB bridge adds](#what-the-usb-bridge-adds). It works on its own or beside the Wi-Fi link. See [Install the USB bridge](#install-the-usb-bridge-optional).
+
+### Install for Wi-Fi
+
+While parked, with the adapter plugged into the head unit's USB port:
+
+1. Install Carlink3 from Google Play, and open it.
+2. When Android asks whether Carlink may use the adapter, allow it. While Android asks, Carlink's connecting screen says "Allow USB access for the adapter when asked". Carlink then connects over USB direct, and CarPlay starts. If Carlink shows **USB bridge not installed** instead, the bridge is optional: unplug and replug the adapter to be asked again.
+3. Open **Settings › Adapter Config**, and under **Adapter connection** choose **Wi-Fi**. The line under it says "Wi-Fi isn't set up on this head unit yet — connected over USB (direct). Pick a Wi-Fi link below, then set it up."
+4. Under **Wi-Fi link**, choose **Hotspot** or **Adapter's Wi-Fi** ([Hotspot or the adapter's Wi-Fi](#hotspot-or-the-adapters-wi-fi)), then set it up: [Set up with a hotspot](#set-up-with-a-hotspot) or [Set up on the adapter's Wi-Fi](#set-up-on-the-adapters-wi-fi).
+5. Once the adapter has taken the set-up, Carlink restarts CarPlay on the Wi-Fi link by itself ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)). From then on it reaches the adapter over Wi-Fi with no USB, so Android has nothing more to ask.
+
+The owner's truck went this way on 3 December 2026, with Carlink 3.37 and **USB direct** chosen: Android asked once, at the first USB direct connection, the Wi-Fi link was set up over that connection, and CarPlay then ran over Wi-Fi with no more prompts. That is one vehicle. Android keeps an OK only until the adapter is replugged or restarts, so it can ask again whenever Carlink goes back to USB without the bridge ([When Android asks again](#when-android-asks-again)); and a head unit that never shows the prompt, or doesn't let Carlink open the adapter, needs the bridge for the first set-up.
+
+### Install the USB bridge (optional)
 
 1. Install Carlink3 from Google Play.
 2. Copy [`app/carlink_bridge.apk`](app/carlink_bridge.apk) (Carlink USB Bridge 1.0.9) to a USB drive. It is also attached to the 2.24 release as [`carlink_bridge-1.0.9.apk`](https://github.com/enigy/carlink/releases/download/v224/carlink_bridge-1.0.9.apk). SHA-256: `3b9bbd18466da0d3b894a9914e55d7606b8fb7bf272f6680061b108122a4c6ee`
 3. While parked, open Carlink. It shows **USB bridge not installed** with an **Open Files** button that opens the head unit's hidden Files app. Insert the USB drive, open the drive and tap the APK. If asked, allow Files to install apps.
 4. When the install finishes, tap the Carlink notification (or press Home and open Carlink).
 
-Can't sideload the bridge? Choose **Wi-Fi** under **Settings › Adapter Config › Adapter connection** instead ([The Wi-Fi link](#the-wi-fi-link)): the adapter needs OCBM 3.0.0 or newer, and the cluster and HUD show no turn icons. Its first set-up needs a USB connection, which without the bridge is **USB direct**, where the head unit lets Carlink open the adapter itself ([The first set-up needs USB](#the-first-set-up-needs-usb)).
+Until the bridge is installed, Carlink opens the adapter itself, so with the adapter plugged in, Android's USB prompt can come up in the panel's place. Decline it to get the panel. Allowing it runs CarPlay over USB direct without the bridge, and the panel then comes back only when a later prompt is declined or goes unanswered. Once the bridge is installed, Android may ask once more, for the bridge, about an adapter that was already plugged in: allow it.
+
+### What the USB bridge adds
+
+Carlink runs without the bridge, over the Wi-Fi link or USB direct. The bridge adds:
+
+- **Turn icons on the cluster and HUD**, and with them the lanes drawn in the turn icon and the turn alert's flash. GM's Templates Host passes those images to the cluster through a content provider that it never registers itself and that Google Play doesn't let the Play app declare, so the bridge declares it; without the bridge the cluster and HUD show no turn icons.
+- **USB without asking.** Android gives the bridge the adapter silently each time it plugs in; an adapter that was plugged in while the head unit started gets a one-tap prompt instead.
+- **USB when Wi-Fi isn't there.** With the Wi-Fi link set up, Carlink falls back to USB through the bridge when the hotspot is off or the adapter isn't found on Wi-Fi. Without the bridge it keeps waiting for Wi-Fi ([Wi-Fi first, then USB](#wi-fi-first-then-usb)).
+- **Converting a stock Carlinkit adapter** to OCBM from Carlink, with the USB stick that goes with it.
+- **Other apps using the adapter**, when you allow it ([Using the USB bridge from another app](#using-the-usb-bridge-from-another-app)).
 
 ### About the bridge
 
@@ -189,7 +218,7 @@ Each [GitHub Release](https://github.com/enigy/carlink/releases) also attaches t
 
 ## The Wi-Fi link
 
-Carlink can reach the adapter over Wi-Fi as well as USB. Over the Wi-Fi link, everything Carlink and the adapter exchange goes over Wi-Fi, encrypted, and the adapter's USB cable only gives it power, so no USB bridge is needed. It needs OCBM 3.0.0 or newer on the adapter, and its first set-up needs USB ([The first set-up needs USB](#the-first-set-up-needs-usb)). What the link keeps on the head unit, what it sends to the adapter and what its encryption covers are in [SECURITY.md](SECURITY.md#the-wi-fi-link).
+Carlink can reach the adapter over Wi-Fi as well as USB. Over the Wi-Fi link, everything Carlink and the adapter exchange goes over Wi-Fi, encrypted, and the adapter's USB cable only gives it power, so no USB bridge is needed. It needs OCBM 3.0.0 or newer on the adapter, and its first set-up goes over USB: USB direct, where you allow USB access when Android asks, or the bridge ([The first set-up needs USB](#the-first-set-up-needs-usb); step by step, [Install for Wi-Fi](#install-for-wi-fi)). What the link keeps on the head unit, what it sends to the adapter and what its encryption covers are in [SECURITY.md](SECURITY.md#the-wi-fi-link).
 
 ### Hotspot or the adapter's Wi-Fi
 
@@ -203,10 +232,10 @@ So choose **Hotspot** if the head unit should keep its internet and a hotspot is
 ### What it needs
 
 - **OCBM 3.0.0 or newer on the adapter.** With older firmware Settings says "This adapter's firmware has no Wi-Fi link. Update it first." ([Updating the adapter](#updating-the-adapter)).
-- **A way to the adapter for the set-up, while parked:** USB for the first set-up ([The first set-up needs USB](#the-first-set-up-needs-usb)), and the Wi-Fi link itself when you change modes later.
+- **A way to the adapter for the set-up, while parked:** USB for the first set-up, USB direct or the bridge ([The first set-up needs USB](#the-first-set-up-needs-usb)), and the Wi-Fi link itself when you change modes later.
 - **For Hotspot:** a hotspot with a password, secured with WPA2 (a mixed mode with WPA3 works too, WPA3 alone doesn't; the list says when the adapter can't join one), on a band the head unit can join. The device serving the hotspot sets its band. Where Android doesn't report 5 GHz on the head unit, the hotspot likely needs 2.4 GHz: on an iPhone, turn on **Settings › Personal Hotspot › Maximize Compatibility**. The adapter's radio has to be able to join a hotspot beside its own Wi-Fi; Settings says when it can't.
 - **For Adapter's Wi-Fi:** a band the head unit can join, 2.4 GHz or 5 GHz.
-- **The USB bridge, for turn icons:** without it, the cluster and HUD show no turn icons.
+- **Not the USB bridge.** Without it, the cluster and HUD show no turn icons, and Carlink has no USB to fall back to when Wi-Fi isn't there ([What the USB bridge adds](#what-the-usb-bridge-adds)).
 
 ### Set up with a hotspot
 
@@ -235,7 +264,18 @@ The password shows only while parked. **Set up again** shows the name and passwo
 
 ### The first set-up needs USB
 
-Set the Wi-Fi link up the first time while Carlink is connected to the adapter over USB: through the bridge, or through **USB direct** where the head unit lets Carlink open the adapter itself. Choose **Wi-Fi** under **Adapter connection**, and follow [Set up with a hotspot](#set-up-with-a-hotspot) or [Set up on the adapter's Wi-Fi](#set-up-on-the-adapters-wi-fi). From then on Carlink reaches the adapter over Wi-Fi, and a change of mode goes over the Wi-Fi link itself. With no connection to the adapter, either mode's set-up row says "Connect to the adapter first."
+Set the Wi-Fi link up the first time while Carlink is connected to the adapter over USB. Without the bridge that is **USB direct**, whichever connection is chosen: Carlink opens the adapter itself once you allow USB access when Android asks ([Install for Wi-Fi](#install-for-wi-fi)). With the bridge installed, it is the bridge, unless **USB direct** is chosen. Choose **Wi-Fi** under **Adapter connection**, and follow [Set up with a hotspot](#set-up-with-a-hotspot) or [Set up on the adapter's Wi-Fi](#set-up-on-the-adapters-wi-fi). From then on Carlink reaches the adapter over Wi-Fi, and a change of mode goes over the Wi-Fi link itself; without the bridge, Carlink no longer opens the adapter over USB at all. With no connection to the adapter, either mode's set-up row says "Connect to the adapter first." A first set-up over the adapter's own set-up Wi-Fi, with no USB, isn't offered ([SECURITY.md](SECURITY.md#the-wi-fi-link)).
+
+### When Android asks again
+
+Without the bridge, Android asks you to allow USB access whenever Carlink opens the adapter over USB and holds no OK for it. Android keeps an OK only until the adapter is replugged or restarts, or the head unit restarts, so the prompt can come back each time Carlink goes back to USB:
+
+- before the Wi-Fi link is set up, and after **Remove the Wi-Fi link**;
+- when this head unit can no longer read its Wi-Fi key, until the set-up is done again;
+- with **Wi-Fi** chosen again after **USB bridge** or **USB direct** while no session was up: Carlink sends the kept set-up over USB first ([Switching to USB and back](#switching-to-usb-and-back));
+- with **USB direct** chosen, or **USB bridge** with no bridge installed.
+
+Allow it each time. If you declined it, or it went unanswered, unplug and replug the adapter to be asked again; the connecting screen says so. With the Wi-Fi link set up and no bridge, Carlink never opens the adapter over USB, so Android doesn't ask. A head unit that never shows the prompt, or doesn't let Carlink open the adapter, needs the bridge.
 
 ### Which connection is in use
 
@@ -256,7 +296,7 @@ With Wi-Fi chosen and the session on USB, the line also says why, and what gets 
 
 With Wi-Fi chosen and set up, Carlink looks for the adapter on Wi-Fi first, counting afresh from each start: the display coming on, Carlink starting, the adapter plugging in, Wi-Fi chosen, **Reset connection**, **Reboot adapter**, a Wi-Fi link sent or removed, and a session ending. While it looks, the connecting screen says for what, and when USB is tried, such as "Waiting for the hotspot — USB in 40 s".
 
-When the hotspot is off or out of reach, or the head unit isn't on the link's network, Carlink gives Wi-Fi a fair chance, then uses USB through the bridge: after 20 s of looking while the head unit is on the link's network (the hotspot, or the adapter's own Wi-Fi), or after 60 s in all. A head unit not on Wi-Fi yet is waited for, not counted as a miss. With no bridge installed there is no USB to fall back to, and Carlink keeps waiting for Wi-Fi. Carlink never opens the adapter over USB in the first 15 s after it plugs in or powers up, since the first USB message keeps the adapter on USB for the rest of that start; and when the adapter is there but refuses Wi-Fi for that reason, Carlink takes USB at once instead of waiting.
+When the hotspot is off or out of reach, or the head unit isn't on the link's network, Carlink gives Wi-Fi a fair chance, then uses USB through the bridge: after 20 s of looking while the head unit is on the link's network (the hotspot, or the adapter's own Wi-Fi), or after 60 s in all. A head unit not on Wi-Fi yet is waited for, not counted as a miss. With no bridge installed, Carlink doesn't fall back to USB direct: it keeps waiting for Wi-Fi. For USB meanwhile, choose **USB direct** under **Adapter connection** and allow USB access if Android asks; choosing **Wi-Fi** again later sends the kept set-up back ([Switching to USB and back](#switching-to-usb-and-back)). Carlink never opens the adapter over USB in the first 15 s after it plugs in or powers up, since the first USB message keeps the adapter on USB for the rest of that start; and when the adapter is there but refuses Wi-Fi for that reason, Carlink takes USB at once instead of waiting.
 
 A link that drops mid-drive, when the hotspot is turned off for example, is noticed within about 6 seconds, and Carlink starts again the same way. A session that went to USB stays on USB for the drive: Carlink doesn't restart CarPlay to move it. **Settings › About** and **Adapter connection** then say why it isn't on Wi-Fi, and **Reset connection** gets Wi-Fi back once the hotspot is there again.
 
@@ -272,7 +312,7 @@ Nothing restarts by itself during a phone call, while the vehicle isn't known to
 
 ### Switching to USB and back
 
-Choosing **USB bridge** or **USB direct** under **Adapter connection** keeps the Wi-Fi set-up. Over the next session on USB, Carlink takes the link off the adapter, whose Wi-Fi goes back to how it was before the set-up, and keeps the set-up on this head unit. A session on the Wi-Fi link stays on it until the next connection, which is on USB.
+Choosing **USB bridge** or **USB direct** under **Adapter connection** keeps the Wi-Fi set-up; without the bridge, both are USB direct, which Android may ask you to allow. Over the next session on USB, Carlink takes the link off the adapter, whose Wi-Fi goes back to how it was before the set-up, and keeps the set-up on this head unit. A session on the Wi-Fi link stays on it until the next connection, which is on USB.
 
 Choose **Wi-Fi** again, and Carlink sends the kept set-up back to the adapter by itself, with no dialog, over the session on USB, then restarts CarPlay on it, once ([After a Wi-Fi set-up](#after-a-wi-fi-set-up)). With USB chosen, **Adapter connection** says so before you tap: "Choosing Wi-Fi sets the Wi-Fi link up again; CarPlay then restarts to use the Wi-Fi link." Until the adapter has taken it, the line says "Carlink sets Wi-Fi up again at the next connection"; then the line under the set-up says "Wi-Fi set up again as it was. Restarting CarPlay to use the Wi-Fi link." Chosen with no session up, or during a call, the session that takes it stays on USB, and the line says "Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi."
 
@@ -280,7 +320,7 @@ Carlink sends a kept set-up only to the adapter it took it off, and never change
 
 ### Removing the Wi-Fi link
 
-**Remove the Wi-Fi link** › **Remove** asks first, then takes the link off the adapter and forgets all of it on this head unit, a set-up kept for USB included. With Wi-Fi chosen, **Adapter connection** goes back to **USB bridge**, and the Remove row reads "Removed. Carlink uses USB." With no connection to the adapter, the link is forgotten here only, and the adapter keeps its own until it is removed while connected; the row says so. After removing the adapter's Wi-Fi, you can also forget its network in the car's Wi-Fi settings.
+**Remove the Wi-Fi link** › **Remove** asks first, then takes the link off the adapter and forgets all of it on this head unit, a set-up kept for USB included. With Wi-Fi chosen, **Adapter connection** goes back to **USB bridge**, and the Remove row reads "Removed. Carlink uses USB." Without the bridge that USB is USB direct, and **Remove** says so before you tap it: "This head unit has no USB bridge, so Carlink opens the adapter itself: allow USB access if Android asks." With no connection to the adapter, the link is forgotten here only, and the adapter keeps its own until it is removed while connected; the row says so. After removing the adapter's Wi-Fi, you can also forget its network in the car's Wi-Fi settings.
 
 ### Hotspot and channels
 
@@ -310,12 +350,14 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 ### Known limits
 
 - **One radio.** In Hotspot mode the adapter's CarPlay Wi-Fi shares the hotspot's channel. When the two end up on different channels, Settings says so: "One radio serves both, so CarPlay may slow down." The next start brings them together again.
-- **A hotspot that appears on another channel mid-drive** doesn't interrupt CarPlay. The Wi-Fi link waits for the next start, and Carlink uses USB through the bridge meanwhile ([Hotspot and channels](#hotspot-and-channels)).
+- **A hotspot that appears on another channel mid-drive** doesn't interrupt CarPlay. The Wi-Fi link waits for the next start, and Carlink uses USB through the bridge meanwhile, or, with no bridge, waits for Wi-Fi ([Hotspot and channels](#hotspot-and-channels)).
 - **Listing networks** takes the adapter's one radio off CarPlay's channel: Refresh may pause CarPlay for a few seconds.
 - **No internet over the adapter's Wi-Fi** for the head unit.
 - **A session on USB stays on USB** until Reset connection, the next start, or a Wi-Fi set-up of yours, after which Carlink restarts CarPlay on the link by itself (not during a call).
-- **No turn icons** on the cluster and HUD without the USB bridge.
-- **The first set-up needs USB:** the bridge, or USB direct where the head unit lets Carlink open the adapter ([The first set-up needs USB](#the-first-set-up-needs-usb)).
+- **No turn icons** on the cluster and HUD without the USB bridge ([What the USB bridge adds](#what-the-usb-bridge-adds)).
+- **The first set-up needs USB:** USB direct, which Android asks you to allow, or the bridge. A head unit that never shows Android's prompt, or doesn't let Carlink open the adapter, needs the bridge for it ([The first set-up needs USB](#the-first-set-up-needs-usb)).
+- **Without the bridge, Android can ask again** each time Carlink goes back to USB: before the set-up, after Remove, with a key this head unit can't read, or with Wi-Fi chosen again while no session was up ([When Android asks again](#when-android-asks-again)). On the owner's truck (3 Dec 2026) Android asked once and its OK held through the set-up; that is one vehicle.
+- **Without the bridge, no USB to fall back to.** With the Wi-Fi link set up, Carlink waits for Wi-Fi ([Wi-Fi first, then USB](#wi-fi-first-then-usb)). If the adapter refuses this head unit's Wi-Fi key, there is then no connection to send the set-up again over: choose **USB direct** under **Adapter connection**, allow USB access, then choose **Wi-Fi** again (and set it up again if Settings asks).
 
 ## Under the hood
 
@@ -330,17 +372,17 @@ The adapter runs lvalen91's OCBM userspace, installed and recovered per his docu
 | Module | Role |
 | --- | --- |
 | `:app` | Display app (`com.enigy.carlink3`). Decodes HEVC CarPlay over OCBM, renders, handles touch/audio/mic, drives the AAOS media card and the cluster/HUD turn-by-turn via the Templates Host. Play-shippable. |
-| `:bridge` | Sideloaded USB bridge, package `android.car.usb.handler`. Holds the adapter's USB permission silently on every attach, relays the raw OCBM bulk stream to the app over a socket, and hosts the cluster icon `ContentProvider`. From 1.0.9 it updates itself when you tap Update in Settings › Adapter Config, parked: the one thing it reaches the internet for is fetching the bridge APK Carlink pins from Carlink's GitHub release, which it checks against the pinned size and SHA-256 before installing. Carlink itself never downloads or installs an APK. |
+| `:bridge` | Optional sideloaded USB bridge, package `android.car.usb.handler`. Holds the adapter's USB permission silently on every attach, relays the raw OCBM bulk stream to the app over a socket, and hosts the cluster icon `ContentProvider`. From 1.0.9 it updates itself when you tap Update in Settings › Adapter Config, parked: the one thing it reaches the internet for is fetching the bridge APK Carlink pins from Carlink's GitHub release, which it checks against the pinned size and SHA-256 before installing. Carlink itself never downloads or installs an APK. |
 | `:bridge-api` | AIDL contract between the two. |
 
 Removed from OCBM: `:projection` (Raspberry Pi target), `:car-system-stubs` (system APIs a third-party app cannot hold) and `:usbhandler` (OCBM's untested proof of the permission grant, superseded by `:bridge`).
 
 ### Engineering notes
 
-- **Transport:** three implementations of OCBM's `RawBulkTransport`, under an unchanged `OcbmClient`. `BridgeBulkTransport`: the bridge relays the adapter's bulk stream raw (API 3); it gets USB permission silently on every attach and shows a one-tap prompt for an adapter that attached during boot. `UsbDirectTransport`: Carlink opens the adapter itself after Android's own permission prompt, where Android shows one (not on the GM head unit). `WifiBulkTransport`: OCBM over TCP inside OCBW v1 (a link key set once, HMAC-SHA256 proofs, ChaCha20-Poly1305 records), with no bridge needed: on a hotspot both join, where the adapter is found by its mDNS advert, or on the adapter's own Wi-Fi, where it is the network's DHCP server and Carlink asks Android for that network with no internet required; either way on a socket bound to the Wi-Fi network. The link key, the hotspot's WPA key and the adapter's Wi-Fi password are kept sealed by an Android Keystore key.
+- **Transport:** three implementations of OCBM's `RawBulkTransport`, under an unchanged `OcbmClient`. `BridgeBulkTransport`: the bridge relays the adapter's bulk stream raw (API 3); it gets USB permission silently on every attach and shows a one-tap prompt for an adapter that attached during boot. `UsbDirectTransport`: Carlink opens the adapter itself after Android's own permission prompt, which the GM head unit shows too (the owner's truck, 3 Dec 2026); Android keeps the OK until the adapter is replugged or restarts. `WifiBulkTransport`: OCBM over TCP inside OCBW v1 (a link key set once, HMAC-SHA256 proofs, ChaCha20-Poly1305 records), with no bridge needed: on a hotspot both join, where the adapter is found by its mDNS advert, or on the adapter's own Wi-Fi, where it is the network's DHCP server and Carlink asks Android for that network with no internet required; either way on a socket bound to the Wi-Fi network. The link key, the hotspot's WPA key and the adapter's Wi-Fi password are kept sealed by an Android Keystore key.
 - **Cluster/HUD navigation:** Carlink-legacy's Templates Host pipeline (`cluster/`, `navigation/`, the compose icon store) is the base. `navigation/OcbmNavigationFeed` turns the box's `routeGuidance` / `maneuver` JSON (`CH_METADATA`) into the `NavigationState` it renders, including the exit label ("Exit 123 · John Smith Rd") and the lanes. Junction spoke angles (`junctionAngles` / `junctionExitAngle`) are consumed when the box emits them, which OCBM does since it took the ExitInfo selector; against an older box, roundabout icons fall back to the static glyph per maneuver type.
 - **CI and protocol drift:** `.github/workflows/gate.yml` runs the same gate as local on every push and PR. It first runs `tools/proto_check.py`, which compares the Kotlin `OcbmProto.kt` against the reference copy of OCBM's canonical table in `proto/` (OCBM's own checker only sees clients inside its repo). Refresh `proto/ocbm-proto.lib.rs` whenever the box is rebuilt from a newer OCBM.
-- **AAOS integration:** [docs/ANDROID_AND_AAOS.md](docs/ANDROID_AND_AAOS.md) — why the app stays third-party, the USB permission route through `android.car.usb.handler`, and the GM head unit's limits. It moved here from OCBM with OCBM 1.0.5.
+- **AAOS integration:** [docs/ANDROID_AND_AAOS.md](docs/ANDROID_AND_AAOS.md) — why the app stays third-party, the USB permission route through `android.car.usb.handler`, what Android's own prompt does on the GM head unit (with the vehicle test of 3 Dec 2026), and the head unit's limits. It moved here from OCBM with OCBM 1.0.5.
 - **Style gates:** files ported byte-identical from Carlink-legacy are excluded from ktlint in `.editorconfig` (`ktlint = disabled` per file), and their detekt findings are baselined. Carlink-legacy ran ktlint with `ignoreFailures=true`, so it never shaped them. Everything written for Carlink is gated.
 
 See `NOTICE.md` for provenance.
