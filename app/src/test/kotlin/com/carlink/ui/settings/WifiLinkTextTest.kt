@@ -30,18 +30,25 @@ class WifiLinkTextTest {
         // A session up says its own road (the owner, 29 Nov), with the Wi-Fi link's mode as its choice names it.
         assertEquals("Connected over Wi-Fi (hotspot).", WifiLinkText.connectionLine(wifi, SessionRoute(Route.WIFI, mode = LinkMode.HOTSPOT)))
         assertTrue(WifiLinkText.connectionLine(wifi, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP)).contains("next connection"))
-        // Round 3: Wi-Fi in either mode; before a pick, neither. Not set up here: Carlink uses USB meanwhile (29 Nov).
+        // Round 3: Wi-Fi in either mode; before a pick, neither. Not set up here: Carlink uses USB meanwhile (29 Nov), for the
+        // set-up, which Android may ask to allow (the owner's truck, 3 Dec).
         assertEquals(
-            "Wi-Fi isn't set up on this head unit yet — using USB. Pick a Wi-Fi link below, then set it up.",
+            "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. Pick a Wi-Fi link below, then set it up.",
             WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null),
         )
         assertEquals(
-            "Wi-Fi isn't set up on this head unit yet — using USB. Send the hotspot's name and password to the adapter below.",
+            "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. " +
+                "Send the hotspot's name and password to the adapter below.",
             WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.HOTSPOT), null),
         )
         assertEquals(
-            "Wi-Fi isn't set up on this head unit yet — using USB. Set up the adapter's Wi-Fi below.",
+            "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. Set up the adapter's Wi-Fi below.",
             WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI, pickedMode = LinkMode.AP), null),
+        )
+        // The same words with the bridge or without it: the line doesn't ask which.
+        assertEquals(
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null),
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.WIFI), null, bridgeInstalled = false),
         )
         assertEquals("Over the hotspot \"MyCar\".", WifiLinkText.connectionLine(wifi, null))
         assertEquals("Connected over Wi-Fi (adapter's Wi-Fi).", WifiLinkText.connectionLine(ap, SessionRoute(Route.WIFI, mode = LinkMode.AP)))
@@ -51,14 +58,18 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `the USB choices read as they always did`() {
-        // Byte for byte the lines before ADDENDUM 24: a driver who never chose Wi-Fi sees nothing new.
+    fun `the USB choices read as they always did, but USB direct no longer promises Android asks once`() {
+        // Byte for byte the lines before ADDENDUM 24, a driver who never chose Wi-Fi sees nothing new, except USB direct's:
+        // Android keeps an OK for one plug-in of the adapter, so it may ask again (3 Dec).
         assertEquals("Through the Carlink USB bridge app.", WifiLinkText.connectionLine(WifiLinkSettings(), null))
         assertEquals(
             "The bridge app isn't installed: Carlink asks Android for the adapter itself.",
             WifiLinkText.connectionLine(WifiLinkSettings(), null, bridgeInstalled = false),
         )
-        assertEquals("Carlink opens the adapter itself. Android asks once.", WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), null))
+        assertEquals(
+            "Carlink opens the adapter itself. Allow USB access when Android asks.",
+            WifiLinkText.connectionLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), null),
+        )
         assertEquals(listOf("Wi-Fi", "USB direct", "USB bridge"), AdapterLink.entries.map { it.label })
     }
 
@@ -80,9 +91,13 @@ class WifiLinkTextTest {
     }
 
     @Test
-    fun `removing without a bridge warns that Carlink can't reach the adapter then`() {
-        assertTrue(WifiLinkText.removeDialogText("MyCar", bridgeInstalled = false).contains("no USB bridge"))
-        assertTrue(!WifiLinkText.removeDialogText("MyCar", bridgeInstalled = true).contains("no USB bridge"))
+    fun `removing without a bridge says Carlink then opens the adapter itself, Android's to allow`() {
+        assertEquals(
+            "The adapter stops joining \"MyCar\", and Carlink connects over USB. " +
+                "This head unit has no USB bridge, so Carlink opens the adapter itself: allow USB access if Android asks.",
+            WifiLinkText.removeDialogText("MyCar", bridgeInstalled = false),
+        )
+        assertEquals("The adapter stops joining \"MyCar\", and Carlink connects over USB.", WifiLinkText.removeDialogText("MyCar", bridgeInstalled = true))
     }
 
     @Test

@@ -27,6 +27,14 @@ internal object RouteText {
     /** A session that is on USB with Wi-Fi not set up: the next start takes USB as well. */
     const val USING_USB = "using USB"
 
+    /**
+     * Wi-Fi chosen and not set up here, with no session ([notSetUpLine]): the set-up goes over USB, and Android may ask for
+     * it first. Without the bridge that USB is Carlink's own, Android's prompt to allow (the owner's truck, 3 Dec 2026,
+     * Carlink 3.37: asked once, allowed, the Wi-Fi link set up over it, then Wi-Fi with no USB). True with the bridge too,
+     * whose adapter attached during boot gets a one-tap prompt, so the words don't ask which.
+     */
+    const val USB_FOR_SET_UP = "$USING_USB for the set-up: allow USB access if Android asks"
+
     /** After a note that a choice applies from the next connection; the words the Adapter connection row always had. */
     const val RESET_APPLIES = "Reset connection applies it now."
 
@@ -285,12 +293,13 @@ internal object RouteText {
 
     /**
      * The Adapter connection row with Wi-Fi chosen and not set up on this head unit ([unreadable]: its key can't be read,
-     * which keeps its own words) and no session: that Carlink uses USB meanwhile, and the step to take below.
+     * which keeps its own words) and no session: that Carlink uses USB for the set-up, allowed if Android asks
+     * ([USB_FOR_SET_UP]), and the step to take below.
      */
     fun notSetUpLine(
         s: WifiLinkSettings,
         unreadable: Boolean,
-    ): String = notReadyLine(if (unreadable) Why.KEY_UNREADABLE else Why.NOT_SET_UP, USING_USB, s.modeChoice)
+    ): String = notReadyLine(if (unreadable) Why.KEY_UNREADABLE else Why.NOT_SET_UP, USB_FOR_SET_UP, s.modeChoice)
 
     private fun notReadyLine(
         why: Why,

@@ -155,8 +155,14 @@ class ApLinkTextTest {
 
     @Test
     fun `removing the AP link says where it leaves the head unit`() {
-        val t = ApLinkText.removeDialogText(ap, bridgeInstalled = false)
-        assertTrue(t, t.contains("no USB bridge") && t.contains("forget \"CarLink-0000\""))
+        // Without the bridge Carlink then opens the adapter itself, Android's to allow; it can still reach it (3 Dec).
+        assertEquals(
+            "Carlink forgets the adapter's Wi-Fi and connects over USB, and the adapter's Wi-Fi goes back to how it was. " +
+                "This head unit has no USB bridge, so Carlink opens the adapter itself: allow USB access if Android asks. " +
+                "You can also forget \"CarLink-0000\" in the car's Wi-Fi settings.",
+            ApLinkText.removeDialogText(ap, bridgeInstalled = false),
+        )
+        assertFalse(ApLinkText.removeDialogText(ap, bridgeInstalled = true).contains("no USB bridge"))
         assertFalse(ApLinkText.removeDialogText(ap.copy(apName = ""), bridgeInstalled = true).contains("forget \""))
     }
 

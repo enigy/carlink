@@ -85,7 +85,9 @@ internal object WifiLinkText {
     ): String {
         if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly, offLink, restart, restartsOnWifi)
         return when {
-            s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
+            // Not "Android asks once": Android keeps the OK for that plug-in of the adapter only, and may ask again after a
+            // replug or an adapter restart (docs/ANDROID_AND_AAOS.md).
+            s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Allow USB access when Android asks."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
             s.link == AdapterLink.USB_BRIDGE -> "The bridge app isn't installed: Carlink asks Android for the adapter itself."
             s.remembered -> RouteText.rememberedLine()
@@ -373,12 +375,16 @@ internal object WifiLinkText {
             WifiLinkSetup.Removed.ADAPTER_KEPT -> "Removed here, but the adapter kept its own."
         }
 
+    /**
+     * Remove's question. Without the bridge the USB after it is Carlink's own, Android's to allow: USB bridge with none
+     * installed asks Android for the adapter, as USB direct does ([ConnectOrder.routes]).
+     */
     fun removeDialogText(
         ssid: String,
         bridgeInstalled: Boolean,
     ): String =
         "The adapter stops joining \"$ssid\", and Carlink connects over USB." +
-            if (bridgeInstalled) "" else " This head unit has no USB bridge, so Carlink can't reach the adapter until Wi-Fi is set up again."
+            if (bridgeInstalled) "" else " This head unit has no USB bridge, so Carlink opens the adapter itself: allow USB access if Android asks."
 }
 
 /**

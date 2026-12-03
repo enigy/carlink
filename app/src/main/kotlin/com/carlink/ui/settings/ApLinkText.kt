@@ -249,11 +249,12 @@ internal object ApLinkText {
         return if (between && !bandChosen) "$line $PICK_BAND" else line
     }
 
+    /** Remove's question; without the bridge, as the hotspot link's says it ([WifiLinkText.removeDialogText]). */
     fun removeDialogText(
         s: WifiLinkSettings,
         bridgeInstalled: Boolean,
     ): String =
         "Carlink forgets the adapter's Wi-Fi and connects over USB, and the adapter's Wi-Fi goes back to how it was." +
-            (if (bridgeInstalled) "" else " This head unit has no USB bridge, so Carlink can't reach the adapter until Wi-Fi is set up again.") +
+            (if (bridgeInstalled) "" else " This head unit has no USB bridge, so Carlink opens the adapter itself: allow USB access if Android asks.") +
             if (s.apName.isEmpty()) "" else " You can also forget \"${s.apName}\" in the car's Wi-Fi settings."
 }

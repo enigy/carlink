@@ -159,21 +159,25 @@ class RouteTextTest {
 
     @Test
     fun `Wi-Fi chosen and not set up on this head unit, the row says so in plain words, with no session too`() {
+        // With no session, the set-up's USB and Android's prompt it may need (the owner's truck, 3 Dec).
         assertEquals(
-            "Wi-Fi isn't set up on this head unit yet — using USB. Pick a Wi-Fi link below, then set it up.",
+            "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. Pick a Wi-Fi link below, then set it up.",
             WifiLinkText.connectionLine(wifiNew, null),
         )
         assertEquals(
-            "Wi-Fi isn't set up on this head unit yet — using USB. Send the hotspot's name and password to the adapter below.",
+            "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. " +
+                "Send the hotspot's name and password to the adapter below.",
             WifiLinkText.connectionLine(wifiNew.copy(pickedMode = LinkMode.HOTSPOT), null),
         )
         assertEquals(
             "a key this head unit can't read keeps its own words",
-            "This head unit can no longer read its Wi-Fi key — using USB. Send the hotspot's name and password to the adapter below.",
+            "This head unit can no longer read its Wi-Fi key — using USB for the set-up: allow USB access if Android asks. " +
+                "Send the hotspot's name and password to the adapter below.",
             WifiLinkText.connectionLine(hotspot.copy(keyUnreadable = true), null),
         )
         assertEquals(
-            "This head unit can no longer read its Wi-Fi key — using USB. Set up the adapter's Wi-Fi below.",
+            "This head unit can no longer read its Wi-Fi key — using USB for the set-up: allow USB access if Android asks. " +
+                "Set up the adapter's Wi-Fi below.",
             WifiLinkText.connectionLine(ap.copy(keyUnreadable = true), null),
         )
         // Set up, no session: the hotspot, whatever device serves it (the owner, 30 Nov).

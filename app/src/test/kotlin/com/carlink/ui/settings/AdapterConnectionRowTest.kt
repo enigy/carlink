@@ -44,8 +44,10 @@ class AdapterConnectionRowTest {
         show(s, null)
         compose.onNodeWithText(AdapterLink.WIFI.label).assertIsSelected()
         compose
-            .onNodeWithText("Wi-Fi isn't set up on this head unit yet — using USB. Send the hotspot's name and password to the adapter below.")
-            .assertIsDisplayed()
+            .onNodeWithText(
+                "Wi-Fi isn't set up on this head unit yet — using USB for the set-up: allow USB access if Android asks. " +
+                    "Send the hotspot's name and password to the adapter below.",
+            ).assertIsDisplayed()
     }
 
     @Test
