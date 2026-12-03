@@ -4,6 +4,7 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
 import com.carlink.link.LinkNetwork
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
@@ -41,19 +42,29 @@ internal object WifiLinkText {
 
     /**
      * After Carlink sent the kept set-up to the adapter again by itself, with Wi-Fi chosen again (A3), and the adapter took it:
-     * the one line that says so, then what moves the session, which stays on USB, to Wi-Fi.
+     * the one line that says so, then what moves the session, which stays on USB, to Wi-Fi. Where Wi-Fi chosen again restarts
+     * CarPlay on it by itself ([LinkRestart.chosen]), where that stands in place of the second sentence ([restoredLine]).
      */
-    const val RESTORED = "Wi-Fi set up again as it was. ${RouteText.STAYS_ON_USB}"
+    const val RESTORED_BASE = "Wi-Fi set up again as it was."
+    const val RESTORED = "$RESTORED_BASE ${RouteText.STAYS_ON_USB}"
 
     /**
      * The line under the mode's set-up: the outcome of the driver's last set-up or Remove ([outcome]), else, once Carlink
-     * sent the kept set-up again by itself in this session ([restored]) and it stands, [RESTORED].
+     * sent the kept set-up again by itself in this session ([restored]) and it stands, [restoredLine] by where Carlink's own
+     * restart stands ([restart]).
      */
     fun setUpOutcome(
         outcome: String?,
         restored: Boolean,
         s: WifiLinkSettings,
-    ): String? = outcome ?: RESTORED.takeIf { restored && s.setUp }
+        restart: LinkRestart.Status? = null,
+    ): String? = outcome ?: restoredLine(restart, s.linkedMode).takeIf { restored && s.setUp }
+
+    /** [RESTORED], or, while Carlink restarts CarPlay on the link by itself or waits to ([restart]), where that stands. */
+    fun restoredLine(
+        restart: LinkRestart.Status?,
+        mode: LinkMode?,
+    ): String = RouteText.restartLine(restart, mode)?.let { "$RESTORED_BASE $it" } ?: RESTORED
 
     /**
      * Under the choice: with a session up, the road it uses and why that isn't the one chosen ([RouteText.rowLine], the
@@ -62,14 +73,17 @@ internal object WifiLinkText {
      * chosen but not set up on this head unit, that it uses USB meanwhile and the step to take below, or, its set-up kept here
      * while the adapter has none (A3), that Carlink sets it up again by itself.
      */
+    @Suppress("LongParameterList") // the settings, the session, then what Settings polls of the adapter, the head unit and the restart
     fun connectionLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean = true,
         usbOnly: Boolean? = null,
         offLink: Boolean = false,
+        restart: LinkRestart.Status? = null,
+        restartsOnWifi: Boolean = false,
     ): String {
-        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly, offLink)
+        if (session != null) return RouteText.rowLine(s, session, bridgeInstalled, usbOnly, offLink, restart, restartsOnWifi)
         return when {
             s.link == AdapterLink.USB_DIRECT -> "Carlink opens the adapter itself. Android asks once."
             s.link == AdapterLink.USB_BRIDGE && bridgeInstalled -> "Through the Carlink USB bridge app."
@@ -161,6 +175,30 @@ internal object WifiLinkText {
             WifiLinkSetup.Sent.NO_STATION -> "This adapter's radio can't join a hotspot beside its own Wi-Fi, so it has no Wi-Fi link. Use USB."
             WifiLinkSetup.Sent.MODE_NOT_SUPPORTED -> "This adapter's firmware doesn't support the hotspot link. Update it, or use the adapter's Wi-Fi."
         }
+
+    /**
+     * A send's outcome ([answer]: the adapter's answer and what Carlink did about the session), for the dialog's answer and
+     * the line under the row. Taken over USB with Carlink restarting CarPlay by itself, now or once the head unit joins the
+     * hotspot ([LinkRestart.Outcome.automatic]): where that stands, in place of what sent the driver to Reset connection
+     * ([RouteText.restartLine]); the words by hand once a wait ended with no restart; and once it is over, the send alone.
+     * Otherwise [sentLine]'s one line, as before.
+     */
+    fun sentOutcome(
+        answer: LinkRestart.Answer,
+        ssid: String,
+        leftAp: String? = null,
+        offHotspot: Boolean = true,
+    ): SetUpOutcome {
+        if (answer.sent != WifiLinkSetup.Sent.SENT || !answer.restart.automatic) return SetUpOutcome.of(sentLine(answer.sent, ssid, leftAp, offHotspot))
+        val sent = "Sent. The adapter joins \"$ssid\".${LinkModeText.forgetAp(leftAp)}"
+        return SetUpOutcome { status, offLink ->
+            when (status) {
+                null -> sent
+                LinkRestart.Status.BY_HAND -> sentLine(answer.sent, ssid, leftAp, offLink)
+                else -> "$sent ${RouteText.restartLine(status, LinkMode.HOTSPOT)}"
+            }
+        }
+    }
 
     const val SETUP_NETWORK_TITLE = "Set up over the adapter's Wi-Fi"
 
@@ -341,4 +379,25 @@ internal object WifiLinkText {
     ): String =
         "The adapter stops joining \"$ssid\", and Carlink connects over USB." +
             if (bridgeInstalled) "" else " This head unit has no USB bridge, so Carlink can't reach the adapter until Wi-Fi is set up again."
+}
+
+/**
+ * The driver's last set-up or Remove as the line under the mode's set-up says it ([line]). A set-up after which Carlink
+ * restarts CarPlay by itself ([LinkRestart]) words where that stands: by its status ([LinkRestart.status]), and once a wait
+ * ended with no restart, by whether the head unit is off the link's network now ([line]'s offLink). Any other has one line
+ * ([of]). Nothing of a network's name in [toString].
+ */
+internal class SetUpOutcome(
+    private val words: (status: LinkRestart.Status?, offLink: Boolean) -> String,
+) {
+    fun line(
+        status: LinkRestart.Status?,
+        offLink: Boolean = false,
+    ): String = words(status, offLink)
+
+    override fun toString(): String = "SetUpOutcome(not shown)"
+
+    companion object {
+        fun of(line: String): SetUpOutcome = SetUpOutcome { _, _ -> line }
+    }
 }

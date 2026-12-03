@@ -4,6 +4,7 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder.Route
 import com.carlink.link.LinkMode
 import com.carlink.link.LinkNetwork
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.WifiLinkSettings
@@ -279,5 +280,62 @@ class RouteTextTest {
         assertEquals("The adapter's Wi-Fi link is off: USB was used in this adapter start", RouteText.statusLine(WifiSkip.DOOR_CLOSED, LinkMode.HOTSPOT))
         assertEquals("The adapter refused this head unit's Wi-Fi key", RouteText.statusLine(WifiSkip.KEY_REFUSED, LinkMode.AP))
         assertEquals("Adapter not found on Wi-Fi", RouteText.statusLine(null, LinkMode.HOTSPOT))
+    }
+
+    @Test
+    fun `after a set-up taken over USB, the row and About say Carlink restarts CarPlay itself, in place of Reset connection`() {
+        // The owner, 2 Dec: tapping Reset connection after the send was "very confusing and unintuitive" (LinkRestart).
+        val sentOverUsb = SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_SET_UP)
+        val restarting = "Connected over USB (bridge) — Wi-Fi from the next connection. Restarting CarPlay to use the Wi-Fi link."
+        assertEquals(restarting, RouteText.rowLine(hotspot, sentOverUsb, true, restart = LinkRestart.Status.RESTARTING))
+        assertEquals(restarting, RouteText.cardLine(hotspot, sentOverUsb, true, restart = LinkRestart.Status.RESTARTING))
+        assertEquals(restarting, WifiLinkText.connectionLine(hotspot, sentOverUsb, offLink = true, restart = LinkRestart.Status.RESTARTING))
+        // Off the link's network: the join, the driver's step, and that CarPlay then restarts by itself.
+        assertEquals(
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Join the hotspot in the car's Wi-Fi settings; CarPlay then restarts on the " +
+                "Wi-Fi link by itself.",
+            RouteText.rowLine(hotspot, sentOverUsb, true, offLink = true, restart = LinkRestart.Status.AFTER_JOIN),
+        )
+        assertEquals(
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Join the adapter's Wi-Fi in the car's Wi-Fi settings; CarPlay then " +
+                "restarts on the Wi-Fi link by itself.",
+            RouteText.cardLine(ap, sentOverUsb, true, offLink = true, restart = LinkRestart.Status.AFTER_JOIN),
+        )
+        // A cause of its own, the set-up sent again for it: the same.
+        assertEquals(
+            "Connected over USB (bridge) — the adapter wasn't found on Wi-Fi. Restarting CarPlay to use the Wi-Fi link.",
+            RouteText.rowLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_FOUND), true, restart = LinkRestart.Status.RESTARTING),
+        )
+        // None of Carlink's own (a call, not parked, a set-up not taken), or a wait that ended with none: the way by hand, as before.
+        for (none in listOf(null, LinkRestart.Status.BY_HAND)) {
+            assertEquals(
+                "Connected over USB (bridge) — Wi-Fi from the next connection. Join the hotspot in the car's Wi-Fi settings; Reset connection then " +
+                    "gets Wi-Fi back.",
+                RouteText.rowLine(hotspot, sentOverUsb, true, offLink = true, restart = none),
+            )
+            assertEquals(
+                "Connected over USB (bridge) — Wi-Fi from the next connection. Reset connection applies it now.",
+                RouteText.cardLine(hotspot, sentOverUsb, true, restart = none),
+            )
+        }
+        assertNull(RouteText.restartLine(LinkRestart.Status.BY_HAND, LinkMode.AP))
+        assertNull(RouteText.restartLine(null, LinkMode.HOTSPOT))
+        // A reason that isn't a miss keeps its own words.
+        assertEquals(
+            "Connected over USB (bridge) — USB direct from the next connection",
+            RouteText.cardLine(WifiLinkSettings(link = AdapterLink.USB_DIRECT), bridge, true, restart = LinkRestart.Status.RESTARTING),
+        )
+    }
+
+    @Test
+    fun `with USB chosen and the Wi-Fi set-up kept here, the row says choosing Wi-Fi restarts CarPlay on it, where it would`() {
+        val kept = hotspot.copy(link = AdapterLink.USB_BRIDGE, remembered = true)
+        val usbSession = SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_CHOSEN)
+        assertEquals(
+            "Connected over USB (bridge). Choosing Wi-Fi sets the Wi-Fi link up again; CarPlay then restarts to use the Wi-Fi link.",
+            RouteText.rowLine(kept, usbSession, true, restartsOnWifi = true),
+        )
+        assertEquals("on a call, or not parked: the road alone", "Connected over USB (bridge).", RouteText.rowLine(kept, usbSession, true))
+        assertEquals("nothing kept: nothing to say", "Connected over USB (bridge).", RouteText.rowLine(usb, usbSession, true, restartsOnWifi = true))
     }
 }

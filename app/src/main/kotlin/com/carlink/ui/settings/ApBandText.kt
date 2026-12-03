@@ -72,7 +72,14 @@ internal object ApBandText {
 
     fun dialogTitle(band: ApBand): String = "Move the adapter's Wi-Fi to ${band.label}?"
 
-    fun dialogText(band: ApBand): String = "The adapter restarts its Wi-Fi on ${band.label}, and your iPhone reconnects to it. ${trialLine(band)}"
+    /**
+     * The move's question: what the move does, where Carlink then restarts CarPlay on the link by itself ([restarts]: a session
+     * on USB, no phone call, parked) that it does, and the trial.
+     */
+    fun dialogText(
+        band: ApBand,
+        restarts: Boolean = false,
+    ): String = "The adapter restarts its Wi-Fi on ${band.label}, and your iPhone reconnects to it. ${if (restarts) RouteText.RESTARTS_AFTER + " " else ""}${trialLine(band)}"
 
     /** While MGMT_INFO says a band change is on trial (`band_pending`): which band it goes back to, and when. */
     fun pendingLine(info: WifiLinkInfo): String? {

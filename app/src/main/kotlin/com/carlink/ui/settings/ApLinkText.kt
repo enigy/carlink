@@ -2,6 +2,8 @@ package com.carlink.ui.settings
 
 import com.carlink.link.ApBand
 import com.carlink.link.ConnectOrder
+import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
@@ -54,17 +56,20 @@ internal object ApLinkText {
 
     /**
      * The set-up row's line before a set-up: what stands in the way (the session, parked, or no band chosen yet:
-     * [bandChosen] false), or what it does.
+     * [bandChosen] false), or what it does, and where Carlink then restarts CarPlay on the link by itself ([restarts]: a
+     * session on USB, no phone call, parked; [LinkRestart.restartsAfterSetUp]) that it does.
      */
     fun readyLine(
         blocked: WifiLinkSetup.Sent?,
         parked: Boolean,
         bandChosen: Boolean = true,
+        restarts: Boolean = false,
     ): String =
         when {
             blocked != null -> sentLine(blocked, null)
             !parked -> "While parked."
             !bandChosen -> PICK_BAND
+            restarts -> "Sends this head unit's key, and shows the adapter's Wi-Fi name and password. ${RouteText.RESTARTS_AFTER}"
             else -> "Sends this head unit's key, and shows the adapter's Wi-Fi name and password."
         }
 
@@ -121,6 +126,43 @@ internal object ApLinkText {
                     "may stay on it." + if (overWifi) "" else " This session stays on USB; Reset connection then gets Wi-Fi back."
             overWifi -> "Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself."
             else -> "Set up. ${RouteText.STAYS_ON_USB_JOIN_ADAPTER_WIFI}"
+        }
+    }
+
+    /**
+     * A set-up's outcome ([answer]: the adapter's answer and what Carlink did about the session), for the line under the row.
+     * Taken over USB with Carlink restarting CarPlay by itself, now or once the head unit joins the adapter's Wi-Fi
+     * ([LinkRestart.Outcome.automatic]): where that stands ([restartingLine]), with the words by hand once a wait ended with
+     * no restart. Otherwise [sentLine]'s one line, as before.
+     */
+    fun sentOutcome(
+        answer: LinkRestart.Answer,
+        info: WifiLinkInfo?,
+        change: Change = Change(),
+    ): SetUpOutcome {
+        val byHand = sentLine(answer.sent, info, change)
+        if (answer.sent != WifiLinkSetup.Sent.SENT || !answer.restart.automatic) return SetUpOutcome.of(byHand)
+        return SetUpOutcome { status, _ -> if (status == LinkRestart.Status.BY_HAND) byHand else restartingLine(change, status) }
+    }
+
+    /**
+     * A set-up taken over USB after which Carlink restarts CarPlay by itself, by where that stands ([status]: the wait for
+     * the head unit to join the adapter's Wi-Fi, the restart, or null once it is over) and what the set-up changed: a band
+     * moved keeps its trial's words, a move from the hotspot the hotspot to forget.
+     */
+    private fun restartingLine(
+        change: Change,
+        status: LinkRestart.Status?,
+    ): String {
+        val to = change.movesTo
+        val restart = RouteText.restartLine(status, LinkMode.AP)
+        return when {
+            to != null -> listOfNotNull("Set up.", restart, ApBandText.trialLine(to)).joinToString(" ")
+            change.fromHotspot && status == LinkRestart.Status.AFTER_JOIN ->
+                "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the hotspot there, or the head unit " +
+                    "may stay on it. ${RouteText.RESTARTS_BY_ITSELF}"
+            change.fromHotspot -> listOfNotNull("Set up. Forget the hotspot in the car's Wi-Fi settings, or the head unit may stay on it.", restart).joinToString(" ")
+            else -> listOfNotNull("Set up.", restart).joinToString(" ")
         }
     }
 

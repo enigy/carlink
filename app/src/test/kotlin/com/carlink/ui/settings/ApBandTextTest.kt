@@ -110,4 +110,18 @@ class ApBandTextTest {
             first,
         )
     }
+
+    @Test
+    fun `the move's question says CarPlay then restarts, where Carlink restarts it by itself, before the trial`() {
+        assertEquals(
+            "The adapter restarts its Wi-Fi on 5 GHz, and your iPhone reconnects to it. CarPlay then restarts to use the Wi-Fi link. The adapter goes " +
+                "back to 2.4 GHz by itself after 3 minutes if this head unit can't reach it on 5 GHz.",
+            ApBandText.dialogText(ApBand.GHZ_5, restarts = true),
+        )
+        assertEquals(
+            "The adapter restarts its Wi-Fi on 2.4 GHz, and your iPhone reconnects to it. The adapter goes back to 5 GHz by itself after 3 minutes if " +
+                "this head unit can't reach it on 2.4 GHz.",
+            ApBandText.dialogText(ApBand.GHZ_2_4),
+        )
+    }
 }

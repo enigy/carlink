@@ -2,6 +2,7 @@ package com.carlink.ui.settings
 
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.WifiLinkSettings
 
@@ -55,6 +56,26 @@ internal object RouteText {
     const val STAYS_ON_USB = "This session stays on USB; Reset connection switches to Wi-Fi."
     const val STAYS_ON_USB_JOIN_HOTSPOT = "This session stays on USB. $JOIN_HOTSPOT_FIRST"
     const val STAYS_ON_USB_JOIN_ADAPTER_WIFI = "This session stays on USB. $JOIN_ADAPTER_WIFI_FIRST"
+
+    /**
+     * After a Wi-Fi set-up the adapter took over a session on USB, Carlink restarts CarPlay on the Wi-Fi link by itself, once
+     * (the owner, 2 Dec: having to tap Reset connection after it was "very confusing and unintuitive"; [LinkRestart]). Said
+     * before the tap where it will ([RESTARTS_AFTER]: a session on USB, no phone call, parked), while it runs ([RESTARTING]),
+     * and while it waits for the head unit to join the link's network, the driver's step ([JOIN_HOTSPOT_THEN_RESTART],
+     * [JOIN_ADAPTER_WIFI_THEN_RESTART]): in place of the words that sent the driver to Reset connection. A phone call, or the
+     * vehicle not known to be parked, keeps those words and the way by hand.
+     */
+    const val RESTARTS_AFTER = "CarPlay then restarts to use the Wi-Fi link."
+    const val RESTARTING = "Restarting CarPlay to use the Wi-Fi link."
+    const val RESTARTS_BY_ITSELF = "CarPlay then restarts on the Wi-Fi link by itself."
+    const val JOIN_HOTSPOT_THEN_RESTART = "Join the hotspot in the car's Wi-Fi settings; $RESTARTS_BY_ITSELF"
+    const val JOIN_ADAPTER_WIFI_THEN_RESTART = "Join the adapter's Wi-Fi in the car's Wi-Fi settings; $RESTARTS_BY_ITSELF"
+
+    /**
+     * Under the choice with USB chosen and the Wi-Fi set-up kept here (A3), where choosing Wi-Fi again restarts CarPlay on
+     * it ([LinkRestart.chosen]): what the tap does, before it.
+     */
+    const val WIFI_AGAIN_RESTARTS = "Choosing Wi-Fi sets the Wi-Fi link up again; $RESTARTS_AFTER"
 
     /**
      * Near the hotspot's set-up, while this head unit has none (the 29 Nov truck test): joining the hotspot in the car's
@@ -164,32 +185,52 @@ internal object RouteText {
         }
 
     /**
+     * Where Carlink's own restart after the driver's set-up stands ([LinkRestart.status]), in place of what gets Wi-Fi back by
+     * hand: the wait for the head unit to join the link's network ([mode]'s), or the restart itself. Null for none, and once
+     * a wait ended with none: the words by hand then.
+     */
+    fun restartLine(
+        status: LinkRestart.Status?,
+        mode: LinkMode?,
+    ): String? =
+        when (status) {
+            LinkRestart.Status.RESTARTING -> RESTARTING
+            LinkRestart.Status.AFTER_JOIN -> if (mode == LinkMode.AP) JOIN_ADAPTER_WIFI_THEN_RESTART else JOIN_HOTSPOT_THEN_RESTART
+            LinkRestart.Status.BY_HAND, null -> null
+        }
+
+    /**
      * About's adapter card: the road, why it isn't the one chosen, the adapter's own word that its Wi-Fi link is off while
      * USB is in use ([usbOnly], MGMT_INFO's), and what gets Wi-Fi back ([fix]; for Wi-Fi set up during this session,
-     * [nextWifi], by whether the head unit is off the link's network, [offLink]); null with no session, so no road is claimed.
+     * [nextWifi], by whether the head unit is off the link's network, [offLink]), or, after a set-up of the driver's, where
+     * Carlink's own restart stands ([restart]); null with no session, so no road is claimed.
      */
+    @Suppress("LongParameterList") // the settings, the session, then what Settings polls of the adapter, the head unit and the restart
     fun cardLine(
         s: WifiLinkSettings,
         session: SessionRoute?,
         bridgeInstalled: Boolean,
         usbOnly: Boolean? = null,
         offLink: Boolean = false,
+        restart: LinkRestart.Status? = null,
     ): String? =
         session?.let { r ->
             val why = why(s, r, bridgeInstalled) ?: return@let connected(r)
-            val after = if (why == Why.NEXT_WIFI) ". ${nextWifi(s.linkedMode, offLink)}" else after(why, s.linkedMode, usbOnly)
+            val after = if (why == Why.NEXT_WIFI) ". ${nextWifi(s.linkedMode, offLink, restart)}" else after(why, s.linkedMode, usbOnly, restart)
             connected(r) + " — ${why.words}" + after
         }
 
     /**
      * What gets Wi-Fi back for a session on USB once Wi-Fi is chosen and set up during it (a Send over USB, the emulator of
-     * 30 Nov): Reset connection, after joining the link's network when the head unit is off it ([offLink]).
+     * 30 Nov): Reset connection, after joining the link's network when the head unit is off it ([offLink]); after a set-up
+     * of the driver's, Carlink's own restart ([restartLine]).
      */
     private fun nextWifi(
         mode: LinkMode?,
         offLink: Boolean,
+        restart: LinkRestart.Status?,
     ): String =
-        when {
+        restartLine(restart, mode) ?: when {
             !offLink -> RESET_APPLIES
             mode == LinkMode.AP -> JOIN_ADAPTER_WIFI_FIRST
             else -> JOIN_HOTSPOT_FIRST
@@ -197,14 +238,16 @@ internal object RouteText {
 
     /**
      * After a cause, in its own sentences: the adapter's word that its Wi-Fi link is off because USB is in use ([usbOnly]
-     * true; a shut door already says so), then what gets Wi-Fi back; empty for a reason that isn't a miss.
+     * true; a shut door already says so), then what gets Wi-Fi back, or Carlink's own restart after a set-up of the driver's
+     * ([restart]); empty for a reason that isn't a miss.
      */
     private fun after(
         why: Why,
         mode: LinkMode?,
         usbOnly: Boolean?,
+        restart: LinkRestart.Status? = null,
     ): String {
-        val fix = fix(why, mode) ?: return ""
+        val fix = fix(why, mode)?.let { restartLine(restart, mode) ?: it } ?: return ""
         val usb = if (usbOnly == true && why != Why.DOOR_CLOSED) " $USB_IN_USE" else ""
         return ".$usb $fix"
     }
@@ -212,25 +255,31 @@ internal object RouteText {
     /**
      * The Adapter connection row while a session is up: the road, then why it isn't the one chosen, the adapter's word that
      * its Wi-Fi link is off while USB is in use ([usbOnly]), and what gets Wi-Fi back (for Wi-Fi set up during this session,
-     * by whether the head unit is off the link's network: [offLink]).
+     * by whether the head unit is off the link's network: [offLink]), or, after a set-up of the driver's, where Carlink's own
+     * restart stands ([restart]).
      * With Wi-Fi not set up here, or its key unreadable, that comes first, with the step to take below
      * ([LinkModeText.notSetUpLine]); with its set-up kept here for the adapter (A3), that Carlink sends it again ([rememberedLine]).
+     * With USB chosen and that set-up kept, where choosing Wi-Fi again would restart CarPlay on it ([restartsOnWifi]: a session
+     * on USB, no phone call, parked), that it does ([WIFI_AGAIN_RESTARTS]).
      */
+    @Suppress("LongParameterList") // the settings, the session, then what Settings polls of the adapter, the head unit and the restart
     fun rowLine(
         s: WifiLinkSettings,
         session: SessionRoute,
         bridgeInstalled: Boolean,
         usbOnly: Boolean? = null,
         offLink: Boolean = false,
+        restart: LinkRestart.Status? = null,
+        restartsOnWifi: Boolean = false,
     ): String {
         val road = connected(session)
-        val why = why(s, session, bridgeInstalled) ?: return "$road."
+        val why = why(s, session, bridgeInstalled) ?: return "$road." + if (restartsOnWifi && s.remembered) " $WIFI_AGAIN_RESTARTS" else ""
         return when (why) {
             Why.NOT_SET_UP, Why.KEY_UNREADABLE -> notReadyLine(why, road.lowercaseFirst(), s.modeChoice)
             Why.REMEMBERED -> rememberedLine(road.lowercaseFirst())
-            Why.NEXT_WIFI -> "$road — ${why.words}. ${nextWifi(s.linkedMode, offLink)}"
+            Why.NEXT_WIFI -> "$road — ${why.words}. ${nextWifi(s.linkedMode, offLink, restart)}"
             Why.NEXT_USB_BRIDGE, Why.NEXT_USB_DIRECT -> "$road — ${why.words}. $RESET_APPLIES"
-            else -> "$road — ${why.words}" + after(why, s.linkedMode, usbOnly).ifEmpty { "." }
+            else -> "$road — ${why.words}" + after(why, s.linkedMode, usbOnly, restart).ifEmpty { "." }
         }
     }
 

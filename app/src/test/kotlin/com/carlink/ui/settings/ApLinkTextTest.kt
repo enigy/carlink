@@ -4,6 +4,7 @@ import com.carlink.link.AdapterLink
 import com.carlink.link.ApBand
 import com.carlink.link.ConnectOrder
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.SetupOverNetwork
 import com.carlink.link.WifiLinkSettings
@@ -157,5 +158,67 @@ class ApLinkTextTest {
         val t = ApLinkText.removeDialogText(ap, bridgeInstalled = false)
         assertTrue(t, t.contains("no USB bridge") && t.contains("forget \"CarLink-0000\""))
         assertFalse(ApLinkText.removeDialogText(ap.copy(apName = ""), bridgeInstalled = true).contains("forget \""))
+    }
+
+    @Test
+    fun `the AP link's set-up taken over USB says Carlink restarts CarPlay itself, before the tap and after it`() {
+        // The owner, 2 Dec: no more going to Reset connection after the set-up (LinkRestart).
+        assertEquals(
+            "Sends this head unit's key, and shows the adapter's Wi-Fi name and password. CarPlay then restarts to use the Wi-Fi link.",
+            ApLinkText.readyLine(null, parked = true, restarts = true),
+        )
+        assertEquals("Sends this head unit's key, and shows the adapter's Wi-Fi name and password.", ApLinkText.readyLine(null, parked = true))
+        assertEquals("what stands in the way first", "While parked.", ApLinkText.readyLine(null, parked = false, restarts = true))
+        assertEquals("Pick a band above first.", ApLinkText.readyLine(null, parked = true, bandChosen = false, restarts = true))
+        // A first set-up.
+        val first = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.RESET), null)
+        assertEquals("Set up. Restarting CarPlay to use the Wi-Fi link.", first.line(LinkRestart.Status.RESTARTING))
+        assertEquals("Set up.", first.line(null))
+        val waits = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.AFTER_JOIN), null)
+        assertEquals(
+            "Set up. Join the adapter's Wi-Fi in the car's Wi-Fi settings; CarPlay then restarts on the Wi-Fi link by itself.",
+            waits.line(LinkRestart.Status.AFTER_JOIN),
+        )
+        assertEquals("a wait that ended with none: the words by hand", ApLinkText.sentLine(WifiLinkSetup.Sent.SENT, null), waits.line(LinkRestart.Status.BY_HAND))
+        // A band moved: its trial's words stay, the 3 minutes now Carlink's to meet.
+        val moved = ApLinkText.Change(movesTo = ApBand.GHZ_5)
+        val move = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.RESET), apInfo("up", "2.4", 6), moved)
+        assertEquals(
+            "Set up. Restarting CarPlay to use the Wi-Fi link. The adapter goes back to 2.4 GHz by itself after 3 minutes if this head unit can't reach " +
+                "it on 5 GHz.",
+            move.line(LinkRestart.Status.RESTARTING),
+        )
+        assertEquals("Set up. ${ApBandText.trialLine(ApBand.GHZ_5)}", move.line(null))
+        // From the hotspot: the hotspot to forget, and the join first while off the adapter's Wi-Fi.
+        val fromHotspot =
+            ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.AFTER_JOIN), null, ApLinkText.Change(fromHotspot = true))
+        assertEquals(
+            "Set up. Now join the adapter's Wi-Fi in the car's Wi-Fi settings, and forget the hotspot there, or the head unit may stay on it. CarPlay " +
+                "then restarts on the Wi-Fi link by itself.",
+            fromHotspot.line(LinkRestart.Status.AFTER_JOIN),
+        )
+        assertEquals(
+            "Set up. Forget the hotspot in the car's Wi-Fi settings, or the head unit may stay on it. Restarting CarPlay to use the Wi-Fi link.",
+            fromHotspot.line(LinkRestart.Status.RESTARTING),
+        )
+        assertEquals("Set up. Forget the hotspot in the car's Wi-Fi settings, or the head unit may stay on it.", fromHotspot.line(null))
+    }
+
+    @Test
+    fun `an AP set-up with no restart of Carlink's own keeps its words - on a call, Reset connection's hint`() {
+        for (none in listOf(LinkRestart.Outcome.CALL, LinkRestart.Outcome.NOT_PARKED, LinkRestart.Outcome.ALREADY)) {
+            val o = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, none), null)
+            assertEquals(
+                "$none",
+                "Set up. This session stays on USB. Join the adapter's Wi-Fi in the car's Wi-Fi settings; Reset connection then gets Wi-Fi back.",
+                o.line(null),
+            )
+        }
+        val moved = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.CALL), apInfo("up", "2.4", 6), ApLinkText.Change(movesTo = ApBand.GHZ_5))
+        assertTrue(moved.line(null), moved.line(null).contains("tap Reset connection in Troubleshoot"))
+        val refused = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.REFUSED, LinkRestart.Outcome.NOT_TAKEN), apInfo("up", "2.4", 6))
+        assertEquals("The adapter refused. Try again in a moment.", refused.line(null))
+        val overWifi = ApLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT_RECONNECTING, LinkRestart.Outcome.NOT_NEEDED), null)
+        assertEquals("Set up. If the adapter restarts its Wi-Fi, Carlink reconnects by itself.", overWifi.line(null))
     }
 }

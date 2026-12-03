@@ -3,6 +3,7 @@ package com.carlink.ui.settings
 import com.carlink.link.AdapterLink
 import com.carlink.link.ConnectOrder.Route
 import com.carlink.link.LinkMode
+import com.carlink.link.LinkRestart
 import com.carlink.link.SessionRoute
 import com.carlink.link.SessionRoute.WifiSkip
 import com.carlink.link.SetupOverNetwork
@@ -325,5 +326,68 @@ class WifiLinkTextTest {
         assertEquals(forgets, WifiLinkText.removeSubtitle(ap.copy(remembered = true, band = null), stray = false))
         // Sent again and taken: the one line, then the approved words for the session on USB.
         assertEquals("Wi-Fi set up again as it was. This session stays on USB; Reset connection switches to Wi-Fi.", WifiLinkText.RESTORED)
+    }
+
+    @Test
+    fun `a hotspot send taken over USB says Carlink restarts CarPlay itself while it does, and the send alone once it's over`() {
+        // The owner, 2 Dec: no more going to Reset connection after the send (LinkRestart).
+        val taken = WifiLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.RESET), "Test Hotspot 0000")
+        assertEquals("Sent. The adapter joins \"Test Hotspot 0000\". Restarting CarPlay to use the Wi-Fi link.", taken.line(LinkRestart.Status.RESTARTING))
+        assertEquals("Sent. The adapter joins \"Test Hotspot 0000\".", taken.line(null))
+        // Off the hotspot: the join first, then CarPlay restarts by itself; with the AP link it replaced, that network to forget.
+        val waits = WifiLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, LinkRestart.Outcome.AFTER_JOIN), "Test Hotspot 0000", "CarLink-0000")
+        assertEquals(
+            "Sent. The adapter joins \"Test Hotspot 0000\". In the car's Wi-Fi settings, forget \"CarLink-0000\", so the head unit stays on the " +
+                "hotspot. Join the hotspot in the car's Wi-Fi settings; CarPlay then restarts on the Wi-Fi link by itself.",
+            waits.line(LinkRestart.Status.AFTER_JOIN, offLink = true),
+        )
+        // A wait that ended with no restart: the words by hand, by where the head unit is now.
+        assertEquals(WifiLinkText.sentLine(WifiLinkSetup.Sent.SENT, "Test Hotspot 0000", "CarLink-0000", offHotspot = true), waits.line(LinkRestart.Status.BY_HAND, true))
+        assertEquals(
+            "Sent. The adapter joins \"Test Hotspot 0000\". In the car's Wi-Fi settings, forget \"CarLink-0000\", so the head unit stays on the " +
+                "hotspot. This session stays on USB; Reset connection switches to Wi-Fi.",
+            waits.line(LinkRestart.Status.BY_HAND, offLink = false),
+        )
+        assertEquals("nothing of the network where it is logged", "SetUpOutcome(not shown)", taken.toString())
+    }
+
+    @Test
+    fun `a send with no restart of Carlink's own words its outcome as before - on a call, Reset connection's hint`() {
+        for (none in listOf(LinkRestart.Outcome.CALL, LinkRestart.Outcome.NOT_PARKED, LinkRestart.Outcome.ALREADY)) {
+            val o = WifiLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT, none), "Test Hotspot 0000", offHotspot = false)
+            for (status in listOf(null, LinkRestart.Status.BY_HAND)) {
+                assertEquals("$none", "Sent. The adapter joins \"Test Hotspot 0000\". This session stays on USB; Reset connection switches to Wi-Fi.", o.line(status))
+            }
+        }
+        val refused = WifiLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.REFUSED, LinkRestart.Outcome.NOT_TAKEN), "Test Hotspot 0000")
+        assertEquals("The adapter refused these settings.", refused.line(null))
+        val overWifi = WifiLinkText.sentOutcome(LinkRestart.Answer(WifiLinkSetup.Sent.SENT_RECONNECTING, LinkRestart.Outcome.NOT_NEEDED), "Test Hotspot 0000")
+        assertEquals("Sent. The adapter joins \"Test Hotspot 0000\", and Carlink reconnects there.", overWifi.line(null))
+    }
+
+    @Test
+    fun `the kept set-up sent again for Wi-Fi chosen says where Carlink's own restart stands, and the way by hand without one`() {
+        val hotspot = wifi.copy(mode = LinkMode.HOTSPOT)
+        assertEquals(
+            "Wi-Fi set up again as it was. Restarting CarPlay to use the Wi-Fi link.",
+            WifiLinkText.setUpOutcome(null, restored = true, hotspot, LinkRestart.Status.RESTARTING),
+        )
+        assertEquals(
+            "Wi-Fi set up again as it was. Join the hotspot in the car's Wi-Fi settings; CarPlay then restarts on the Wi-Fi link by itself.",
+            WifiLinkText.setUpOutcome(null, restored = true, hotspot, LinkRestart.Status.AFTER_JOIN),
+        )
+        assertEquals(
+            "Wi-Fi set up again as it was. Join the adapter's Wi-Fi in the car's Wi-Fi settings; CarPlay then restarts on the Wi-Fi link by itself.",
+            WifiLinkText.setUpOutcome(null, restored = true, ap, LinkRestart.Status.AFTER_JOIN),
+        )
+        assertEquals("a wait that ended with none", WifiLinkText.RESTORED, WifiLinkText.setUpOutcome(null, restored = true, hotspot, LinkRestart.Status.BY_HAND))
+        assertEquals("none at all", WifiLinkText.RESTORED, WifiLinkText.setUpOutcome(null, restored = true, hotspot))
+        assertEquals("the driver's own last outcome first", "Removed.", WifiLinkText.setUpOutcome("Removed.", restored = true, hotspot, LinkRestart.Status.RESTARTING))
+        assertNull(WifiLinkText.setUpOutcome(null, restored = false, hotspot, LinkRestart.Status.RESTARTING))
+        // Under the choice with a session on USB, the same in the road's line (RouteTextTest).
+        assertEquals(
+            "Connected over USB (bridge) — Wi-Fi from the next connection. Restarting CarPlay to use the Wi-Fi link.",
+            WifiLinkText.connectionLine(hotspot, SessionRoute(Route.USB_BRIDGE, WifiSkip.NOT_CHOSEN), restart = LinkRestart.Status.RESTARTING),
+        )
     }
 }
