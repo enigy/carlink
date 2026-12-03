@@ -1,7 +1,9 @@
 package com.carlink
 
 import kotlinx.coroutines.delay
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The clean-slate reset — ONE sequence shared by Settings ▸ Reset Connection and the loading
@@ -40,7 +42,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * of the detached radio teardown is 1 + 1 + 5 = 7 s, reached only when hostapd ignores SIGTERM
  * for the full bound — and then `wifi_ap_off` reports failure anyway.
  *
- * Single-flight: a second [run] while one is in progress returns false and does nothing.
+ * Single-flight: a second [run] while one is in progress returns false and does nothing. A caller that queues the sequence
+ * behind a lock of its own claims it first ([claim], then [sequence], then [release]): one asked while another waits for
+ * that lock is refused at once, rather than running a second reset after the first (CarlinkManager: Settings' Reset
+ * connection and Reset Device).
  */
 class CleanSlateReset(
     private val steps: Steps,
@@ -74,13 +79,34 @@ class CleanSlateReset(
         fun onStage(stage: Stage)
     }
 
-    private val inFlight = AtomicBoolean(false)
+    private val inFlightState = MutableStateFlow(false)
 
-    val isInFlight: Boolean get() = inFlight.get()
+    /** A reset is claimed: asked and not over yet, waiting for its caller's lock or running. */
+    val inFlight: StateFlow<Boolean> = inFlightState.asStateFlow()
+
+    val isInFlight: Boolean get() = inFlightState.value
+
+    /** Claim the one reset there may be at a time; false when it is claimed already. A claim ends with [release]. */
+    fun claim(): Boolean = inFlightState.compareAndSet(expect = false, update = true)
+
+    /** End a [claim]. */
+    fun release() {
+        inFlightState.value = false
+    }
 
     /** Run the sequence. False = another run is in flight; nothing was done. */
     suspend fun run(): Boolean {
-        if (!inFlight.compareAndSet(false, true)) return false
+        if (!claim()) return false
+        try {
+            sequence()
+        } finally {
+            release()
+        }
+        return true
+    }
+
+    /** The sequence itself, for a caller that holds the [claim]; DONE is reported however it ends. */
+    suspend fun sequence() {
         try {
             steps.onStage(Stage.STOPPING)
             steps.stopSession()
@@ -91,9 +117,7 @@ class CleanSlateReset(
             steps.reconnect()
         } finally {
             steps.onStage(Stage.DONE)
-            inFlight.set(false)
         }
-        return true
     }
 
     companion object {

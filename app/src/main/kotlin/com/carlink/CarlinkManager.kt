@@ -3456,10 +3456,24 @@ class CarlinkManager(
      * (`tools/session_supervisor.sh` `teardown`), and the new session re-arms it.
      */
     suspend fun cleanSlateReset(): Boolean {
-        if (released) return false
+        // One at a time, claimed as it is asked: a second one asked while the first waits for the lifecycle lock or runs is
+        // refused at once, rather than running again after it (Reset connection asked again meanwhile, say).
+        if (released || !cleanSlate.claim()) return false
         // On the manager's scope, the caller only awaiting it: a Troubleshoot pane left mid-reset cancelled the reset's
         // own coroutine, so the session it ended never came back (the 13 Nov lifecycle review). release() still stops it.
-        return detached("Reset connection") { lifecycleMutex.withLock { withContext(Dispatchers.IO) { cleanSlate.run() } } }
+        return detached("Reset connection") {
+            runClaimedReset()
+            true
+        }
+    }
+
+    /** The claimed reset's sequence under the lifecycle lock, its claim let go however it ends. */
+    private suspend fun runClaimedReset() {
+        try {
+            lifecycleMutex.withLock { withContext(Dispatchers.IO) { cleanSlate.sequence() } }
+        } finally {
+            cleanSlate.release()
+        }
     }
 
     /**
@@ -3485,6 +3499,9 @@ class CarlinkManager(
 
     /** True while [cleanSlateReset] or [endForRebuild] is in flight — the UI keeps its spinner on this. */
     val resetInFlight: Boolean get() = cleanSlate.isInFlight || endingForRebuild
+
+    /** Reset connection is asked or runs, whoever asked it: Troubleshoot's rows follow it. */
+    val resetRunning: StateFlow<Boolean> get() = cleanSlate.inFlight
 
     private val cleanSlate =
         CleanSlateReset(
