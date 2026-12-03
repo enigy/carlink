@@ -119,7 +119,7 @@ class LoadingStepsTest {
         assertEquals(join, action(join))
         assertEquals(LoadingStep.ADAPTER, LoadingSteps.classify(join, false).step)
         assertEquals("The adapter refused this head unit's Wi-Fi key", action("The adapter refused this head unit's Wi-Fi key"))
-        val direct = "Android didn't let Carlink open the adapter — use the USB bridge app"
+        val direct = "Android didn't let Carlink open the adapter — replug it and allow USB access, or use the USB bridge"
         assertEquals(direct, action(direct))
         assertNull(action("Looking for the adapter on Wi-Fi..."))
         assertEquals(LoadingStep.ADAPTER, LoadingSteps.classify("Looking for the adapter on Wi-Fi...", false).step)

@@ -335,11 +335,14 @@ class CarlinkManager(
         private const val STARTING_PROJECTION_STATUS = WifiAttach.STARTING_LINE
 
         /**
-         * USB direct: Android said no, or never answered (the GM head unit). The bridge's own wording starts the first. Neither
-         * points to Wi-Fi: its first set-up needs USB, the very road refused here (README, "The first set-up needs USB").
+         * USB direct: Android said no, or no answer came within the wait (the prompt left open, or none shown). The bridge's
+         * own wording starts the first. The second gives the way back on USB first: a replug brings Android's prompt again (an
+         * OK to one still open connects too); then the bridge, the other way. LoadingSteps shows it by its start, "Android
+         * didn't let Carlink". The GM head unit does show this prompt (the owner's truck, 3 Dec 2026, Carlink 3.37).
+         * Neither points to Wi-Fi: its first set-up needs USB, the very road refused here (README, "The first set-up needs USB").
          */
         private const val USB_DIRECT_DENIED_STATUS = "USB permission denied — unplug and replug the adapter"
-        private const val USB_DIRECT_NO_ANSWER_STATUS = "Android didn't let Carlink open the adapter — use the USB bridge app"
+        private const val USB_DIRECT_NO_ANSWER_STATUS = "Android didn't let Carlink open the adapter — replug it and allow USB access, or use the USB bridge"
 
         /** Under the conversion's panels, and on its own once the driver has dismissed them. */
         private const val STOCK_ADAPTER_STATUS = "Adapter runs Carlinkit firmware — Carlink needs an OCBM adapter"
@@ -2032,7 +2035,7 @@ class CarlinkManager(
     /**
      * USB direct: the adapter from the USB list, Android's own permission (asked once per attach, as the bridge asks;
      * an answer that comes late still connects: [UsbPermissionWait.watch]), then the adapter opened in Carlink's process.
-     * Where Android refuses, or never answers (the GM head unit), it says so and what gets USB back ([directUsb]).
+     * Where Android refuses, or no answer comes within the wait, it says so and what gets USB back ([directUsb]).
      */
     private suspend fun acquireDirectTransport(): RawBulkTransport? {
         val dev = awaitAdapterListed()
@@ -2072,7 +2075,7 @@ class CarlinkManager(
                 handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
             }
             UsbPermissionWait.Outcome.PENDING -> {
-                // No answer: on the GM head unit no prompt ever shows. A late OK still connects, as on the bridge's path.
+                // No answer within the wait: the prompt left open, or none shown. A late OK still connects, as on the bridge's path.
                 directUsbState.value = DirectUsb.REFUSED
                 heldOff = HELD_USB_UNANSWERED
                 cancelReconnect()

@@ -39,10 +39,12 @@ private val TextColor = Color(0xFFDDE4E5) // the overlay's fixed light text colo
 /**
  * Shown on the connecting screen in place of the status words while the USB bridge
  * (android.car.usb.handler) isn't installed (Carlink2 [210]) and the connection chosen needs it ([com.carlink.link.BridgePanel]).
- * This says so, and offers the head unit's
+ * This says so, that the bridge is optional and what it adds, the way without it (Android's own prompt, asked again after
+ * a replug; the owner's truck, 3 Dec 2026: the GM head unit shows it), and offers the head unit's
  * built-in Files app to install it from a USB drive. MainActivity re-checks on resume, so the panel goes away once
- * the user comes back. It doesn't point to Wi-Fi: the Wi-Fi link's first set-up needs USB, the very road this panel is
- * about (README, "The first set-up needs USB").
+ * the user comes back. Wi-Fi comes only after that USB, never in its place: the Wi-Fi link's first set-up needs USB, the
+ * very road this panel is about (README, "The first set-up needs USB"). One text for every reason the panel shows (no
+ * adapter listed yet, Android refused or didn't answer, a stock adapter), so it names an OCBM adapter for the way without.
  */
 @Composable
 fun BridgeSetupPanel(onOpenFiles: () -> Boolean) {
@@ -50,8 +52,10 @@ fun BridgeSetupPanel(onOpenFiles: () -> Boolean) {
         SetupPanelSpec(
             title = "USB bridge not installed",
             body =
-                "Carlink needs its USB bridge to reach the adapter on a head unit that doesn't let it open USB itself, " +
-                    "to convert a stock adapter, and to show turn icons on the cluster. " +
+                "The USB bridge is optional: it adds turn icons on the cluster and HUD, and lets Carlink convert a stock " +
+                    "Carlinkit adapter. Without it, Carlink opens an OCBM adapter itself: allow USB access when Android asks " +
+                    "(unplug and replug the adapter to be asked again). Then you can set up the Wi-Fi link in Settings › " +
+                    "Adapter Config, and Carlink no longer uses USB.\n" +
                     "To install the bridge while parked:\n" +
                     "1. Copy the bridge APK to a USB drive ($BRIDGE_APK_LOCATION).\n" +
                     "2. Plug the drive into a free USB port.\n" +
