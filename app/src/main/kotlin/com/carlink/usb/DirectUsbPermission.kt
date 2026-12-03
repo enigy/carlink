@@ -13,12 +13,16 @@ import com.carlink.logging.logInfo
 import com.enigy.carlink2.bridge.BridgeContract
 
 /**
- * USB direct: Android's own USB permission prompt, asked by Carlink itself, for head units where it works (the owner,
- * 24 Nov). The bridge's rules ([UsbPermissionWait.Port], bridge PermissionPrompt): one prompt per device instance, and
- * a denial sticks until the adapter re-enumerates (a new /dev/bus/usb path), so Deny never starts a prompt loop.
+ * USB direct: Android's own USB permission prompt, asked by Carlink itself (the owner, 24 Nov). The bridge's rules
+ * ([UsbPermissionWait.Port], bridge PermissionPrompt): one prompt per device instance, and a denial sticks until the
+ * adapter re-enumerates (a new /dev/bus/usb path), so Deny never starts a prompt loop.
  *
- * On the GM head unit the system's USB handler package is missing (docs/ANDROID_AND_AAOS.md): the prompt may never show
- * and nothing answers, which [UsbPermissionWait] reads as still pending; Carlink then says so and points to Wi-Fi.
+ * The GM head unit shows this prompt, and an OK opens the adapter (the owner's truck, 3 Dec 2026, Carlink 3.37: the first
+ * USB direct start asked, the driver allowed it, and the Wi-Fi link was set up over that session). Its missing USB handler
+ * package (docs/ANDROID_AND_AAOS.md) costs the grant Android would give by itself at attach, not this prompt. Android
+ * keeps an OK for that device instance only, so it may ask again after a replug or an adapter restart. A prompt with no
+ * answer within the wait [UsbPermissionWait] reads as still pending; Carlink then says so, with a replug first and the
+ * bridge as the other way. Not to Wi-Fi: its first set-up needs this USB.
  */
 class DirectUsbPermission(
     context: Context,

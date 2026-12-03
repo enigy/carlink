@@ -11,7 +11,7 @@ enum class DirectUsb {
     /** Android gave Carlink the adapter. */
     GRANTED,
 
-    /** Android said no, or never answered (the GM head unit). */
+    /** Android said no, or no answer came within the wait (the prompt left open, or none shown). */
     REFUSED,
 
     /** A stock Carlinkit adapter, or the stick a stock one shares: its conversion goes through the bridge only. */
