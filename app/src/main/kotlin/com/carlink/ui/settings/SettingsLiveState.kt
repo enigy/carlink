@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
@@ -22,10 +23,14 @@ import com.carlink.CarlinkManager
 import com.carlink.cluster.ClusterNavigation
 import com.carlink.logging.DriveLog
 import com.carlink.logging.VerboseLogging
+import com.carlink.usb.CarlinkBridge
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The merged settings screen's categories, in list order. */
+/**
+ * The merged settings screen's categories, in list order (owner, 24 Nov): Adapter and Bridge Config side by side,
+ * then About, and Troubleshoot last.
+ */
 enum class SettingsCategory(
     val title: String,
     val icon: ImageVector,
@@ -34,12 +39,28 @@ enum class SettingsCategory(
     DISPLAY("Display", Icons.Default.DesktopWindows),
     CLUSTER("Cluster & HUD", Icons.Default.Navigation),
     CALLS("Calls", Icons.Default.Mic),
-
-    /** Listed only while other apps' access is on (bridge API 6; Adapter and about › USB bridge). */
-    BRIDGE("Bridge Configuration", Icons.Default.Usb),
     VEHICLE("Vehicle", Icons.Default.DirectionsCar),
+    ADAPTER("Adapter Config", Icons.Default.Memory),
+
+    /**
+     * Listed only while other apps' access is on (bridge API 6; Adapter Config › USB bridge). Under Adapter Config, not above it: the
+     * switch that lists it is in Adapter Config, so turning it on adds a row below the one open, and the rows above stay put.
+     */
+    BRIDGE("Bridge Config", Icons.Default.Usb),
+    ABOUT("About", Icons.Default.Info),
     TROUBLESHOOT("Troubleshoot", Icons.Default.Build),
-    ADAPTER("Adapter and about", Icons.Default.Memory),
+    ;
+
+    companion object {
+        /** The list as Settings shows it: Bridge Config only while other apps' access is on ([bridgeOn]). */
+        fun listed(bridgeOn: Boolean): List<SettingsCategory> = entries.filter { it != BRIDGE || bridgeOn }
+
+        /** The pane to keep open: [selected], or Adapter once Bridge Config is no longer listed. */
+        fun fallback(
+            selected: SettingsCategory,
+            bridgeOn: Boolean,
+        ): SettingsCategory = if (selected == BRIDGE && !bridgeOn) ADAPTER else selected
+    }
 }
 
 /**
@@ -90,6 +111,31 @@ internal class SettingsLiveState(
      */
     var parked by mutableStateOf(false)
 
+    /** The live session's adapter takes the Wi-Fi link (CAP_WIFI_LINK); null with no session to ask. */
+    var wifiLinkSupported by mutableStateOf<Boolean?>(null)
+
+    /** The live session's adapter lists the Wi-Fi networks it hears, for the hotspot picker; null with no session to ask. */
+    var hotspotScanSupported by mutableStateOf<Boolean?>(null)
+
+    /** A phone call is on ([CarlinkManager.phoneCallActive]): the hotspot picker's scan anyway, which restarts a phone's CarPlay, waits. */
+    var callActive by mutableStateOf(false)
+
+    /**
+     * A phone is in CarPlay on the adapter ([CarlinkManager.phoneInCarPlay]): the hotspot picker's Refresh says scanning
+     * anyway restarts CarPlay, and with none that nothing is interrupted. True until the first poll: saying CarPlay restarts
+     * is the safe side.
+     */
+    var phoneInCarPlay by mutableStateOf(true)
+
+    /** The USB bridge is installed: with Wi-Fi it is optional, and without it the cluster gets no turn icons. */
+    var bridgeInstalled by mutableStateOf(true)
+
+    /**
+     * Wi-Fi chosen and set up, and the head unit off the link's network ([CarlinkManager.headUnitOffLink]): what gets Wi-Fi
+     * back for a session on USB starts with joining it.
+     */
+    var headUnitOffLink by mutableStateOf(false)
+
     val connectedPhone: ConnectedPhone? get() = SettingsModel.connectedPhone(phone, devices)
 }
 
@@ -135,6 +181,12 @@ internal fun rememberSettingsLiveState(
             live.canForget = carlinkManager.canForget
             live.driving = carlinkManager.isDriving
             live.parked = carlinkManager.isParked
+            live.wifiLinkSupported = carlinkManager.wifiLinkSupported
+            live.hotspotScanSupported = carlinkManager.hotspotScanSupported
+            live.callActive = carlinkManager.phoneCallActive
+            live.phoneInCarPlay = carlinkManager.phoneInCarPlay
+            live.bridgeInstalled = CarlinkBridge.isInstalled(context)
+            live.headUnitOffLink = carlinkManager.headUnitOffLink
             val install = carlinkManager.oneFileInstall.install.value
             live.box =
                 BoxSnapshot(

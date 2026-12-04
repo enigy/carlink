@@ -1,6 +1,7 @@
 package com.carlink.ui.settings
 
 import com.carlink.CarlinkManager
+import com.carlink.link.SessionRoute
 import com.carlink.ocbm.Ocbm
 import com.carlink.protocol.PhoneType
 
@@ -26,7 +27,7 @@ data class ConnectedPhone(
     val device: CarlinkManager.DeviceInfo?,
 )
 
-/** The box's own status (CT_PROJ_MODE + CT_BOX_HEALTH) as the Adapter pane shows it. */
+/** The box's own status (CT_PROJ_MODE + CT_BOX_HEALTH) as About's adapter card shows it, and Adapter Config's line in the list. */
 data class BoxSnapshot(
     val adapterConnected: Boolean = false,
     val projectionMode: Byte = Ocbm.PM_NONE,
@@ -127,15 +128,21 @@ object SettingsModel {
             else -> "Fixes and logs · Recording drive log"
         }
 
+    /**
+     * Adapter Config's line in the list: the road the session uses (the pane's Adapter connection), or, when the adapter's
+     * health isn't all there, a pointer to its status card, which is About's since 28 Nov. [session]: the live session's
+     * road, null before the adapter's CT_HELLO_ACK and with no session; no road is claimed without one.
+     */
     fun adapterSummary(
         adapterName: String,
         box: BoxSnapshot,
+        session: SessionRoute? = null,
     ): String =
         when {
             !box.adapterConnected -> "$adapterName · not connected"
-            !box.healthKnown -> "$adapterName · connected"
-            coreHealthy(box) -> "$adapterName · all systems OK"
-            else -> "$adapterName · check status"
+            box.healthKnown && !coreHealthy(box) -> "$adapterName · ${RouteText.CHECK_STATUS_IN_ABOUT}"
+            session != null -> "$adapterName · ${RouteText.summaryWords(session)}"
+            else -> "$adapterName · connected"
         }
 
     fun coreHealthy(box: BoxSnapshot): Boolean {

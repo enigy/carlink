@@ -110,6 +110,9 @@ class WakeStarts(
      */
     val awaitingAttach: Boolean get() = attachWaits.get() > 0
 
+    /** A wake's connect, or a start queued behind what holds the lock, is under way: the connect watch leaves it be ([ConnectWatch]). */
+    val waking: Boolean get() = job?.isActive == true
+
     /** A start got no reply to HELLO within [helloMs]: the wake's short wait says so in its line. */
     fun helloMissed(helloMs: Long) {
         if (helloMs < OcbmClient.HELLO_TIMEOUT_MS) path = WakePath.HELLO_MISSED

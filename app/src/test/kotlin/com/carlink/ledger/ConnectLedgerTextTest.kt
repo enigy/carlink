@@ -5,6 +5,7 @@ import com.carlink.ledger.ConnectRecord.Kind
 import com.carlink.ledger.ConnectRecord.Outcome
 import com.carlink.logging.LogRedactor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
 
@@ -42,6 +43,46 @@ class ConnectLedgerTextTest {
     }
 
     @Test
+    fun `a USB prompt and an app start's process come after the timeline, only when the record has them`() {
+        val before = ConnectLedgerText.line(wake, utc)
+
+        fun added(r: ConnectRecord) = ConnectLedgerText.line(r, utc).removePrefix(before)
+        assertEquals(
+            "what reads the line as it was still finds its parts",
+            " | USB prompt +1200 ms: allowed +4800 ms",
+            added(wake.copy(usbPromptMs = 1_200, usbPrompt = ConnectRecord.UsbPrompt.ALLOWED, usbPromptEndMs = 4_800)),
+        )
+        val unanswered = wake.copy(usbPromptMs = 2_000, usbPrompt = ConnectRecord.UsbPrompt.NO_ANSWER, usbPromptEndMs = 32_000)
+        assertEquals(" | USB prompt +2000 ms: no answer by +32000 ms", added(unanswered))
+        assertEquals(" | USB prompt +2000 ms: still up when the connect ended", added(wake.copy(usbPromptMs = 2_000)))
+        val left = wake.copy(usbPromptMs = 900, usbPrompt = ConnectRecord.UsbPrompt.GONE, usbPromptEndMs = 1_400)
+        assertEquals(" | USB prompt +900 ms: the adapter left +1400 ms", added(left))
+        val appStart = wake.copy(kind = Kind.APP_START, suspendedMs = null, processUptimeMs = 412_345, lastExit = LastExit("low_memory", "remove task"))
+        assertTrue(
+            ConnectLedgerText.line(appStart, utc),
+            ConnectLedgerText.line(appStart, utc).endsWith(
+                "| [timeline] v1 a=1 b=- | head unit up 412.3 s at the process start, previous process ended: low_memory (remove task)",
+            ),
+        )
+        assertTrue(ConnectLedgerText.line(appStart.copy(lastExit = null), utc).endsWith(" | head unit up 412.3 s at the process start"))
+        assertTrue(ConnectLedgerText.line(appStart.copy(lastExit = LastExit("crash")), utc).endsWith("previous process ended: crash"))
+    }
+
+    @Test
+    fun `a wake's sleep is said only when known, and an old record's 0 is unknown`() {
+        fun asleep(r: ConnectRecord) = ConnectLedgerText.line(r, utc).split(" | ")[2].substringAfter("screen in front +214 ms")
+        assertEquals(", suspended 412300 ms while off", asleep(wake.copy(suspendBy = ConnectRecord.SuspendBy.ELAPSED)))
+        assertEquals(", suspended 412300 ms while off (wall clock)", asleep(wake.copy(suspendBy = ConnectRecord.SuspendBy.WALL_CLOCK)))
+        assertEquals(", not suspended", asleep(wake.copy(suspendedMs = 0, suspendBy = ConnectRecord.SuspendBy.ELAPSED)))
+        assertEquals(", not suspended", asleep(wake.copy(suspendedMs = 0, suspendBy = ConnectRecord.SuspendBy.WALL_CLOCK)))
+        assertEquals(", suspend unknown", asleep(wake.copy(suspendedMs = null, suspendBy = ConnectRecord.SuspendBy.UNKNOWN)))
+        assertEquals("kept before 29 Nov: its 0 can't be told from a sleep no clock saw", ", suspend unknown", asleep(wake.copy(suspendedMs = 0)))
+        assertEquals("kept before 29 Nov: a sleep elapsedRealtime counted still reads", ", suspended 412300 ms while off", asleep(wake))
+        assertEquals("a wake whose display off Carlink never saw", "", asleep(wake.copy(suspendedMs = null)))
+        assertEquals("not a wake's", "", asleep(wake.copy(kind = Kind.RECONNECT, suspendBy = ConnectRecord.SuspendBy.UNKNOWN)))
+    }
+
+    @Test
     fun `a picture's video in and decoder ready follow SUBSCRIBE, each only when the record has it`() {
         val measured = wake.copy(videoInMs = 3_190, decoderReadyMs = 905)
         assertEquals(
@@ -62,7 +103,17 @@ class ConnectLedgerTextTest {
 
     @Test
     fun `steps that never came are dashes, and each ending says why`() {
-        val off = ConnectRecord(at, Kind.WAKE_NOT_LISTED, Outcome.ENDED_EARLY, endMs = 2_100, endReason = EndReason.DISPLAY_OFF, starts = 1, suspendedMs = 0)
+        val off =
+            ConnectRecord(
+                at,
+                Kind.WAKE_NOT_LISTED,
+                Outcome.ENDED_EARLY,
+                endMs = 2_100,
+                endReason = EndReason.DISPLAY_OFF,
+                starts = 1,
+                suspendedMs = 0,
+                suspendBy = ConnectRecord.SuspendBy.ELAPSED,
+            )
         assertEquals(
             "2026-11-16 07:42:13 wake, adapter not listed: ended early, the display off again, +2100 ms | SUBSCRIBE -, picture -, STREAMING - | " +
                 "1 start, screen not in front, not suspended | no adapter line | no timeline",
@@ -74,7 +125,18 @@ class ConnectLedgerTextTest {
                 "1 start, screen in front from the origin | no adapter line | no timeline",
             ConnectLedgerText.line(noPhone, utc),
         )
-        val away = ConnectRecord(at, Kind.WAKE_LISTED, Outcome.NOT_IN_FRONT, endMs = ConnectTimer.WINDOW_MS, subscribeMs = 600, streamingMs = 4_000, starts = 1, suspendedMs = 0)
+        val away =
+            ConnectRecord(
+                at,
+                Kind.WAKE_LISTED,
+                Outcome.NOT_IN_FRONT,
+                endMs = ConnectTimer.WINDOW_MS,
+                subscribeMs = 600,
+                streamingMs = 4_000,
+                starts = 1,
+                suspendedMs = 0,
+                suspendBy = ConnectRecord.SuspendBy.ELAPSED,
+            )
         assertEquals(
             "2026-11-16 07:42:13 wake, adapter listed: no picture within 120 s: Carlink's screen was not in front | SUBSCRIBE +600 ms, " +
                 "picture -, STREAMING +4000 ms | 1 start, screen not in front, not suspended | no adapter line | no timeline",

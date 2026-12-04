@@ -54,6 +54,14 @@ guard different resources and neither substitutes for the other.
 
 ## GM AAOS USB permission handler
 
+> **Where this stands (3 Dec 2026).** The analysis below (August 2026) is kept as written. What it found broken on the GM
+> head unit is the *implicit* grant: the fixed-handler path, the "always allow" checkbox, a grant that outlives an
+> enumeration. Android's own prompt, asked by the app itself with `UsbManager.requestPermission()`, still comes, and an
+> OK opens the adapter for that enumeration: the control in the August vehicle test below showed the prompt, and the
+> owner's truck on 3 Dec 2026 showed the OK carrying a session and the Wi-Fi link's first set-up
+> ([The 3 Dec 2026 vehicle test](#the-3-dec-2026-vehicle-test-usb-direct-then-wi-fi)). Carlink uses both ways: the
+> optional sideloaded bridge (the squat below) for a silent grant on every attach, and USB direct, its own ask
+> (`usb/DirectUsbPermission.kt`), without the bridge.
 
 ### The symptom
 
@@ -68,6 +76,30 @@ framework classes decompiled and confirmed **byte-equivalent to stock AOSP 12** 
 Java). Full write-up and file/line citations are in the resources repo,
 `gminfo_resources/analysis/platform_faq.md` §2 (+ the 2026-08-17 corrections). This doc is the
 CCPA-project-facing summary and the action item.
+
+### The 3 Dec 2026 vehicle test: USB direct, then Wi-Fi
+
+The owner's truck (GM Info 3.7 head unit), Carlink 3.37, **Adapter connection** on **USB direct**, so Carlink asked
+Android for the adapter itself (`UsbManager.requestPermission()`, `usb/DirectUsbPermission.kt`), as an ordinary
+third-party app:
+
+- Android showed its USB permission prompt at the first USB direct connection, and with the OK Carlink opened the
+  adapter: the session ran over USB direct.
+- Over that session the Wi-Fi link was set up, and Carlink then reached the adapter over Wi-Fi, with no USB.
+- Android did not ask again. With the Wi-Fi link set up, Carlink no longer uses USB direct (it tries Wi-Fi, then the
+  bridge only where one is installed: `link/ConnectOrder.kt`), so nothing asked Android for the adapter again.
+
+**What it shows.** On the owner's GM head unit a third-party app's own ask brings Android's prompt, and an OK is enough
+to open the adapter and carry a whole session, so a driver without the bridge can do the Wi-Fi link's first set-up over
+USB direct. It agrees with the symptom above (a prompt on every connect, not no prompt) and with the control in the
+August test below (without the squat, the OCBM app's attach brought the ordinary prompt).
+
+**What it doesn't show.** That an OK outlives a replug, an adapter restart or a head-unit restart: nothing here
+contradicts the analysis below (grants kept in memory per `/dev/bus/usb` path, the "always" checkbox never sticking),
+and Carlink did not go back to USB direct to try it. Nor how the prompt behaves on another vehicle or head-unit build.
+One test, on one vehicle. So without the bridge, Android can be expected to ask again whenever Carlink opens the adapter
+over USB with no OK held for it: before the Wi-Fi link is set up, after it is removed, with a link key the head unit
+can no longer read, or with USB chosen (Carlink's README, "When Android asks again").
 
 ### Root cause — a dangling resource, not a missing app
 
@@ -112,6 +144,9 @@ break native projection or storage, because:
 So the only thing that dead-ends is **exactly our case**: a sideloaded third-party app claiming a
 host-mode vendor device (`0x1314:0x2d00`) with no kernel driver and no privileged system claimant. It is
 also why GM never noticed — everything GM ships is privileged and routes around the broken handler.
+What dead-ends is the grant with no prompt: the app's own `requestPermission()` still brings Android's
+prompt, and an OK opens the device for that enumeration (the control below; the 3 Dec 2026 vehicle test,
+above).
 
 **Log-confirmed unique (POTATO capture, 2026-08-17).** A sweep of ~4.9 GB of real `adb logcat` from this
 unit (43 boots, `/Volumes/POTATO/logcat`) found `Default USB handling package (android.car.usb.handler)

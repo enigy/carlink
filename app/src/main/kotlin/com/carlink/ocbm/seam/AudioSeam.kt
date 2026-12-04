@@ -46,11 +46,19 @@ import java.util.concurrent.atomic.AtomicLong
  * PCM in the tag is ALWAYS little-endian, on both lanes. The AirPlay PCM downlink (wired CarPlay,
  * `SEAM_PKT`, codec 0 — media AND voice) is big-endian on the wire and is byte-swapped here before
  * tagging.
+ *
+ * ## After a Wi-Fi link stall
+ *
+ * The audio the adapter queued while the link held its bytes back arrives in one burst; played as it comes it would leave
+ * every stream as far behind live as the stall was long. [linkStalled] (the Wi-Fi link's word) arms [AudioCatchUp], which
+ * judges each `SEAM_PKT` by its RTP timestamp, before it is decrypted, and skips what is stale until the stream is live.
  */
 class AudioSeam(
     private val mediaPipe: SeamPipe,
     private val voicePipe: SeamPipe,
     private val log: ProbeLog.Logger,
+    /** When a packet arrives, in ms on a monotonic clock: what the catch-up after a link stall reads; tests pass their own. */
+    private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
     companion object {
         /** Generous vs any real RTP packet; a larger declared length is a desync, not a jumbo packet. */
@@ -64,6 +72,15 @@ class AudioSeam(
          * an unknown marker is junk and byte-resyncs instead.
          */
         private const val MAX_UNKNOWN_MESSAGE = 1 shl 16
+
+        private const val NANOS_PER_MS = 1_000_000L
+
+        /** The RTP header's length and its version bits (2), as the first byte carries them: `V=2` in the top two bits. */
+        private const val RTP_HEADER = 12
+        private const val RTP_VERSION_MASK = 0xC0
+        private const val RTP_V2 = 0x80
+        private const val RTP_TS_OFFSET = 4
+        private const val NAV_MIN_RATE = 44_100
     }
 
     class Format(
@@ -92,6 +109,21 @@ class AudioSeam(
 
     private val keys = HashMap<Long, ByteArray>()
     private val formats = HashMap<Long, Format>()
+
+    /** Skips the audio a Wi-Fi link stall left behind live; one log line per catch-up. */
+    private val catchUp = AudioCatchUp { log.i(it) }
+
+    /** Link stalls heard; catch-ups after them that skipped audio, and the packets they skipped unplayed. */
+    val linkStalls: Long get() = catchUp.stalls
+    val catchUps: Long get() = catchUp.catchUps
+    val skippedStale: Long get() = catchUp.skippedPackets
+
+    /**
+     * The Wi-Fi link was silent for [silenceMs] and is bringing bytes again: the audio the adapter queued meanwhile follows.
+     * Called on the read thread before those bytes are fed.
+     */
+    @Synchronized
+    fun linkStalled(silenceMs: Long) = catchUp.stall(silenceMs, nowMs())
 
     private val media = Buf()
     private val voice = Buf()
@@ -389,6 +421,7 @@ class AudioSeam(
             unkeyed.incrementAndGet()
             return
         }
+        if (!live(scid, b, off + 9, len - 9)) return
         val pkt = b.copyOfRange(off + 9, off + len)
         val au = SeamCrypto.openAudio(key, pkt)
         if (au == null) {
@@ -399,6 +432,32 @@ class AudioSeam(
         decryptOk.incrementAndGet()
         route(scid, Au(au, 0, au.size))
     }
+
+    /**
+     * The catch-up's word on one RTP packet (at [at], [len] bytes in [b]), read from its clear header before any decrypt:
+     * false when a link stall left it behind live. A packet before its stream's `SEAM_FORMAT`, or one that is not RTP v2,
+     * is not judged.
+     */
+    private fun live(
+        scid: Long,
+        b: ByteArray,
+        at: Int,
+        len: Int,
+    ): Boolean {
+        val f = formats[scid] ?: return true
+        if (len < RTP_HEADER || (b[at].toInt() and RTP_VERSION_MASK) != RTP_V2) return true
+        return catchUp.admit(scid, be32(b, at + RTP_TS_OFFSET), f.rate, nowMs(), streamName(f))
+    }
+
+    /** The stream's purpose for the catch-up's line, as the players route it (`default` is Siri at 16 kHz, nav at 48 kHz stereo). */
+    private fun streamName(f: Format): String =
+        when (f.atype) {
+            SeamCrypto.ATYPE_MEDIA, SeamCrypto.ATYPE_COMPATIBILITY -> "media"
+            SeamCrypto.ATYPE_TELEPHONY -> "call"
+            SeamCrypto.ATYPE_SPEECH_RECOGNITION -> "siri"
+            SeamCrypto.ATYPE_ALERT -> "alert"
+            else -> if (f.rate >= NAV_MIN_RATE && f.channels >= 2) "nav" else "siri"
+        }
 
     private fun codecName(c: Int) =
         when (c) {

@@ -1,11 +1,15 @@
 package com.carlink.usb
 
+import com.carlink.logging.LogTrail
 import com.enigy.carlink2.bridge.BridgeContract
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,8 +24,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The USB permission prompt from the first ask to its answer: one owner of the prompt flag, and a late OK picked up. */
 @RunWith(RobolectricTestRunner::class)
 class UsbPermissionWaitTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** The scope's own job: its children are the watches [wait] has started and that haven't ended yet. */
+    private val watches = SupervisorJob()
+    private val scope = CoroutineScope(watches + Dispatchers.IO)
     private val flag = CopyOnWriteArrayList<Boolean>()
+    private val events = CopyOnWriteArrayList<UsbPermissionWait.Event>()
     private val wait =
         UsbPermissionWait(
             scope,
@@ -34,6 +41,7 @@ class UsbPermissionWaitTest {
                 slowPollMs = 50,
                 now = System::currentTimeMillis,
             ),
+            events = { e, _ -> events += e },
         ) { flag += it }
 
     @After
@@ -43,13 +51,22 @@ class UsbPermissionWaitTest {
         @Volatile var granted = false
 
         @Volatile var result = BridgeContract.PERMISSION_PENDING
+
+        /** From this ask on (the first is the prompt's), [later] is the answer: the adapter leaving, or a refusal. */
+        @Volatile var laterFromAsk = Int.MAX_VALUE
+
+        @Volatile var later = BridgeContract.PERMISSION_PENDING
         val asks = AtomicInteger()
 
         override fun hasPermission(): Boolean = granted
 
         override fun requestPermission(): Int {
-            asks.incrementAndGet()
-            return if (granted) BridgeContract.PERMISSION_GRANTED else result
+            val n = asks.incrementAndGet()
+            return when {
+                granted -> BridgeContract.PERMISSION_GRANTED
+                n >= laterFromAsk -> later
+                else -> result
+            }
         }
     }
 
@@ -67,6 +84,117 @@ class UsbPermissionWaitTest {
             val port = Port().apply { result = BridgeContract.PERMISSION_DENIED }
             assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev"))
             assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `an adapter gone before the ask is no prompt and no denial`() =
+        runBlocking {
+            // 29 Nov, 19:06:54: the bridge answered NO_DEVICE, and Carlink showed "Allow USB access" and then "denied".
+            val port = Port().apply { result = BridgeContract.PERMISSION_NO_DEVICE }
+            var prompted = false
+            assertEquals(UsbPermissionWait.Outcome.GONE, wait.await(port, "dev") { prompted = true })
+            assertTrue("no prompt flag for a prompt that never showed", flag.isEmpty())
+            assertFalse("no \"allow\" line either", prompted)
+            assertEquals(1, port.asks.get())
+        }
+
+    @Test
+    fun `an adapter that leaves while its prompt is up is gone, not denied, and the flag goes`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_NO_DEVICE
+                }
+            assertEquals(UsbPermissionWait.Outcome.GONE, wait.await(port, "dev"))
+            assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `a refusal while the prompt is up still reads as a denial`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev"))
+            assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `a watched prompt whose adapter leaves ends with no late OK and lets the flag go`() =
+        runBlocking {
+            val port = Port()
+            val grants = AtomicInteger()
+            assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "dev"))
+            wait.watch(port, "dev", stillWanted = { true }) { grants.incrementAndGet() }
+            port.result = BridgeContract.PERMISSION_NO_DEVICE
+            watchesEnded()
+            assertFalse(wait.watching)
+            assertEquals(0, grants.get())
+            assertEquals(false, flag.last())
+        }
+
+    /** This test's lines in the app's own trail, the level letter kept ("W" for WARN). */
+    private fun trail(name: String): List<String> = LogTrail.snapshot().lines().filter { " $name " in it || it.endsWith(" $name") }
+
+    @Test
+    fun `a prompt's ask and its answer are WARN lines, the answer timed from the ask`() =
+        runBlocking {
+            val port =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            assertEquals(UsbPermissionWait.Outcome.CLOSED, wait.await(port, "dev-b1"))
+            val lines = trail("dev-b1")
+            assertTrue(lines.toString(), lines.any { " W [USB] [BRIDGE] USB permission for dev-b1 asked (prompt result 1): waiting up to 0 s" in it })
+            assertTrue(lines.toString(), lines.any { Regex(" W \\[USB] \\[BRIDGE] USB prompt for dev-b1 answered: refused after \\d+ ms$").containsMatchIn(it) })
+        }
+
+    @Test
+    fun `no answer within the wait and a late OK are WARN lines too, and USB direct's say so`() =
+        runBlocking {
+            val port = Port()
+            assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "dev-b2", "[USB_DIRECT]"))
+            val grants = AtomicInteger()
+            wait.watch(port, "dev-b2", stillWanted = { true }, label = "[USB_DIRECT]") { grants.incrementAndGet() }
+            port.granted = true
+            waitUntil { grants.get() == 1 }
+            val lines = trail("dev-b2")
+            assertTrue(lines.toString(), lines.any { " W [USB] [USB_DIRECT] no answer to the USB prompt for dev-b2 within" in it })
+            assertTrue(
+                lines.toString(),
+                lines.any { Regex(" W \\[USB] \\[USB_DIRECT] USB prompt for dev-b2 answered late: allowed after \\d+ ms, connecting$").containsMatchIn(it) },
+            )
+            assertFalse("Android's own prompt isn't the bridge's", lines.any { "[BRIDGE]" in it })
+        }
+
+    @Test
+    fun `each prompt's ask and end go to the ledger as they come, and a device gone before the ask is no prompt`() =
+        runBlocking {
+            val refused =
+                Port().apply {
+                    laterFromAsk = 2
+                    later = BridgeContract.PERMISSION_DENIED
+                }
+            wait.await(refused, "dev-e1")
+            assertEquals(listOf(UsbPermissionWait.Event.ASKED, UsbPermissionWait.Event.REFUSED), events.toList())
+            events.clear()
+            wait.await(Port().apply { result = BridgeContract.PERMISSION_NO_DEVICE }, "dev-e2")
+            assertTrue("no prompt showed", events.isEmpty())
+            val late = Port()
+            wait.await(late, "dev-e3")
+            // The ledger as the late OK's own connect starts: the late event comes before onGrant, and `watching` goes false
+            // before either, so waiting for !watching read the ledger in between (1 Dec: one CI run in three).
+            val atGrant = CompletableDeferred<List<UsbPermissionWait.Event>>()
+            wait.watch(late, "dev-e3", stillWanted = { true }) { atGrant.complete(events.toList()) }
+            late.granted = true
+            assertEquals(
+                listOf(UsbPermissionWait.Event.ASKED, UsbPermissionWait.Event.NO_ANSWER, UsbPermissionWait.Event.LATE_ALLOWED),
+                withTimeout(WAIT_MS) { atGrant.await() },
+            )
         }
 
     @Test
@@ -138,11 +266,13 @@ class UsbPermissionWaitTest {
             val first = Port()
             val second = Port()
             wait.watch(first, "old", stillWanted = { true }) {}
+            val firstWatch = watches.children.single()
             wait.watch(second, "new", stillWanted = { true }) {}
-            Thread.sleep(150) // the first watch's cancellation has run its end by now
+            // Cancelled by the second: once it has ended, its end has run.
+            withTimeout(WAIT_MS) { firstWatch.join() }
             assertFalse("the flag stays up for the new watch", false in flag)
             second.result = BridgeContract.PERMISSION_NO_DEVICE
-            waitUntil { !wait.watching }
+            watchesEnded()
             assertEquals(false, flag.last())
         }
 
@@ -155,8 +285,14 @@ class UsbPermissionWaitTest {
             assertEquals(listOf(true, false), flag.toList())
         }
 
+    /**
+     * Every watch [wait] started has run to its end, and with it all its end does: the flag let go, the ledger's event, a late
+     * OK's onGrant. `!wait.watching` is no sign of that: it comes first, before any of them (UsbPermissionWait.ended).
+     */
+    private suspend fun watchesEnded() = withTimeout(WAIT_MS) { watches.children.toList().joinAll() }
+
     private fun waitUntil(
-        timeoutMs: Long = 2_000,
+        timeoutMs: Long = WAIT_MS,
         done: () -> Boolean,
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -166,3 +302,6 @@ class UsbPermissionWaitTest {
         }
     }
 }
+
+/** The longest any wait here takes before the test fails: what it waits for comes within tens of milliseconds. */
+private const val WAIT_MS = 2_000L

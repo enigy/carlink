@@ -20,6 +20,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Required by connectedDevice foreground service type on Android 14+ -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- The Wi-Fi link (link/WifiBoxFinder): which Wi-Fi networks the head unit is on, and the one that reaches the
+         adapter's address, so its socket is bound there and not to the head unit's own modem. A normal permission. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- M3, the adapter's set-up network (link/SetupNetworkPort): Android's request to join it (WifiNetworkSpecifier).
+         A normal permission. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- The same: the set-up network's name, read before anything is sent to it (Android gives it only with fine
+         location granted and location on; otherwise the driver checks it on screen). A normal permission. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Carlink cluster/HUD navigation (from Carlink2): the Templates Host route. Both are normal
@@ -50,6 +59,12 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Optional Features -->
+    <!-- USB (direct): Carlink opens the adapter itself where Android lets it (link/ConnectOrder). Not required, so
+         Play still offers the app to a head unit without USB host mode; no attach filter, so Android never offers the
+         adapter to Carlink at attach (on the GM head unit the bridge takes every attach, as before). -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />

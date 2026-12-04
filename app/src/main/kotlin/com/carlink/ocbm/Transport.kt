@@ -40,6 +40,24 @@ interface RawBulkTransport {
 
     /** One line of the transport's own counters for a stall report ([OcbmClient.stallSnapshot]); never blocks. */
     fun diagnostics(): String = ""
+
+    /**
+     * Once the link has died by itself (when the dead handler fires): which side ended it and why, for the session's error
+     * line ([OcbmClient.onLinkDead]). Null where a transport can't say; the client then says "read loop died", as before.
+     */
+    val howItEnded: String? get() = null
+
+    /**
+     * Called on the read thread, before the bytes that end it are handed on, when the link brings bytes again after holding
+     * them back for longer than it ever does in ordinary running (`silenceMs`): what the box queued meanwhile follows in a
+     * burst ([OcbmAvLanes.onLinkStall]). Only a transport that can tell a stall keeps one: the Wi-Fi link, whose box sends
+     * a record each second at least. USB's transports never call it.
+     */
+    var stallHandler: ((silenceMs: Long) -> Unit)?
+        get() = null
+        set(ignored) {
+            // Nothing to tell: this transport cannot tell a stall from a quiet box.
+        }
 }
 
 /**
@@ -78,8 +96,21 @@ class FakeTransport : RawBulkTransport {
         if (running) handler?.invoke(data, data.size)
     }
 
-    /** Simulate the read loop dying, so teardown paths are testable without hardware. */
-    fun killLink() {
+    /** What [howItEnded] says once [killLink] has run with one. */
+    @Volatile private var end: String? = null
+
+    override val howItEnded: String? get() = end
+
+    @Volatile override var stallHandler: ((silenceMs: Long) -> Unit)? = null
+
+    /** Simulate the link bringing bytes again after holding them back [silenceMs], as the Wi-Fi link tells it. */
+    fun stall(silenceMs: Long) {
+        if (running) stallHandler?.invoke(silenceMs)
+    }
+
+    /** Simulate the read loop dying, so teardown paths are testable without hardware; [why] is the transport's own reason, if any. */
+    fun killLink(why: String? = null) {
+        end = why
         running = false
         dead?.invoke()
     }

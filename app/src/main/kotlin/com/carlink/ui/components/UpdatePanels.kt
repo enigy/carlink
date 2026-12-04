@@ -89,15 +89,18 @@ internal fun updateLine(
         UpdatePhase.Idle -> offerLine(offer)
     }
 
-/** The offer's line: its notes, or why it can't go in place. */
-private fun offerLine(offer: UpdateOffer): String? =
-    when (offer) {
-        is UpdateOffer.InPlace -> offer.pkg.notes.ifEmpty { null }
-        is UpdateOffer.FinishFirst -> "${offer.why} Finishing the install makes the room."
-        is UpdateOffer.AfterThisDrive -> "Update it after this drive: the adapter finishes its install when the drive ends."
-        is UpdateOffer.CannotTake -> offer.why
-        UpdateOffer.None -> null
-    }
+/** The offer's line: where a step of more than one stands ([UpdateStep.line]), then its notes, or why it can't go in place. */
+private fun offerLine(offer: UpdateOffer): String? {
+    val line =
+        when (offer) {
+            is UpdateOffer.InPlace -> offer.pkg.notes.ifEmpty { null }
+            is UpdateOffer.FinishFirst -> "${offer.why} Finishing the install makes the room."
+            is UpdateOffer.AfterThisDrive -> "Update it after this drive: the adapter finishes its install when the drive ends."
+            is UpdateOffer.CannotTake -> offer.why
+            UpdateOffer.None -> null
+        }
+    return listOfNotNull(offer.pkg?.let { offer.step?.line(it) }, line).joinToString(" ").ifEmpty { null }
+}
 
 /** "Update the adapter to OCBM 1.1.0?": what the driver loses meanwhile, and what happens if it fails. */
 @Composable
@@ -108,10 +111,11 @@ internal fun UpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val notes = if (offer.pkg.notes.isEmpty()) "" else "${offer.pkg.notes}\n\n"
+    val step = offer.step?.let { "${it.line(offer.pkg)}\n\n" }.orEmpty()
     CarlinkDialog(
         title = "Update the adapter to OCBM ${offer.pkg.version}?",
         text =
-            notes + "CarPlay goes away for a few minutes while the adapter installs it and restarts. Keep the car on. If the update " +
+            step + notes + "CarPlay goes away for a few minutes while the adapter installs it and restarts. Keep the car on. If the update " +
                 "doesn't pass the adapter's self-test or doesn't connect to Carlink, the adapter puts back " +
                 "${have?.let { "OCBM $it" } ?: "the version it has"}.",
         confirmLabel = "Update",

@@ -96,6 +96,12 @@ class OcbmClient(
     /** The box takes an update package over CH_FILE and MGMT_UPDATE (enigy/ocbm f8f18c8). */
     val supportsUpdate: Boolean get() = (caps and Ocbm.CAP_UPDATE) != 0
 
+    /** The box takes MGMT_WIFI_LINK and reports `"wifi_link"` in MGMT_INFO: Carlink can reach it over Wi-Fi. */
+    val supportsWifiLink: Boolean get() = (caps and Ocbm.CAP_WIFI_LINK) != 0
+
+    /** The box takes MGMT_WIFI_SCAN: it lists the networks its station hears (the hotspot picker). */
+    val supportsWifiScan: Boolean get() = (caps and Ocbm.CAP_WIFI_SCAN) != 0
+
     /** Config blob last sent with CT_SUBSCRIBE; re-sent verbatim if the box drops us. */
     @Volatile private var configBlob: ByteArray = ByteArray(0)
 
@@ -169,7 +175,8 @@ class OcbmClient(
         private set
 
     /**
-     * The link is FATALLY dead — the read loop died, or writes failed persistently. Fired at most once.
+     * The link is FATALLY dead — the read loop died, or writes failed persistently. Fired at most once, with the reason:
+     * the transport's own ([RawBulkTransport.howItEnded]: who ended the link and why) when it has one.
      *
      * Distinct from SEV_HOST_GONE on purpose: that one is a box-side drop the client recovers from
      * itself, while this one means the transport is gone and the session must be rebuilt from a fresh
@@ -398,7 +405,11 @@ class OcbmClient(
                 dispatchSinceNs = 0L
             }
         }
-        transport.setDeadHandler { announceLinkDead("read loop died") }
+        // The transport's own word for how the link ended, where it has one (the Wi-Fi link's: who ended it and why).
+        transport.setDeadHandler { announceLinkDead(transport.howItEnded ?: "read loop died") }
+        // A stall the Wi-Fi link survived: on the read thread, before the burst of what the box queued meanwhile, so the
+        // audio's catch-up judges that burst (OcbmAvLanes.onLinkStall). USB's transports never call it.
+        transport.stallHandler = { silenceMs -> lanes?.onLinkStall(silenceMs) }
         startTx()
         transport.start()
     }
@@ -901,8 +912,14 @@ class OcbmClient(
     /**
      * Send CT_HELLO and wait for CT_HELLO_ACK, retransmitting on the reference cadence (500 ms for
      * the first 15 s, then 2 s). Every non-ACK frame arriving meanwhile is discarded by [dispatch].
+     *
+     * [untilLinkDead]: give up as soon as the transport has died. The Wi-Fi link's box refuses a host it won't take by
+     * closing the connection, so there is nothing to wait out; the USB path keeps its full wait (false).
      */
-    fun hello(timeoutMs: Long = HELLO_TIMEOUT_MS): Boolean {
+    fun hello(
+        timeoutMs: Long = HELLO_TIMEOUT_MS,
+        untilLinkDead: Boolean = false,
+    ): Boolean {
         ctrlQ.clear()
         // The trailing 4 bytes are the HOST INSTANCE NONCE (u32 LE). See Ocbm.CT_HELLO: it is how the
         // box tells one host PROCESS from another. Without it, a host killed without CT_STOP leaves the
@@ -934,6 +951,10 @@ class OcbmClient(
             val waitMs = if (System.currentTimeMillis() < fastUntil) 500L else 2000L
             val end = System.currentTimeMillis() + waitMs
             while (System.currentTimeMillis() < end) {
+                if (untilLinkDead && linkDeadAnnounced.get()) {
+                    log.w("!! the link ended before CT_HELLO_ACK (attempt $attempt)")
+                    return false
+                }
                 val pl = ctrlQ.poll(100, TimeUnit.MILLISECONDS) ?: continue
                 if (pl.isNotEmpty() && pl[0] == Ocbm.CT_HELLO_ACK) {
                     log.i(
@@ -1138,12 +1159,22 @@ class OcbmClient(
         verb: Byte,
         arg: ByteArray = ByteArray(0),
         timeoutMs: Long = MGMT_ANSWER_MS,
-    ): Int? {
+    ): Int? = mgmtAnswer(verb, arg, timeoutMs)?.let { it[2].toInt() }
+
+    /**
+     * An action verb's whole MGMT_ACK payload, `[MGMT_ACK][verb][status]` and whatever follows (MGMT_WIFI_LINK v2's
+     * answer carries the adapter's own Wi-Fi network: [WifiLinkProvisioning.answer]); null with no answer. The log names
+     * the verb and the status only, never what follows.
+     */
+    fun mgmtAnswer(
+        verb: Byte,
+        arg: ByteArray = ByteArray(0),
+        timeoutMs: Long = MGMT_ANSWER_MS,
+    ): ByteArray? {
         val pl = ByteArray(1 + arg.size)
         pl[0] = verb
         System.arraycopy(arg, 0, pl, 1, arg.size)
-        val ack = mgmtExchange(pl, timeoutMs) { it.size >= MGMT_ACK_LEN && it[0] == Ocbm.MGMT_ACK && it[1] == verb } ?: return null
-        return ack[2].toInt()
+        return mgmtExchange(pl, timeoutMs) { it.size >= MGMT_ACK_LEN && it[0] == Ocbm.MGMT_ACK && it[1] == verb }
     }
 
     /**
@@ -1446,13 +1477,16 @@ private val MGMT_VERB_NAMES =
         Ocbm.MGMT_GO_STOCK to "GO_STOCK",
         Ocbm.MGMT_UPDATE to "UPDATE",
         Ocbm.MGMT_SWITCH_DEVICE to "SWITCH_DEVICE",
+        Ocbm.MGMT_WIFI_LINK to "WIFI_LINK",
+        Ocbm.MGMT_WIFI_SCAN to "WIFI_SCAN",
     )
 
 private fun mgmtVerbName(v: Byte): String = MGMT_VERB_NAMES[v] ?: "0x%02x".format(v.toInt() and 0xFF)
 
-/** A request for the log: its verb, and a pairing window's seconds (no MACs or other arguments). */
+/** A request for the log: its verb, a scan's kind, and a pairing window's seconds (no MACs or other arguments). */
 private fun mgmtRequestName(request: ByteArray): String {
     val verb = mgmtVerbName(request[0])
+    if (request[0] == Ocbm.MGMT_WIFI_SCAN && request.size == 2) return "$verb ${WifiScan.kindName(request[1])}"
     if (request[0] != Ocbm.MGMT_PAIR_WINDOW || request.size < MGMT_ACK_LEN) return verb
     val seconds = (request[1].toInt() and 0xFF) or ((request[2].toInt() and 0xFF) shl Byte.SIZE_BITS)
     return "$verb ${seconds}s"

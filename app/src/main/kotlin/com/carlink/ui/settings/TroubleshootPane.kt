@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.carlink.CarlinkManager
+import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
 import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.DialogWeight
@@ -56,7 +58,9 @@ internal fun TroubleshootPane(
 ) {
     var confirm by remember { mutableStateOf<Fix?>(null) }
     OnSettingsHidden { confirm = null }
-    var resetting by remember(carlinkManager) { mutableStateOf(carlinkManager.resetInFlight) }
+    // The manager's own word, whoever asked the reset (this row, Reset Device, or the automatic one after a Wi-Fi set-up):
+    // a copy taken as the pane opens stayed true for good when that reset wasn't this pane's to end, and greyed the row out.
+    val resetting by carlinkManager.resetRunning.collectAsState()
 
     Column(modifier = modifier.widthIn(max = 1300.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -80,7 +84,7 @@ internal fun TroubleshootPane(
         Text("Each fix asks you to confirm before it interrupts anything.", style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionLabel("Logs", modifier = Modifier.padding(top = 8.dp))
         LogsGroup(carlinkManager, live)
-        FixConfirmation(confirm, carlinkManager, onDone = { confirm = null }, onResetting = { resetting = it })
+        FixConfirmation(confirm, carlinkManager, onDone = { confirm = null })
     }
 }
 
@@ -123,7 +127,6 @@ private fun FixConfirmation(
     fix: Fix?,
     carlinkManager: CarlinkManager,
     onDone: () -> Unit,
-    onResetting: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     when (fix) {
@@ -137,13 +140,9 @@ private fun FixConfirmation(
             ResetConnectionDialog(onDismiss = onDone, onConfirm = {
                 logWarn("[UI_ACTION] Reset Connection confirmed", tag = "UI")
                 onDone()
-                onResetting(true)
                 scope.launch {
-                    try {
-                        carlinkManager.cleanSlateReset()
-                    } finally {
-                        onResetting(false)
-                    }
+                    // One at a time: a reset already asked or running (the automatic one after a Wi-Fi set-up, say) is the one.
+                    if (!carlinkManager.cleanSlateReset()) logInfo("[UI_ACTION] Reset Connection: a reset is already under way", tag = "UI")
                 }
             })
         Fix.REBOOT ->

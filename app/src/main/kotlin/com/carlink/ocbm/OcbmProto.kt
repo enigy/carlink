@@ -276,8 +276,18 @@ object Ocbm {
     /** The box takes [MGMT_SWITCH_DEVICE]: Connect on a phone may end another phone's wireless session (enigy/ocbm, 11-01). */
     const val CAP_PHONE_SWITCH: Int = 0x0000_0400
 
+    /** The box takes [MGMT_WIFI_LINK] and reports `"wifi_link"` in MGMT_INFO (the Wi-Fi link plan of 23 Nov, contract item 4). */
+    const val CAP_WIFI_LINK: Int = 0x0000_0800
+
+    /**
+     * The box takes [MGMT_WIFI_SCAN] (enigy/ocbm fa3ac75, 30 Nov 2026), never on a set-up link. A box without it answers
+     * nothing to the verb, so this bit is the only test.
+     */
+    const val CAP_WIFI_SCAN: Int = 0x0000_1000
+
     private const val KNOWN_CAPS: Int =
-        CAP_CONSOLE or CAP_FILE or CAP_PHONE_POLICY or CAP_PAIR_WINDOW or CAP_INSTALL or CAP_UPDATE or CAP_PHONE_SWITCH
+        CAP_CONSOLE or CAP_FILE or CAP_PHONE_POLICY or CAP_PAIR_WINDOW or CAP_INSTALL or CAP_UPDATE or CAP_PHONE_SWITCH or CAP_WIFI_LINK or
+            CAP_WIFI_SCAN
 
     fun capsString(caps: Int): String {
         val bits = ArrayList<String>()
@@ -288,6 +298,8 @@ object Ocbm {
         if (caps and CAP_INSTALL != 0) bits.add("INSTALL")
         if (caps and CAP_UPDATE != 0) bits.add("UPDATE")
         if (caps and CAP_PHONE_SWITCH != 0) bits.add("PHONE_SWITCH")
+        if (caps and CAP_WIFI_LINK != 0) bits.add("WIFI_LINK")
+        if (caps and CAP_WIFI_SCAN != 0) bits.add("WIFI_SCAN")
         // An older box also sets bits OCBM 1.0.5 retired (0x02, 0x04, 0x08, 0x20): shown, not named.
         val unnamed = caps and KNOWN_CAPS.inv()
         if (unnamed != 0) bits.add("0x%x".format(unnamed))
@@ -334,6 +346,27 @@ object Ocbm {
      * = not a MAC, not bonded, or the box's Bluetooth daemon unreachable. Only with [CAP_PHONE_SWITCH].
      */
     const val MGMT_SWITCH_DEVICE: Byte = 0x0D
+
+    /**
+     * `[MGMT_WIFI_LINK][ver 2][link key 32][band u8]` ([WifiLinkProvisioning.apBody], the AP link, ADDENDUM 24): the box
+     * keeps the link key, runs its own Wi-Fi on that band and listens on it for the head unit; MGMT_ACK status 0 is
+     * followed by that network's name and password ([WifiLinkProvisioning.answer]). An adapter that predates it answers
+     * status 1. `[MGMT_WIFI_LINK][ver 1][link key 32][ssid_len u8][ssid][psk_len u8][psk]` ([WifiLinkProvisioning.body],
+     * the hotspot link): the box keeps the link key and the phone hotspot's WPA key (psk = 64 hex digits, hashed on the
+     * head unit) and joins the hotspot. Either version replaces a link of the other mode. No body clears it. MGMT_ACK
+     * status 0 = applied; round 2's firmware answers a v1 with status 2 (its hotspot mode retired). Over USB the session
+     * stays; over the Wi-Fi link the box applies it after the ACK, so that link drops and comes back when something
+     * changed. Only with [CAP_WIFI_LINK].
+     */
+    const val MGMT_WIFI_LINK: Byte = 0x0E
+
+    /**
+     * `[MGMT_WIFI_SCAN][kind]` ([WifiScan]): the networks the adapter's station hears, for the hotspot picker. Kind LAST
+     * never scans; FRESH starts a scan of both bands and answers at once, its outcome asked with LAST about once a second;
+     * FORCE is FRESH, and where the adapter says BUSY_AP it takes CarPlay's Wi-Fi down for the scan (a phone's CarPlay restarts).
+     * Always one MGMT_ACK, the list after its status ([WifiScan.answer]). Only with [CAP_WIFI_SCAN].
+     */
+    const val MGMT_WIFI_SCAN: Byte = 0x0F
     const val MGMT_INFO: Byte = 0x81.toByte()
     const val MGMT_ACK: Byte = 0x82.toByte()
 

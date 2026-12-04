@@ -3,6 +3,7 @@ package com.carlink
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.net.ConnectivityManager
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import com.carlink.audio.SilenceGuard
 import com.carlink.av.EpochKeeper
 import com.carlink.av.IdleAheadWatch
 import com.carlink.av.MediaAudioPlayer
+import com.carlink.av.OverlayRecovery
 import com.carlink.av.PictureGate
 import com.carlink.av.PictureWatch
 import com.carlink.av.PictureWatchdog
@@ -36,6 +38,7 @@ import com.carlink.car.AppFocusClaimer
 import com.carlink.car.CarGpsFeed
 import com.carlink.car.DriveStateMonitor
 import com.carlink.car.DrivingState
+import com.carlink.car.StartFuelTypes
 import com.carlink.car.VehicleReadings
 import com.carlink.car.VehicleStatusFeed
 import com.carlink.car.VehicleStatusValues
@@ -55,7 +58,33 @@ import com.carlink.fuel.Directions
 import com.carlink.fuel.GeoPoint
 import com.carlink.ledger.ConnectLedgerStore
 import com.carlink.ledger.ConnectLedgerText
+import com.carlink.ledger.ConnectRecord
 import com.carlink.ledger.ConnectTimer
+import com.carlink.ledger.LastExit
+import com.carlink.link.AdapterLink
+import com.carlink.link.AdapterNetworkRequest
+import com.carlink.link.AdapterScan
+import com.carlink.link.AdapterUnit
+import com.carlink.link.ApBand
+import com.carlink.link.BridgePanel
+import com.carlink.link.ConnectOrder
+import com.carlink.link.DirectUsb
+import com.carlink.link.HeadUnitWifi
+import com.carlink.link.HeadUnitWifiWatch
+import com.carlink.link.LinkRestart
+import com.carlink.link.SessionRoute
+import com.carlink.link.SetupNetworkPort
+import com.carlink.link.SetupOverNetwork
+import com.carlink.link.StartRoute
+import com.carlink.link.UsbGateStamps
+import com.carlink.link.WifiAttach
+import com.carlink.link.WifiBoxFinder
+import com.carlink.link.WifiBoxSearch
+import com.carlink.link.WifiChance
+import com.carlink.link.WifiFair
+import com.carlink.link.WifiLinkSettings
+import com.carlink.link.WifiLinkSetup
+import com.carlink.link.WifiLinkStore
 import com.carlink.logging.DriveLog
 import com.carlink.logging.DriveLogging
 import com.carlink.logging.LogExport
@@ -88,6 +117,8 @@ import com.carlink.ocbm.BridgeBulkTransport
 import com.carlink.ocbm.CarPlayDock
 import com.carlink.ocbm.CarPlaySessionRecord
 import com.carlink.ocbm.ConnectAttempt
+import com.carlink.ocbm.FirstStep
+import com.carlink.ocbm.FirstStepRecord
 import com.carlink.ocbm.HelloReplay
 import com.carlink.ocbm.HostInstanceNonce
 import com.carlink.ocbm.InstallMode
@@ -105,8 +136,12 @@ import com.carlink.ocbm.SplitViewArea
 import com.carlink.ocbm.StockRemover
 import com.carlink.ocbm.UpdateBox
 import com.carlink.ocbm.UpdateHost
+import com.carlink.ocbm.UsbDirectTransport
 import com.carlink.ocbm.VehicleConfigSpec
 import com.carlink.ocbm.VehicleConfigYaml
+import com.carlink.ocbm.WifiBulkTransport
+import com.carlink.ocbm.WifiLinkInfo
+import com.carlink.ocbm.WifiScan
 import com.carlink.ocbm.finishBlocked
 import com.carlink.ocbm.mayConfirmInstall
 import com.carlink.ocbm.seam.SeamPipe
@@ -125,6 +160,7 @@ import com.carlink.ui.settings.DriverProfiles
 import com.carlink.ui.settings.LaneGuidanceStore
 import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.MusicStore
+import com.carlink.ui.settings.RouteText
 import com.carlink.ui.settings.SessionSettings
 import com.carlink.ui.settings.VehicleStore
 import com.carlink.usb.AdapterHandover
@@ -132,6 +168,7 @@ import com.carlink.usb.BridgeAccessHub
 import com.carlink.usb.BridgeAccessText
 import com.carlink.usb.BridgeUpdateHub
 import com.carlink.usb.CarlinkBridge
+import com.carlink.usb.DirectUsbPermission
 import com.carlink.usb.UsbPermissionPrompt
 import com.carlink.usb.UsbPermissionWait
 import com.carlink.util.DisplayProfile
@@ -145,6 +182,7 @@ import com.carlink.video.proxy.Tunnels
 import com.enigy.carlink2.bridge.BridgeContract
 import com.enigy.carlink2.bridge.ICarlinkBridge
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,8 +194,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -262,8 +302,47 @@ class CarlinkManager(
 
         private const val USB_FIND_ATTEMPTS = 10 // × USB_WAIT_PERIOD_MS: ~30 s to find the adapter
 
-        /** Without the bridge Carlink can't reach the adapter (it has no USB access of its own). */
-        private const val INSTALL_BRIDGE_STATUS = "Install the Carlink USB bridge"
+        /** How long one start looks for the adapter on Wi-Fi before the next way, when there is one. */
+        private const val WIFI_SEARCH_MS = 8_000L
+
+        /** The shortest quiet round, when USB comes due sooner than [WIFI_SEARCH_MS]. */
+        private const val WIFI_ROUND_MIN_MS = 1_000L
+
+        /** MGMT_WIFI_LINK's answer can wait on the adapter writing its flash. */
+        private const val WIFI_LINK_ANSWER_MS = 5_000L
+
+        /** MGMT_WIFI_SCAN is answered at once: LAST within 3 s when it reads the station's results (the protocol doc). */
+        private const val WIFI_SCAN_ANSWER_MS = 5_000L
+
+        private const val WIFI_SEARCH_STATUS = "Looking for the adapter on Wi-Fi..."
+
+        /** How often a USB start's waits look whether Wi-Fi, searched beside them, has found the adapter ([SideSearch]). */
+        private const val WIFI_WON_POLL_MS = 500L
+
+        /** The quiet search's coroutine ([lookQuietly]): a start it hands over to runs inside it, and leaves it alone. */
+        private const val QUIET_SEARCH = "wifi-quiet-search"
+
+        // Why Carlink stays off on purpose ([heldOff]), until the next start: the connect watch leaves it off meanwhile.
+        private const val HELD_DISCONNECTED = "disconnected on purpose (Disconnect adapter, Close app, or the display off)"
+        private const val HELD_HANDED_OVER = "the adapter is handed to another app"
+        private const val HELD_NOT_OCBM = "not an OCBM adapter (a stock adapter, its conversion, or a USB stick)"
+        private const val HELD_USB_REFUSED = "USB permission refused until the adapter attaches again"
+        private const val HELD_USB_UNANSWERED = "the USB permission prompt went unanswered"
+        private const val HELD_BRIDGE_OLD = "the USB bridge is out of date"
+        private const val HELD_REBUILD = "settings being applied: a new session follows"
+
+        /** Between SUBSCRIBE and the phone: the box waking its radios, or (M2, over Wi-Fi) a session it already runs. */
+        private const val STARTING_PROJECTION_STATUS = WifiAttach.STARTING_LINE
+
+        /**
+         * USB direct: Android said no, or no answer came within the wait (the prompt left open, or none shown). The bridge's
+         * own wording starts the first. The second gives the way back on USB first: a replug brings Android's prompt again (an
+         * OK to one still open connects too); then the bridge, the other way. LoadingSteps shows it by its start, "Android
+         * didn't let Carlink". The GM head unit does show this prompt (the owner's truck, 3 Dec 2026, Carlink 3.37).
+         * Neither points to Wi-Fi: its first set-up needs USB, the very road refused here (README, "The first set-up needs USB").
+         */
+        private const val USB_DIRECT_DENIED_STATUS = "USB permission denied — unplug and replug the adapter"
+        private const val USB_DIRECT_NO_ANSWER_STATUS = "Android didn't let Carlink open the adapter — replug it and allow USB access, or use the USB bridge"
 
         /** Under the conversion's panels, and on its own once the driver has dismissed them. */
         private const val STOCK_ADAPTER_STATUS = "Adapter runs Carlinkit firmware — Carlink needs an OCBM adapter"
@@ -271,6 +350,12 @@ class CarlinkManager(
 
         /** Status while the system USB permission prompt is up (an action line on the connecting screen). */
         private const val ALLOW_USB_STATUS = "Allow USB access for the adapter when asked"
+
+        /** No adapter on USB: none listed in the search's time, or the one asked for left during its permission check. */
+        private const val ADAPTER_NOT_FOUND_STATUS = "Adapter not found"
+
+        /** The permission wait's lines for USB direct: Android's own prompt, asked by Carlink, not the bridge's. */
+        private const val USB_DIRECT_LABEL = "[USB_DIRECT]"
 
         /** After Reboot adapter, search for it if no attach broadcast has arrived by then. */
         private const val REBOOT_FALLBACK_MS = 15_000L
@@ -638,7 +723,7 @@ class CarlinkManager(
     /** The adapters that have carried a CarPlay session in their trial: one must have before its install finishes. */
     private val carPlaySessions = CarPlaySessionRecord(context.applicationContext)
 
-    /** Settings › Adapter's "Remove stock CarPlay": the driver finishes a proven trial on purpose (Scott, 2 Nov). */
+    /** Settings › Adapter Config's "Remove stock CarPlay": the driver finishes a proven trial on purpose (Scott, 2 Nov). */
     val stockRemoval =
         StockRemover(
             proven = { finishBlocked(client?.let(::selfTestOf), carriedCarPlay()) },
@@ -652,7 +737,10 @@ class CarlinkManager(
      */
     fun offersStockRemoval(install: OneFileInstall): Boolean = mayConfirmInstall(install.mode, buildAllows = BuildConfig.INSTALL_CONFIRM)
 
-    /** Updating the adapter in use to a newer OCBM from Settings › Adapter (remote updates plan, U2). */
+    /** The first step of an update in steps the driver confirmed, kept across Carlink's restarts for its second step's line. */
+    private val updateSteps = FirstStepRecord(context.applicationContext)
+
+    /** Updating the adapter in use to a newer OCBM from Settings › Adapter Config (remote updates plan, U2). */
     val adapterUpdate =
         AdapterUpdateSession(
             host =
@@ -666,6 +754,10 @@ class CarlinkManager(
                     override fun carriedCarPlay(): Boolean = this@CarlinkManager.carriedCarPlay()
 
                     override fun confirmInstall(): Int? = oneFileInstall.confirmFinish()
+
+                    override fun firstStep(): FirstStep? = updateSteps.read()
+
+                    override fun keepFirstStep(step: FirstStep?) = updateSteps.write(step)
                 },
             packages = AdapterUpdateStore(context.applicationContext),
             install = oneFileInstall.install,
@@ -719,6 +811,321 @@ class CarlinkManager(
 
     private val ocbmLog = ProbeLog.sub("ocbm")
     private val usbLog = ProbeLog.sub("usb")
+    private val wifiLog = ProbeLog.sub("wifi")
+
+    /**
+     * The Wi-Fi link (Settings › Adapter Config › Adapter connection): the driver's choice of road, the link's mode, the
+     * link key and the adapter's own Wi-Fi password (both sealed by the Keystore), and the last address it answered on.
+     */
+    val wifiLink: WifiLinkStore = WifiLinkStore.get(context)
+
+    /**
+     * The head unit's Wi-Fi while Wi-Fi is chosen and set up ([watchHeadUnitWifi]): one line each time it joins or leaves a
+     * network, the search's wait for one, and the fair chance's on-network clock ([wifiChance]).
+     */
+    private val wifiWatch =
+        HeadUnitWifiWatch(
+            connectivity = { context.getSystemService(ConnectivityManager::class.java) },
+            settings = { wifiLink.current },
+            ssid = { HeadUnitWifi.currentSsid(context) },
+            log = { logInfo(it, tag = Logger.Tags.USB) },
+        ) { onLinkNetwork -> wifiChance.network(SystemClock.elapsedRealtime(), onLinkNetwork) }
+
+    private val wifiSearch by lazy {
+        WifiBoxSearch(WifiBoxFinder(context, wifiLink, wifiLog, logLine = { logInfo(it, tag = Logger.Tags.USB) }, waitForWifi = wifiWatch::await))
+    }
+
+    /**
+     * Sends the link key to the adapter over whatever session is up (the AP link, or the hotspot link), and removes it. A
+     * set-up runs on this manager's scope, Settings only awaiting it: a pane left mid-way can't cut it between the adapter
+     * taking the key and this head unit keeping it.
+     */
+    val wifiSetup =
+        WifiLinkSetup(wifiLink, ::wifiSetupSession, scope) { logInfo(it, tag = Logger.Tags.ADAPTR) }.also {
+            // A link the adapter took, of either mode, or one removed: Wi-Fi's fair chance starts again.
+            it.onChanged = { beginWifiChance(WifiChance.Trigger.LINK_CHANGED) }
+        }
+
+    /**
+     * Reset connection by itself, once, after a Wi-Fi link set-up the driver made in Settings and the adapter took over USB
+     * (the owner, 2 Dec; [LinkRestart]): the driver's Send and Set up ([sendHotspotLink], [setUpAdapterWifi]) and Wi-Fi chosen
+     * again with its set-up kept here ([chooseLink], [followWifiRoad]). The reset is Settings' own ([cleanSlateReset]'s).
+     */
+    val linkRestart =
+        LinkRestart(
+            object : LinkRestart.Host {
+                override fun session(): Int? = client?.takeIf { it.helloAcked && it.isRunning }?.let { clientGeneration }
+
+                override fun overWifi(): Boolean = transport is WifiBulkTransport
+
+                override fun wifiActive(): Boolean = wifiLink.current.wifiActive
+
+                override fun offLink(): Boolean =
+                    HeadUnitWifiWatch.offLinkNow(context.getSystemService(ConnectivityManager::class.java), wifiLink.current) { HeadUnitWifi.currentSsid(context) }
+
+                override fun callOn(): Boolean = phoneCallActive
+
+                override fun parked(): Boolean = isParked
+
+                override fun reset(done: () -> Unit): Boolean = resetForLink(done)
+
+                override fun after(
+                    ms: Long,
+                    block: () -> Unit,
+                ) {
+                    scope.launch(Dispatchers.IO) {
+                        delay(ms)
+                        block()
+                    }
+                }
+
+                override fun log(line: String) = logInfo(line, tag = Logger.Tags.ADAPTR)
+            },
+            SystemClock::elapsedRealtime,
+        )
+
+    /**
+     * The AP link's network asked of Android, internet not required (the plan's ADDENDUM 24 item 8): held while the AP link
+     * is chosen and set up ([holdAdapterNetwork]), let go otherwise and at [release]. Nobody else ever holds it.
+     */
+    private val adapterNetwork =
+        AdapterNetworkRequest(
+            connectivity = { context.getSystemService(ConnectivityManager::class.java) },
+            log = { logInfo(it, tag = Logger.Tags.USB) },
+            settings = { wifiLink.current },
+            ssid = { HeadUnitWifi.currentSsid(context) },
+        )
+
+    private val linkedOverState = MutableStateFlow<SessionRoute?>(null)
+
+    /** How the live session reaches the adapter, and why not over Wi-Fi when the driver chose it; null with none. */
+    val linkedOver: StateFlow<SessionRoute?> = linkedOverState.asStateFlow()
+
+    /**
+     * This start's settings and why its road isn't Wi-Fi as far as it got: its one route line ([logRoute]) and, at the
+     * adapter's CT_HELLO_ACK, [linkedOver]. A new one at each start ([acquireTransport]), under the lifecycle lock.
+     */
+    @Volatile private var startRoute = StartRoute(WifiLinkSettings())
+
+    private val wifiMissState = MutableStateFlow<SessionRoute.WifiSkip?>(null)
+
+    /** Why the last Wi-Fi search found no adapter, cause by cause ([SessionRoute.missOf]); null once one did, or before any. */
+    val wifiMiss: StateFlow<SessionRoute.WifiSkip?> = wifiMissState.asStateFlow()
+
+    /**
+     * This attempt's fair chance for Wi-Fi ([WifiChance]): begun at each trigger ([beginWifiChance]), it says when a start may
+     * give Wi-Fi up for USB through the bridge ([usbVerdict]). In place of 3.33's one clock from the first miss, which a head
+     * unit on no Wi-Fi network started in milliseconds and nothing but a Wi-Fi link reset (the owner's 30 Nov drive).
+     */
+    @Volatile private var wifiChance = WifiChance(WifiChance.Trigger.APP_START, SystemClock.elapsedRealtime())
+
+    /** A search's refusals from the adapter's own address, told to this attempt's chance: two end the wait ([WifiChance.refused]). */
+    private val refusalWatch = WifiBoxSearch.Watch { wifiChance.refused(SystemClock.elapsedRealtime(), UsbGateStamps.process.gates()) }
+
+    /** M2: the next Wi-Fi search, while Wi-Fi mode lasts and nothing is linked ([keepLookingOnWifi]). */
+    private var wifiSearchJob: Job? = null
+
+    /**
+     * A change of the link's settings starts an attempt under the new ones, and the one safety net under every wait
+     * ([ConnectWatch]): on the emulator on 30 Nov the link removed during "USB in 20 s" ended the quiet search, and nothing
+     * was scheduled for 4.5 minutes with the adapter on USB ([followLinkChanges], [watchConnect]).
+     */
+    private val connectWatch =
+        ConnectWatch(
+            object : ConnectWatch.Host {
+                override fun sessionUp(): Boolean = client?.helloAcked == true
+
+                override suspend fun endWait() =
+                    lifecycleMutex.withLock {
+                        if (state == State.DISCONNECTED) {
+                            stopLookingOnWifi()
+                            cancelReconnect()
+                        }
+                    }
+
+                override suspend fun start(reason: String) {
+                    // After a set-up over the adapter's set-up Wi-Fi has let that network go: it sets the link up mid-way.
+                    setupNetwork.phase.first { it == SetupOverNetwork.Phase.IDLE || it == SetupOverNetwork.Phase.DONE }
+                    startIfDisconnected(reason)
+                }
+
+                override fun log(line: String) = logInfo(line, tag = Logger.Tags.USB)
+            },
+        )
+
+    /**
+     * Why Carlink stays off on purpose until the next trigger, for the connect watch ([ConnectWatch.Look.held]): Disconnect
+     * adapter or Close app, a handover, a stock adapter or a shared stick, USB refused or its prompt unanswered, a bridge too
+     * old, settings being applied; null for none. Each start clears it ([startImpl]): an attach, the display on, a change of
+     * the link, Reset connection and a reconnect's attempt are all starts.
+     */
+    @Volatile private var heldOff: String? = null
+
+    /** Reboot adapter's own look for the adapter, should its attach broadcast not come ([rebootAdapter]). */
+    @Volatile private var rebootWait: Job? = null
+
+    /** M2: this session attached to a CarPlay session the adapter already ran ([attachToRunningSession]). */
+    @Volatile private var attachedToRunning = false
+
+    /**
+     * M3: the first set-up over the adapter's own set-up network, for a head unit with no other session with it
+     * ([SetupOverNetwork]). Settings › Adapter connection runs it ([setUpOverSetupNetwork]).
+     */
+    val setupNetwork = SetupOverNetwork(SetupNetworkPort(context, wifiLog), wifiLink, wifiLog)
+
+    /**
+     * Run the AP link's set-up over the adapter's set-up network on this manager's scope (a pane left mid-way doesn't cut
+     * it), and on success look for the adapter on its own Wi-Fi, which the driver joins next (Settings shows its name and
+     * password); the search finds it there by itself. The link's change starts that search ([followLinkChanges]), once the
+     * set-up has let the set-up network go.
+     */
+    suspend fun setUpApOverSetupNetwork(band: ApBand): SetupOverNetwork.Result =
+        detached("the set-up over the adapter's Wi-Fi") {
+            val r = setupNetwork.runAp(band)
+            if (r == SetupOverNetwork.Result.SENT) {
+                wifiLink.setLink(AdapterLink.WIFI)
+                beginWifiChance(WifiChance.Trigger.LINK_CHANGED)
+            }
+            r
+        }
+
+    /**
+     * The hotspot link's set-up over the adapter's set-up network (offered again in round 3): as [setUpApOverSetupNetwork],
+     * and on success look for the adapter on the phone's hotspot, where it goes next.
+     */
+    suspend fun setUpOverSetupNetwork(
+        ssid: String,
+        password: String,
+    ): SetupOverNetwork.Result =
+        detached("the set-up over the adapter's Wi-Fi") {
+            val r = setupNetwork.run(ssid, password)
+            if (r == SetupOverNetwork.Result.SENT) {
+                wifiLink.setLink(AdapterLink.WIFI)
+                beginWifiChance(WifiChance.Trigger.LINK_CHANGED)
+            }
+            r
+        }
+
+    /**
+     * Settings › Adapter Config › Adapter connection: the driver's road. Choosing Wi-Fi gives it a fair chance from now; with
+     * no session up, an attempt on the new road starts at once ([followLinkChanges]). Wi-Fi chosen again with its set-up kept
+     * here (A3) restarts a session on USB on it once the adapter takes that set-up back ([LinkRestart.chosen]); any other road
+     * ends what an earlier set-up left waiting.
+     */
+    fun chooseLink(link: AdapterLink) {
+        val before = wifiLink.current
+        if (link != before.link) {
+            if (link == AdapterLink.WIFI && before.remembered) linkRestart.chosen() else linkRestart.replaced("${link.code} chosen")
+        }
+        wifiLink.setLink(link)
+        if (link == AdapterLink.WIFI) beginWifiChance(WifiChance.Trigger.CHOSEN)
+    }
+
+    /**
+     * Settings' Remove of the Wi-Fi link ([WifiLinkSetup.remove]), on this manager's scope: the question closing, or Settings
+     * closing with the session a Remove over Wi-Fi ends, can't cut it before it forgets (the owner, 1 Dec, A4).
+     */
+    suspend fun removeWifiLink(): WifiLinkSetup.Removed =
+        detached("the Wi-Fi link's removal") {
+            linkRestart.replaced("the Wi-Fi link removed")
+            wifiSetup.remove()
+        }
+
+    /**
+     * The hotspot dialog's Send over the live session ([WifiLinkSetup.send]), then what Carlink does about that session
+     * ([LinkRestart.setUp]: the reset once the adapter took it over USB), both on this manager's scope: a pane left
+     * mid-way cuts neither.
+     */
+    suspend fun sendHotspotLink(
+        ssid: String,
+        password: String,
+    ): LinkRestart.Answer =
+        detached("the hotspot link's set-up") {
+            val sent = wifiSetup.send(ssid, password)
+            LinkRestart.Answer(sent, withContext(Dispatchers.IO) { linkRestart.setUp(LinkRestart.Action.HOTSPOT, sent) })
+        }
+
+    /** Set up of the adapter's Wi-Fi on [band] ([WifiLinkSetup.sendAp]), as [sendHotspotLink]. */
+    suspend fun setUpAdapterWifi(band: ApBand): LinkRestart.Answer =
+        detached("the AP link's set-up") {
+            val sent = wifiSetup.sendAp(band)
+            LinkRestart.Answer(sent, withContext(Dispatchers.IO) { linkRestart.setUp(LinkRestart.Action.AP, sent) })
+        }
+
+    /** Android's own USB prompt, for USB direct. */
+    private val directUsbPermission by lazy { DirectUsbPermission(context) }
+
+    private val directUsbState = MutableStateFlow(DirectUsb.IDLE)
+
+    /** Where Carlink's own USB attempt stands: what the bridge's install panel goes by ([BridgePanel]). */
+    val directUsb: StateFlow<DirectUsb> = directUsbState.asStateFlow()
+
+    /** The live session takes MGMT_WIFI_LINK (CAP_WIFI_LINK); null with no session to ask. */
+    val wifiLinkSupported: Boolean? get() = client?.takeIf { it.helloAcked }?.supportsWifiLink
+
+    /**
+     * With Wi-Fi chosen and set up, the head unit is known to be off the link's network (on no Wi-Fi network, or another):
+     * what gets Wi-Fi back for a session on USB starts with joining it ([RouteText]). From the watch's last change.
+     */
+    val headUnitOffLink: Boolean get() = wifiLink.current.wifiActive && wifiWatch.offLink
+
+    /** The set-up's view of the live session, whichever way it reached the adapter; null with none. */
+    private fun wifiSetupSession(): WifiLinkSetup.Session? {
+        val c = client?.takeIf { it.helloAcked && it.isRunning } ?: return null
+        val overWifi = transport is WifiBulkTransport
+        return object : WifiLinkSetup.Session {
+            override val takesWifiLink: Boolean get() = c.supportsWifiLink
+            override val overWifi: Boolean = overWifi
+
+            override fun wifiLink(body: ByteArray): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_LINK, body, WIFI_LINK_ANSWER_MS)
+        }
+    }
+
+    /** The hotspot picker's networks as the adapter's own station hears them ([AdapterScan]), over whatever session is up. */
+    val hotspotScan = AdapterScan(::scanSession, log = { logInfo(it, tag = Logger.Tags.ADAPTR) }, forceWithheld = ::forcedScanWithheld)
+
+    /** The live session's adapter lists the networks it hears; null with no session to ask. */
+    val hotspotScanSupported: Boolean? get() = scanSession()?.takesScan
+
+    /**
+     * A phone call is on: iOS reports one, ringing, dialling, connecting, active or held (the call pane's state, the
+     * `[CALL_STATE]` records), or the call's audio is up (the display-off logic's `call=`). The hotspot picker's scan
+     * anyway (Refresh's forced scan), which restarts a phone's CarPlay, waits for it to end.
+     */
+    val phoneCallActive: Boolean get() = callActive() || callPresentationState.value != CallRoster.Presentation.None
+
+    /**
+     * A phone is in CarPlay on the adapter, or on its way in: the adapter names a projection (CT_PROJ_MODE) or says a phone
+     * is on it (SEV_PHONE_PRESENT). The hotspot picker's scan anyway restarts that phone's CarPlay. With none it interrupts
+     * nothing: with no link stored, the adapter's CarPlay Wi-Fi is up for as long as Carlink is connected, phone or no phone
+     * (enigy/ocbm c55b93d), and only goes down and back for the scan.
+     */
+    val phoneInCarPlay: Boolean get() = projectionMode != Ocbm.PM_NONE || phoneOnAdapter
+
+    /**
+     * Why the hotspot picker's forced scan (MGMT_WIFI_SCAN FORCE), which takes CarPlay's Wi-Fi down and so restarts a phone's
+     * CarPlay, mustn't go to the adapter now; null when it may. The picker's Refresh forces a scan only parked and with no
+     * call; this is asked again as each FORCE is sent ([AdapterScan.force]), Refresh's asks again while busy included.
+     */
+    private fun forcedScanWithheld(): String? =
+        when {
+            phoneCallActive -> "a phone call is on"
+            !isParked -> "the vehicle isn't known to be parked"
+            else -> null
+        }
+
+    /**
+     * The scan's view of the live session, whichever way it reached the adapter; null with none. MGMT_WIFI_SCAN goes only to
+     * an adapter with CAP_WIFI_SCAN: one without answers nothing to the verb.
+     */
+    private fun scanSession(): AdapterScan.Session? {
+        val c = client?.takeIf { it.helloAcked && it.isRunning } ?: return null
+        return object : AdapterScan.Session {
+            override val takesScan: Boolean get() = c.supportsWifiScan
+
+            override fun wifiScan(kind: Byte): ByteArray? = c.mgmtAnswer(Ocbm.MGMT_WIFI_SCAN, WifiScan.request(kind), WIFI_SCAN_ANSWER_MS)
+        }
+    }
 
     // Wake lock to prevent CPU sleep during streaming. PARTIAL keeps the CPU running but lets
     // the screen turn off.
@@ -1058,6 +1465,7 @@ class CarlinkManager(
                 }
             },
             note = { logInfo(it, tag = Logger.Tags.ADAPTR) },
+            lastExit = { LastExit.read(context) },
         ).also {
             // MainActivity builds the manager as its screen comes up, after its onStart: in front from now.
             it.appVisible(true, SystemClock.elapsedRealtime())
@@ -1508,10 +1916,10 @@ class CarlinkManager(
     /**
      * Find the adapter and open it through the USB bridge, or null if we should abandon the start.
      *
-     * The bridge is required: Carlink has no USB access of its own (removed 2026-10-21, the way
-     * Carlink2 did in [204]), so it never holds a USB permission or shows a USB dialog. Without the
-     * bridge there is nothing to retry: the start stops at "Install the Carlink USB bridge" (the
-     * connecting screen shows its setup panel) and MainActivity starts again once it is installed.
+     * With the bridge installed and USB bridge chosen, the default, this is the way Carlink has always connected:
+     * no USB permission or dialog of its own. Otherwise [acquireByRoutes]: Wi-Fi, or Android asked for the adapter
+     * directly (USB direct, back on 24 Nov), whose refusal brings up the bridge's setup panel when the bridge app is
+     * chosen; MainActivity starts again once the bridge is installed.
      *
      * The [released] re-checks in [acquireBridgeTransport] matter: finding the adapter can take
      * ~30 s and the permission prompt up to 30 s more, and `release()` runs OUTSIDE [lifecycleMutex],
@@ -1519,11 +1927,424 @@ class CarlinkManager(
      * the adapter and bring up a full session — a zombie holding it against its own replacement.
      */
     private suspend fun acquireTransport(): RawBulkTransport? {
-        if (CarlinkBridge.isInstalled(context)) return acquireBridgeTransport()
-        logWarn("[BRIDGE] USB bridge not installed — Carlink can't reach the adapter without it", tag = Logger.Tags.USB)
-        cancelReconnect() // nothing changes by retrying until it is installed
-        handleFailedStart(INSTALL_BRIDGE_STATUS)
+        val settings = wifiLink.current
+        val bridge = CarlinkBridge.isInstalled(context)
+        startRoute = StartRoute(settings)
+        // USB bridge, the default, with the bridge there: exactly the way Carlink has always connected, and no route line.
+        if (settings.link == AdapterLink.USB_BRIDGE && bridge) return acquireBridgeTransport()
+        return acquireByRoutes(settings, bridge)
+    }
+
+    /**
+     * This start's one route line ([StartRoute.lineFor]): a USB road's as the start takes it, after which nothing else is
+     * tried; Wi-Fi's at its CT_HELLO_ACK, since a Wi-Fi link that gets none still hands on to the bridge ([helloed]).
+     */
+    private fun logRoute(route: ConnectOrder.Route) {
+        startRoute.lineFor(route)?.let { logInfo(it, tag = Logger.Tags.USB) }
+    }
+
+    /**
+     * The other ways ([ConnectOrder]): Wi-Fi first when it is chosen and set up, then the bridge only when installed; USB
+     * with no bridge installed (or USB direct chosen) asks Android for the adapter itself. The bridge is never asked for
+     * once Wi-Fi or USB direct is chosen. A handover to another app (a bridge's) leaves the adapter alone on every road.
+     * In Wi-Fi mode a USB road is taken only once Wi-Fi has had its fair chance ([usbVerdict]), asked as the road is reached,
+     * after this start's own search, and a USB road that fails leaves the Wi-Fi search going ([keepLookingOnWifi]).
+     */
+    private suspend fun acquireByRoutes(
+        settings: WifiLinkSettings,
+        bridge: Boolean,
+    ): RawBulkTransport? {
+        if (bridge && handedOver()) return null
+        val routes = ConnectOrder.routes(settings, bridge)
+        // USB only (not chosen, or not set up): the USB road reports its own failures, as always.
+        if (ConnectOrder.Route.WIFI !in routes) return acquireUsbRoute(routes.first(), settings)
+        // The start's own search: the quiet one stops (unless this start is its hand-over), so two searches never link at once.
+        if (currentCoroutineContext()[CoroutineName]?.name != QUIET_SEARCH) wifiSearchJob?.cancel()
+        val wifi = wifiFirst(bridge)
+        if (wifi != null || released) return wifi
+        // USB only once Wi-Fi's fair chance is over; until then the quiet search hands over when it is.
+        val usb = routes.firstOrNull { it != ConnectOrder.Route.WIFI }
+        if (usb != null && usbVerdict().usb) return acquireUsbRoute(usb, settings).also { if (it == null) usbFailedInWifiMode() }
+        val words = RouteText.statusLine(wifiMissState.value, settings.linkedMode, usbInMs())
+        logWarn("[WIFI] no way to the adapter this start: $words (bridge installed=$bridge)", tag = Logger.Tags.USB)
+        handleFailedStart(words)
+        keepLookingOnWifi()
         return null
+    }
+
+    /**
+     * Wi-Fi's turn in a start: its own search ([acquireWifiTransport]), or none when Wi-Fi's fair chance is already over and
+     * the quiet search looked to the last moment ([bridge] there to go on to): then on to USB, the last miss its cause.
+     */
+    private suspend fun wifiFirst(bridge: Boolean): RawBulkTransport? {
+        if (bridge && foundOnWifi == null && usbVerdict().usb) {
+            startRoute.missed(wifiMissState.value ?: SessionRoute.WifiSkip.NOT_FOUND)
+            return null
+        }
+        return acquireWifiTransport()
+    }
+
+    /**
+     * A USB road ([route]): in Wi-Fi mode, taken as Wi-Fi's fair chance allows it, with the real reason and time logged
+     * ([WifiChance.usbLine]) and the Wi-Fi search kept going beside its waits ([acquireUsbBesideWifi]). The route line
+     * names why Wi-Fi isn't the road: not chosen, not set up here (29 Nov), its key, or the cause of a miss.
+     */
+    private suspend fun acquireUsbRoute(
+        route: ConnectOrder.Route,
+        settings: WifiLinkSettings,
+    ): RawBulkTransport? {
+        if (settings.wifiActive) {
+            val now = SystemClock.elapsedRealtime()
+            logInfo(wifiChance.usbLine(usbVerdict(now), now), tag = Logger.Tags.USB)
+        }
+        logRoute(route)
+        return if (route == ConnectOrder.Route.USB_BRIDGE) acquireUsbBesideWifi(settings) else acquireDirectTransport()
+    }
+
+    /**
+     * A USB start in Wi-Fi mode didn't connect (no adapter on USB in its time, a refused or unanswered prompt): Wi-Fi is
+     * searched on, and USB tried again only after another fair time, not a start every few seconds.
+     */
+    private fun usbFailedInWifiMode() {
+        beginWifiChance(WifiChance.Trigger.USB_FAILED)
+        keepLookingOnWifi()
+    }
+
+    /** Whether a start may give Wi-Fi up for USB now, and if not for how long not ([WifiChance.verdict]). */
+    private fun usbVerdict(now: Long = SystemClock.elapsedRealtime()): WifiChance.Verdict = wifiChance.verdict(now, wifiLink.current.wifiActive, UsbGateStamps.process.gates())
+
+    /** Until USB through the bridge is tried, for the connecting screen; null when it won't be (no bridge, or now). */
+    private fun usbInMs(): Long? {
+        if (!CarlinkBridge.isInstalled(context)) return null
+        return usbVerdict().takeUnless { it.usb }?.waitMs
+    }
+
+    /**
+     * A trigger ([WifiChance.Trigger]): Wi-Fi's fair chance starts again from now, its clock and its refusals new. Not while
+     * a road is held (a session, or a start past its search): that one's end brings a trigger of its own. Said in the log
+     * only while Wi-Fi is chosen and set up; for everyone else USB is as it always was.
+     */
+    private fun beginWifiChance(trigger: WifiChance.Trigger) {
+        if (released || transport != null) return
+        val now = SystemClock.elapsedRealtime()
+        val chance = WifiChance(trigger, now, onLinkNetwork = wifiWatch.counts())
+        wifiChance = chance
+        if (wifiLink.current.wifiActive) logInfo(chance.startLine(wifiWatch.words(), now, UsbGateStamps.process.gates()), tag = Logger.Tags.USB)
+    }
+
+    /**
+     * USB direct: the adapter from the USB list, Android's own permission (asked once per attach, as the bridge asks;
+     * an answer that comes late still connects: [UsbPermissionWait.watch]), then the adapter opened in Carlink's process.
+     * Where Android refuses, or no answer comes within the wait, it says so and what gets USB back ([directUsb]).
+     */
+    private suspend fun acquireDirectTransport(): RawBulkTransport? {
+        val dev = awaitAdapterListed()
+        if (dev == null) {
+            logError("Failed to find the OCBM adapter", tag = Logger.Tags.USB)
+            handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
+            return null
+        }
+        if (released) return null
+        if (dev.vendorId != BridgeBulkTransport.VID_CARLINKIT || dev.productId != BridgeBulkTransport.PID_OCBM) {
+            // A stock adapter or a shared stick: its conversion opens it through the bridge only.
+            logInfo("[USB_DIRECT] ${dev.deviceName} isn't an OCBM adapter: nothing to open directly", tag = Logger.Tags.USB)
+            directUsbState.value = DirectUsb.STOCK
+            heldOff = HELD_NOT_OCBM
+            cancelReconnect()
+            handleFailedStart(if (StockAdapters.isStock(dev.vendorId, dev.productId)) STOCK_ADAPTER_STATUS else STICK_IN_ADAPTER_STATUS)
+            return null
+        }
+        ColdStart.process.adapterSeen(SystemClock.elapsedRealtime())
+        val name = dev.deviceName
+        val port = directUsbPermission.port(name)
+        directUsbState.value = DirectUsb.WAITING
+        when (usbPermission.await(port, name, USB_DIRECT_LABEL) { setStatusText(ALLOW_USB_STATUS) }) {
+            UsbPermissionWait.Outcome.GRANTED -> {
+                directUsbState.value = DirectUsb.GRANTED
+                return openDirect(dev)
+            }
+            UsbPermissionWait.Outcome.CLOSED -> {
+                directUsbState.value = DirectUsb.REFUSED
+                logWarn("[USB_DIRECT] Android denied Carlink $name", tag = Logger.Tags.USB)
+                heldOff = HELD_USB_REFUSED
+                handleFailedStart(USB_DIRECT_DENIED_STATUS)
+            }
+            UsbPermissionWait.Outcome.GONE -> {
+                // The adapter left during the ask (the wait logged it): no refusal, so nothing points to a replug or the bridge.
+                directUsbState.value = DirectUsb.IDLE
+                handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
+            }
+            UsbPermissionWait.Outcome.PENDING -> {
+                // No answer within the wait: the prompt left open, or none shown. A late OK still connects, as on the bridge's path.
+                directUsbState.value = DirectUsb.REFUSED
+                heldOff = HELD_USB_UNANSWERED
+                cancelReconnect()
+                usbPermission.watch(port, name, stillWanted = { !released }, label = USB_DIRECT_LABEL) { startIfDisconnected("late USB permission grant") }
+                logWarn("[USB_DIRECT] Android didn't answer for $name: no USB without the bridge on this head unit?", tag = Logger.Tags.USB)
+                handleFailedStart(USB_DIRECT_NO_ANSWER_STATUS)
+            }
+        }
+        return null
+    }
+
+    /** The adapter, permitted, opened in this process; null (reported) when it couldn't be, or released meanwhile. */
+    private fun openDirect(dev: UsbDevice): RawBulkTransport? {
+        setStatusText("Adapter found — opening...")
+        val usb = context.getSystemService(UsbManager::class.java)
+        val t = usb?.let { UsbDirectTransport.open(it, dev, usbLog) }
+        if (t == null) {
+            handleFailedStart("USB could not open the adapter")
+            return null
+        }
+        if (released) {
+            t.stop()
+            return null
+        }
+        return t
+    }
+
+    /**
+     * The adapter over the Wi-Fi link, found by [WifiBoxSearch] within [WIFI_SEARCH_MS] (a head unit on no Wi-Fi network
+     * waits for one meanwhile), or sooner given up when the adapter's own address refused twice ([refusalWatch]); null when
+     * it wasn't found.
+     */
+    private suspend fun acquireWifiTransport(): RawBulkTransport? {
+        foundOnWifi?.let { found ->
+            foundOnWifi = null
+            if (!released) return takeWifi(found)
+            found.transport.stop()
+        }
+        val key = withContext(Dispatchers.IO) { wifiLink.linkKey() }
+        if (key == null) {
+            startRoute.keyUnreadable()
+            logWarn("[WIFI] the link key can't be read on this head unit: Wi-Fi needs setting up again", tag = Logger.Tags.USB)
+            return null
+        }
+        setStatusText(WIFI_SEARCH_STATUS)
+        val began = SystemClock.elapsedRealtime()
+        return when (val outcome = searchWifi(key, began)) {
+            is WifiBoxSearch.Outcome.Found -> {
+                if (released) {
+                    outcome.transport.stop()
+                    return null
+                }
+                takeWifi(outcome)
+            }
+            is WifiBoxSearch.Outcome.NotFound -> {
+                val cause = SessionRoute.missOf(outcome.why, wifiWatch.links())
+                wifiMissState.value = cause
+                startRoute.missed(cause)
+                // The search's own line, with the real time and cause; a USB road taken after it says so in its route line.
+                val took = WifiChance.seconds(SystemClock.elapsedRealtime() - began)
+                logWarn("[WIFI] the adapter wasn't reached on Wi-Fi after $took: ${SessionRoute.skipWords(cause, wifiLink.current.linkedMode)}", tag = Logger.Tags.USB)
+                null
+            }
+        }
+    }
+
+    /**
+     * One search from [began] until [until] ([WIFI_SEARCH_MS] by default), its refusals told to this attempt's chance. A start
+     * or a search cancelled as it links (Close app, a display OFF, a USB start's end) must not leave that link open with the box.
+     */
+    private suspend fun searchWifi(
+        key: ByteArray,
+        began: Long,
+        until: Long = began + WIFI_SEARCH_MS,
+    ): WifiBoxSearch.Outcome {
+        // Searching time is what the fair time counts, and a search begun in the quiet after Carlink's CT_STOP stretches it.
+        wifiChance.searching(began)
+        UsbGateStamps.process.searching()
+        var linked: RawBulkTransport? = null
+        return try {
+            withContext(Dispatchers.IO) {
+                wifiSearch.find(key, until, { SystemClock.elapsedRealtime() }, refusalWatch).also {
+                    if (it is WifiBoxSearch.Outcome.Found) linked = it.transport
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            linked?.stop()
+            throw e
+        }
+    }
+
+    /**
+     * M2: Wi-Fi mode looks for the adapter for as long as it lasts, since the hotspot may come up at any point (addendum 3):
+     * another start [WifiAttach.SEARCH_GAP_MS] after one that found nothing, in place of the reconnect budget, which gives
+     * up. Not after Close app or a handover ([disconnect], [handOverImpl] cancel it), nor while the display is off.
+     */
+    private fun keepLookingOnWifi() {
+        if (!stillLookingOnWifi()) return
+        cancelReconnect()
+        wifiSearchJob?.cancel()
+        wifiSearchJob = scope.launch(CoroutineName(QUIET_SEARCH)) { lookQuietly() }
+    }
+
+    private fun stillLookingOnWifi(): Boolean {
+        val stopped = released || dormantForDisplayOff || !isInteractive()
+        return WifiAttach.keepLooking(wifiLink.current.wifiActive, state == State.DISCONNECTED, stopped)
+    }
+
+    /**
+     * The searches between starts, made cheap and quiet (the reviewer's 24 Nov finding 7): Carlink stays DISCONNECTED, so
+     * no connect-ledger record, no CONNECTING and no foreground service comes and goes for a search that found nothing.
+     * Only when the adapter answers (its link handed to the start, [foundOnWifi]) or Wi-Fi's fair chance is over
+     * ([handOverToUsb]) does a start run. Each round browses mDNS afresh, and within a round every few seconds
+     * ([WifiFair.BROWSE_FRESH_MS]): NSD tells a browse of a service once, so a browse kept open would never offer again an
+     * advert seen while the adapter wasn't ready.
+     */
+    private suspend fun lookQuietly() {
+        while (true) {
+            delay(WifiAttach.SEARCH_GAP_MS)
+            if (!stillLookingOnWifi()) return quietSearchEnded()
+            if (handOverToUsb()) return
+            val key = withContext(Dispatchers.IO) { wifiLink.linkKey() } ?: return quietSearchEnded("the link key can't be read just now")
+            val now = SystemClock.elapsedRealtime()
+            // A round ends by the time USB comes due, so the hand-over isn't a round late.
+            val outcome = searchWifi(key, now, now + (usbInMs() ?: WIFI_SEARCH_MS).coerceIn(WIFI_ROUND_MIN_MS, WIFI_SEARCH_MS))
+            if (outcome is WifiBoxSearch.Outcome.Found) {
+                foundOnWifi = outcome
+                startIfDisconnected("the adapter answered on Wi-Fi")
+                return
+            }
+            val cause = SessionRoute.missOf((outcome as WifiBoxSearch.Outcome.NotFound).why, wifiWatch.links())
+            wifiMissState.value = cause
+            // The cause, and while the head unit isn't on the link's network the time until USB is tried, as it changes.
+            val words = RouteText.statusLine(cause, wifiLink.current.linkedMode, usbInMs())
+            if (words != lastStatusText) setStatusText(words)
+            // A shut door or the fair time's end hands over at once, not a gap later.
+            if (stillLookingOnWifi() && handOverToUsb()) return
+        }
+    }
+
+    /**
+     * The quiet search ends without handing over: said in the log for a change of the link's settings ([why], else Wi-Fi no
+     * longer chosen and set up), whose own start follows ([followLinkChanges]), and for a key the KeyStore can't open now,
+     * which the connect watch takes up ([watchConnect]). The display going off, a start and Close app say so themselves.
+     */
+    private fun quietSearchEnded(why: String? = null) {
+        val because = why ?: "Wi-Fi isn't chosen and set up any more".takeIf { !released && !wifiLink.current.wifiActive } ?: return
+        logInfo("[WIFI] the search between starts ends: $because", tag = Logger.Tags.USB)
+    }
+
+    /** The quiet search hands over to USB through the bridge once Wi-Fi's fair chance is over ([usbVerdict]); true when it did. */
+    private suspend fun handOverToUsb(): Boolean {
+        if (!CarlinkBridge.isInstalled(context) || !usbVerdict().usb) return false
+        startIfDisconnected("Wi-Fi's fair chance is over: USB through the bridge")
+        return true
+    }
+
+    /** A link the quiet search made, for the start it triggers to take ([acquireWifiTransport]); null otherwise. */
+    @Volatile private var foundOnWifi: WifiBoxSearch.Outcome.Found? = null
+
+    private fun stopLookingOnWifi() {
+        wifiSearchJob?.cancel()
+        wifiSearchJob = null
+        foundOnWifi?.transport?.stop()
+        foundOnWifi = null
+    }
+
+    /**
+     * M2: over Wi-Fi the adapter already runs a session in [mode], its video parked (the box's live CT_PROJ_MODE right after
+     * its SUBSCRIBE replay, or the replay hold running out: [HelloReplay]). Ask for the screen (requestUI) and a keyframe.
+     * The mode is no sign of a phone in it ([WifiAttach.statusOnDecided]): the phone counts as connected at its first video
+     * key ([sessionKeyed]), which the box's re-key of a running CarPlay sends at once (0.35 s after the attach on the 30 Nov
+     * truck). Main thread, before the held key (if any) is released: the phone's first now-playing record went out before
+     * Carlink attached, so STREAMING comes at the key ([StreamingStamp.onAttached]), not at a media frame that may never come.
+     */
+    private fun attachToRunningSession(mode: Byte) {
+        val c = client ?: return
+        attachedToRunning = true
+        logInfo(
+            "[WIFI] attached to the session the adapter already runs (${Ocbm.pmName(mode)}): asking for the screen and a keyframe; " +
+                "the phone counts as connected at its first video key, since the mode alone doesn't say a phone is in it",
+            tag = Logger.Tags.ADAPTR,
+        )
+        c.sendCommand(Ocbm.CMD_REQUEST_UI)
+        c.requestKeyframe()
+        if (streamingStamp.onAttached(state) == State.STREAMING) markStreaming()
+    }
+
+    /**
+     * A Wi-Fi link found, this start's: the search is over, its address kept for next time. The fair chance learns it at
+     * the adapter's CT_HELLO_ACK ([WifiChance.linked]), when it is a session's.
+     */
+    private fun takeWifi(found: WifiBoxSearch.Outcome.Found): RawBulkTransport {
+        wifiMissState.value = null
+        startRoute.wifiTaken()
+        if (found.at.remember) wifiLink.rememberAddress(found.at.host, found.at.port)
+        ColdStart.process.adapterSeen(SystemClock.elapsedRealtime())
+        return found.transport
+    }
+
+    /**
+     * USB through the bridge in Wi-Fi mode, with the Wi-Fi search going on beside its waits ([SideSearch]): the adapter not
+     * yet listed on USB (up to ~30 s), its boot ([WifiFair.ADAPTER_BOOT_GRACE_MS]) and a USB prompt. On 30 Nov an adapter
+     * that was there on Wi-Fi was found ~25 s late, after a USB wait. A find there wins, before any USB frame is sent.
+     */
+    private suspend fun acquireUsbBesideWifi(settings: WifiLinkSettings): RawBulkTransport? {
+        if (!settings.wifiActive) return acquireBridgeTransport()
+        val key = withContext(Dispatchers.IO) { wifiLink.linkKey() } ?: return acquireBridgeTransport()
+        val side = SideSearch(key)
+        side.start()
+        val usb =
+            try {
+                acquireBridgeTransport(wifiWon = side::won)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                side.take()?.transport?.stop()
+                throw e
+            }
+        val found = side.take() ?: return usb
+        // Nothing was sent on the USB one: CT_HELLO goes only over the transport the start takes.
+        usb?.stop()
+        logInfo("[WIFI] the adapter answered on Wi-Fi while USB waited: Wi-Fi it is, no USB frame sent", tag = Logger.Tags.USB)
+        return takeWifi(found)
+    }
+
+    /**
+     * The Wi-Fi search a USB start runs beside its waits ([acquireUsbBesideWifi]), round after round until [take]n. A link
+     * it makes is [take]'s to use; one made after it was taken is closed at once.
+     */
+    private inner class SideSearch(
+        private val key: ByteArray,
+    ) {
+        private val lock = Any()
+        private var found: WifiBoxSearch.Outcome.Found? = null
+        private var taken = false
+        private var job: Job? = null
+
+        /** The search found the adapter: the USB waits end. */
+        fun won(): Boolean = synchronized(lock) { found != null }
+
+        fun start() {
+            job =
+                scope.launch(Dispatchers.IO) {
+                    while (isActive && !won()) {
+                        val o = searchWifi(key, SystemClock.elapsedRealtime())
+                        if (o is WifiBoxSearch.Outcome.Found) {
+                            if (!keep(o)) o.transport.stop()
+                        } else {
+                            // A round can end at once (a shut door): never back to back.
+                            delay(WifiAttach.SEARCH_GAP_MS)
+                        }
+                    }
+                }
+        }
+
+        /** Stop searching; the link it made, if any, is the caller's now. */
+        fun take(): WifiBoxSearch.Outcome.Found? {
+            job?.cancel()
+            return synchronized(lock) {
+                taken = true
+                found.also { found = null }
+            }
+        }
+
+        private fun keep(o: WifiBoxSearch.Outcome.Found): Boolean =
+            synchronized(lock) {
+                if (taken || found != null) return@synchronized false
+                found = o
+                true
+            }
     }
 
     /**
@@ -1533,18 +2354,40 @@ class CarlinkManager(
      * needs `UsbManager.deviceList`, which is readable without permission. A boot-time attach the
      * platform never granted gets the bridge's one-tap prompt ([ICarlinkBridge.requestPermission]).
      */
-    private suspend fun acquireBridgeTransport(): RawBulkTransport? {
+    private suspend fun acquireBridgeTransport(wifiWon: () -> Boolean = { false }): RawBulkTransport? {
         if (handedOver()) return null
-        val dev = awaitAdapterListed()
+        val dev = awaitAdapterListed(wifiWon)
         if (dev == null) {
-            logError("Failed to find the OCBM adapter", tag = Logger.Tags.USB)
-            handleFailedStart("Adapter not found")
+            // Wi-Fi found the adapter meanwhile: no failure, the start takes Wi-Fi.
+            if (!wifiWon()) {
+                logError("Failed to find the OCBM adapter", tag = Logger.Tags.USB)
+                handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
+            }
             return null
         }
-        if (released || noSessionFor(dev)) return null
+        if (released || wifiWon() || noSessionFor(dev)) return null
         stockConversion.reset() // an OCBM adapter: a converted one back in its trial, or another
         ColdStart.process.adapterSeen(SystemClock.elapsedRealtime())
-        return openThroughBridge(dev.deviceName)?.also { ColdStart.process.bridgeOpen(SystemClock.elapsedRealtime()) }
+        if (!outlastAdapterBoot(wifiWon)) return null
+        return openThroughBridge(dev.deviceName, wifiWon)?.also { ColdStart.process.bridgeOpen(SystemClock.elapsedRealtime()) }
+    }
+
+    /**
+     * In Wi-Fi mode, no USB sooner than [WifiFair.ADAPTER_BOOT_GRACE_MS] after the adapter's USB attach: its first USB frame
+     * makes that start USB-only, while its station is still joining the hotspot (30 Nov: opened ~4 s into its boot, twice).
+     * The wait ends early when Wi-Fi, searched beside it, finds the adapter ([wifiWon]); false then.
+     */
+    private suspend fun outlastAdapterBoot(wifiWon: () -> Boolean): Boolean {
+        if (!wifiLink.current.wifiActive) return true
+        val until = UsbGateStamps.process.gates().bootGraceUntilMs
+        val left = until - SystemClock.elapsedRealtime()
+        if (left <= 0L) return !wifiWon()
+        logInfo(
+            "[WIFI] the adapter attached under ${WifiFair.ADAPTER_BOOT_GRACE_MS / 1000} s ago: USB waits ${WifiChance.seconds(left)} more, for its Wi-Fi first",
+            tag = Logger.Tags.USB,
+        )
+        while (SystemClock.elapsedRealtime() < until && !wifiWon()) delay(WIFI_WON_POLL_MS)
+        return !wifiWon()
     }
 
     /**
@@ -1557,6 +2400,7 @@ class CarlinkManager(
         val access = withContext(Dispatchers.IO) { BridgeAccessHub.read(bridge) }
         val words = AdapterHandover.connectBlockedBy(access) ?: return false
         logInfo("[BRIDGE_ACCESS] the adapter is handed to ${access.handedTo?.packageName}: Carlink leaves it alone", tag = Logger.Tags.USB)
+        heldOff = HELD_HANDED_OVER
         cancelReconnect()
         setState(State.DISCONNECTED)
         setStatusText(words)
@@ -1574,7 +2418,7 @@ class CarlinkManager(
         )
 
     /**
-     * Settings › Bridge Configuration › Hand over: Carlink's session ends (CarPlay stops), then the bridge hands the
+     * Settings › Bridge Config › Hand over: Carlink's session ends (CarPlay stops), then the bridge hands the
      * adapter to [packageName]. Null when it did; otherwise the bridge's refusal, and Carlink connects again. The whole
      * handover runs on the manager's scope, the pane only awaiting it: a pane left while the stop waited for the lock ended
      * with no session, no handover and no reconnect (the Mac's 14 Nov review, W3).
@@ -1583,7 +2427,9 @@ class CarlinkManager(
 
     private suspend fun handOverImpl(packageName: String): String? {
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
+        heldOff = HELD_HANDED_OVER // a refusal connects again, and that start clears it
         cancelReconnect()
+        stopLookingOnWifi()
         starts.closing() // no wake may start a session after the handover, nor arm a cut
         startingJob?.let { if (it.isActive) it.cancel() }
         logInfo("[BRIDGE_ACCESS] handing the adapter to $packageName", tag = Logger.Tags.USB)
@@ -1638,11 +2484,19 @@ class CarlinkManager(
             StockAdapters.isStock(dev.vendorId, dev.productId) -> takeStockAdapter(dev)
             else -> return false
         }
+        // The conversion's, or guidance: until a start finds an OCBM adapter (each start clears it).
+        heldOff = HELD_NOT_OCBM
         return true
     }
 
-    /** Bind the bridge, hold USB permission for [name] and open it; null (reported) on any failure. */
-    private suspend fun openThroughBridge(name: String): RawBulkTransport? {
+    /**
+     * Bind the bridge, hold USB permission for [name] and open it; null (reported) on any failure, and null unreported when
+     * Wi-Fi, searched beside it, found the adapter first ([wifiWon]).
+     */
+    private suspend fun openThroughBridge(
+        name: String,
+        wifiWon: () -> Boolean = { false },
+    ): RawBulkTransport? {
         val bridge = bindRawStreamBridge() ?: return null
         if (usbPermission.watching(name)) {
             // This adapter's prompt is still open and watched; the watch connects on the OK. Asking again would race it.
@@ -1652,16 +2506,23 @@ class CarlinkManager(
         }
         val port = permissionPort(bridge, name)
         when (usbPermission.await(port, name) { setStatusText(ALLOW_USB_STATUS) }) {
-            UsbPermissionWait.Outcome.GRANTED -> return openViaBridge(bridge, name)
+            UsbPermissionWait.Outcome.GRANTED -> return if (wifiWon()) null else openViaBridge(bridge, name)
             UsbPermissionWait.Outcome.CLOSED -> {
                 logError("[BRIDGE] no USB permission for $name — ${runCatching { bridge.status }.getOrNull()}", tag = Logger.Tags.USB)
                 // The bridge asks once per attach and a denial sticks until the adapter re-enumerates.
+                heldOff = HELD_USB_REFUSED
                 handleFailedStart("USB permission denied — unplug and replug the adapter")
+            }
+            UsbPermissionWait.Outcome.GONE -> {
+                // The adapter dropped off USB during the ask (29 Nov, 19:06:54; the wait logged it). Nothing was denied: an
+                // adapter that isn't there, as when none is found, so a reconnect under way goes on and its attach starts again.
+                handleFailedStart(ADAPTER_NOT_FOUND_STATUS)
             }
             UsbPermissionWait.Outcome.PENDING -> {
                 // Still unanswered, not denied: the driver may tap OK after the wait (8 Nov bench, and 2.20). The watch
-                // keeps the prompt flag and connects on the OK, so no reconnect runs beside it.
+                // keeps the prompt flag and connects on the OK, so no reconnect runs beside it, nor after a late refusal.
                 cancelReconnect()
+                heldOff = HELD_USB_UNANSWERED
                 usbPermission.watch(port, name, stillWanted = { !released }) { startIfDisconnected("late USB permission grant") }
                 handleFailedStart(ALLOW_USB_STATUS)
             }
@@ -1676,14 +2537,16 @@ class CarlinkManager(
      * ([StockConversion.strayStick]). A conversion's USB stick never comes this way ([openConversionStick]). Before the
      * attach ended the wait, an adapter that came during it waited out the rest of the 3 s (12 Nov, 08:00:10: 1.8 s).
      */
-    private suspend fun awaitAdapterListed(): UsbDevice? {
+    private suspend fun awaitAdapterListed(wifiWon: () -> Boolean = { false }): UsbDevice? {
         val deadline = SystemClock.elapsedRealtime() + USB_FIND_ATTEMPTS * USB_WAIT_PERIOD_MS
+        // With Wi-Fi searched beside it ([SideSearch]), the wait looks every half second whether that found the adapter.
+        val slice = if (wifiLink.current.wifiActive) WIFI_WON_POLL_MS else USB_WAIT_PERIOD_MS
         while (true) {
             val seen = usbAttaches.seen
             (BridgeBulkTransport.findAdapter(context) ?: StockAdapters.find(context) ?: strayStick())?.let { return it }
             val left = deadline - SystemClock.elapsedRealtime()
-            if (left <= 0L) return null
-            usbAttaches.await(seen, minOf(USB_WAIT_PERIOD_MS, left))
+            if (left <= 0L || wifiWon()) return null
+            usbAttaches.await(seen, minOf(slice, left))
         }
     }
 
@@ -1742,7 +2605,7 @@ class CarlinkManager(
     ): Boolean =
         when (usbPermission.await(permissionPort(bridge, name), name) { setStatusText(ALLOW_USB_STATUS) }) {
             UsbPermissionWait.Outcome.GRANTED -> true
-            UsbPermissionWait.Outcome.CLOSED -> false
+            UsbPermissionWait.Outcome.CLOSED, UsbPermissionWait.Outcome.GONE -> false
             UsbPermissionWait.Outcome.PENDING -> false.also { usbPermission.abandon() }
         }
 
@@ -1760,6 +2623,8 @@ class CarlinkManager(
                 "[BRIDGE] API $api is older than the raw-stream API ${BridgeContract.RAW_STREAM_API_VERSION}",
                 tag = Logger.Tags.USB,
             )
+            // Until the bridge is updated (its update connects again: BridgeUpdateHub.onUpdated).
+            heldOff = HELD_BRIDGE_OLD
             handleFailedStart("USB bridge is out of date")
             return null
         }
@@ -1778,9 +2643,27 @@ class CarlinkManager(
 
     /**
      * The USB permission prompt, from the first ask until it is answered or the watch for a late OK ends; the one owner
-     * of [UsbPermissionPrompt], so MainActivity keeps its cluster activity off the prompt the whole time.
+     * of [UsbPermissionPrompt], so MainActivity keeps its cluster activity off the prompt the whole time. Each prompt's
+     * ask and end go to the connect in flight's ledger record.
      */
-    private val usbPermission = UsbPermissionWait(scope)
+    private val usbPermission = UsbPermissionWait(scope, events = ::promptToLedger)
+
+    private fun promptToLedger(
+        event: UsbPermissionWait.Event,
+        atMs: Long,
+    ) {
+        val how =
+            when (event) {
+                UsbPermissionWait.Event.ASKED -> return connectTimer.usbPromptAsked(atMs)
+                UsbPermissionWait.Event.ALLOWED -> ConnectRecord.UsbPrompt.ALLOWED
+                UsbPermissionWait.Event.REFUSED -> ConnectRecord.UsbPrompt.REFUSED
+                UsbPermissionWait.Event.NO_ANSWER -> ConnectRecord.UsbPrompt.NO_ANSWER
+                UsbPermissionWait.Event.GONE -> ConnectRecord.UsbPrompt.GONE
+                UsbPermissionWait.Event.LATE_ALLOWED -> ConnectRecord.UsbPrompt.LATE_ALLOWED
+                UsbPermissionWait.Event.LATE_REFUSED -> ConnectRecord.UsbPrompt.LATE_REFUSED
+            }
+        connectTimer.usbPromptEnded(how, atMs)
+    }
 
     /** Open [name] through the bridge and wrap the returned socket; null (reported) on failure or if released meanwhile. */
     private fun openViaBridge(
@@ -1812,10 +2695,14 @@ class CarlinkManager(
             logInfo("[POWER] start skipped: dormant while the display is off", tag = Logger.Tags.USB)
             return
         }
+        // A start is the next trigger after whatever held Carlink off: this one sets it again if it still holds.
+        heldOff = null
+        connectWatch.started()
         connectTimer.startBegan(SystemClock.elapsedRealtime()) // ledger
         pictureGate.expect() // a session of its own: no picture until its phone draws one
         // The coroutine running this start, for [disconnect] to cancel: it may sit ~30 s looking for the adapter.
         startingJob = currentCoroutineContext()[Job]
+        attachedToRunning = false
 
         // Tear down any existing session BEFORE entering CONNECTING, so the FGS started at
         // CONNECTING isn't immediately stopped by the teardown's DISCONNECTED transition.
@@ -1824,17 +2711,7 @@ class CarlinkManager(
         setState(State.CONNECTING)
         setStatusText("Searching for adapter...")
 
-        val t = acquireTransport() ?: return
-
-        transport = t
-        val c = OcbmClient(t, ocbmLog)
-        c.onInfo = ::noteAdapterInfo
-        // Stable for this manager's whole life, NOT per client: a reattach after a USB blip is the same
-        // host and should warm-reuse the box's live session, whereas a new process must force a re-arm.
-        c.instanceNonce = instanceNonce
-        client = c
-        wireClientCallbacks(c)
-        c.start()
+        val first = openClient(acquireTransport() ?: return)
 
         // CT_HELLO, retransmitted until ACK. Failure here is Pattern A's trigger — keep the
         // "no initial response" substring, which remote log filters match on.
@@ -1847,11 +2724,17 @@ class CarlinkManager(
             logInfo("[LIFECYCLE] waiting $hold ms for the box to finish tearing down the session stopped before", tag = Logger.Tags.USB)
             delay(hold)
         }
-        if (!c.hello(helloMs)) {
-            starts.helloMissed(helloMs)
-            handleError("no initial response — no CT_HELLO_ACK from the adapter")
-            return
-        }
+        val c = helloed(first, helloMs) ?: return
+        // The road from the transport this session holds, never from the setting (the owner's 29 Nov truck test).
+        val route =
+            when (transport) {
+                is WifiBulkTransport -> ConnectOrder.Route.WIFI
+                is UsbDirectTransport -> ConnectOrder.Route.USB_DIRECT
+                else -> ConnectOrder.Route.USB_BRIDGE
+            }
+        linkedOverState.value = startRoute.session(route)
+        // Wi-Fi's route line is due now; a USB road logged its own as the start took it, and this gives nothing then.
+        logRoute(route)
         // The adapter answered: once the link has stayed up RECONNECT_STABLE_MS, the next loss starts a fresh chain ([ReconnectBudget]).
         if (reconnects.used > 0) logInfo("[RECONNECT] reconnected after ${reconnects.used} attempt(s)", tag = Logger.Tags.USB)
         reconnects.linkUp(SystemClock.elapsedRealtime())
@@ -1863,7 +2746,7 @@ class CarlinkManager(
         c.setTime()
 
         // THE APP IS THE IGNITION: this is the presence latch that brings the box's radios up.
-        setStatusText("Starting projection...")
+        setStatusText(STARTING_PROJECTION_STATUS)
         holdHelloReplay()
         if (!c.subscribe(VehicleConfigYaml.renderBytes(vehicleConfigSpec()))) {
             handleError("usb — CT_SUBSCRIBE write failed")
@@ -1880,7 +2763,78 @@ class CarlinkManager(
         adapterUpdate.onSubscribed()
         phoneSetup.onSubscribed()
 
+        showWaitingForPhone()
+    }
+
+    /** After SUBSCRIBE: "Waiting for phone...", unless (M2, over Wi-Fi) the box's held state is still to say whether one is there. */
+    private fun showWaitingForPhone() {
+        if (transport is WifiBulkTransport && (helloReplay.holding || attachedToRunning)) return
         setStatusText("Waiting for phone...")
+    }
+
+    /**
+     * CT_HELLO on [c] until its ACK: the client that got it, or null once the failure is handled. Over Wi-Fi the box refuses
+     * a host it won't take by closing the link, so that wait ends with it, and USB through the bridge, when it is
+     * installed, gets its turn in this same start. Over USB it is the wait it always was.
+     */
+    private suspend fun helloed(
+        c: OcbmClient,
+        helloMs: Long,
+    ): OcbmClient? {
+        val overWifi = transport is WifiBulkTransport
+        if (c.hello(helloMs, untilLinkDead = overWifi)) {
+            // A session over Wi-Fi: no USB frame for as long as the link lasts ([WifiChance.linked]).
+            if (overWifi) wifiChance.linked()
+            return c
+        }
+        // A box found but refusing is a Wi-Fi failure too: the bridge only once Wi-Fi's fair chance is over ([WifiChance]).
+        val now = SystemClock.elapsedRealtime()
+        val bridgeNext = overWifi && !released && CarlinkBridge.isInstalled(context)
+        val verdict = usbVerdict(now)
+        if (bridgeNext && verdict.usb) {
+            startRoute.noHelloAck()
+            logInfo(wifiChance.usbLine(verdict, now), tag = Logger.Tags.USB)
+            logRoute(ConnectOrder.Route.USB_BRIDGE)
+            closeClient(c)
+            val usb = openClient(acquireBridgeTransport() ?: return null)
+            if (usb.hello(helloMs)) return usb
+        }
+        starts.helloMissed(helloMs)
+        handleError(if (transport is WifiBulkTransport) "wi-fi — no CT_HELLO_ACK over the Wi-Fi link" else "no initial response — no CT_HELLO_ACK from the adapter")
+        return null
+    }
+
+    /** The session's client on [t], wired and reading: one transport and one client per session, by contract. */
+    private fun openClient(t: RawBulkTransport): OcbmClient {
+        clientGeneration++
+        transport = t
+        val c = OcbmClient(t, ocbmLog)
+        c.onInfo = ::noteAdapterInfo
+        // Stable for this manager's whole life, NOT per client: a reattach after a USB blip is the same
+        // host and should warm-reuse the box's live session, whereas a new process must force a re-arm.
+        c.instanceNonce = instanceNonce
+        client = c
+        wireClientCallbacks(c)
+        c.start()
+        return c
+    }
+
+    /** A client that never got its HELLO_ACK, closed before the start tries another road. */
+    private fun closeClient(c: OcbmClient) {
+        c.stop(sendStop = false)
+        if (client === c) client = null
+        transport?.stop()
+        transport = null
+    }
+
+    /**
+     * The session is gone: how it reached the adapter, and what the adapter said of its Wi-Fi, with it, and what a set-up of
+     * the driver's left waiting in it ([LinkRestart.sessionEnded]).
+     */
+    private fun linkEnded() {
+        linkedOverState.value = null
+        wifiSetup.sessionEnded()
+        linkRestart.sessionEnded()
     }
 
     /**
@@ -1945,7 +2899,7 @@ class CarlinkManager(
                 // always the engine type, the car's own unless the driver picked one.
                 location = if (vehicle.carGps.value && CarGpsFeed.permitted(context)) CarGpsFeed.DECLARED else emptyList(),
                 vehicleStatus = VehicleStatusValues.declared(shares),
-                engineTypes = VehicleStatusValues.declaredEngines(vehicle.engineChoice.value.engines, VehicleReadings.state.value.fuelTypes),
+                engineTypes = VehicleStatusValues.declaredEngines(vehicle.engineChoice.value.engines, startFuelTypes.forConnect(VehicleReadings.state.value.fuelTypes)),
             )
         logInfo("[VEHICLE] declared: location=${spec.location} vehicleStatus=${spec.vehicleStatus} engineTypes=${spec.engineTypes}", tag = Logger.Tags.ADAPTR)
         dockOnRight = spec.rightHandDrive
@@ -1954,6 +2908,129 @@ class CarlinkManager(
         if (askLanes) logWarn("[LANES] asking the iPhone for lane guidance: tier extended, skip ${VehicleConfigSpec.LANES_ONLY_SKIP}", tag = Logger.Tags.NAVI)
         logInfo("[CONFIG] ${g.describe()}", tag = Logger.Tags.ADAPTR)
         return spec
+    }
+
+    /** The fuel types this start's SUBSCRIBEs carry: the kept report as it stood at the first connect ([StartFuelTypes]). */
+    private val startFuelTypes = StartFuelTypes { VehicleStore.get(context).reportedFuelTypes.value }
+
+    init {
+        // The car's fuel types, kept across starts as it reports them (here, after [scope] exists): the next start sends
+        // a changed report; this one keeps what its first connect sent. No re-SUBSCRIBE mid-session, as before.
+        scope.launch {
+            VehicleReadings.state
+                .map { it.fuelTypes }
+                .distinctUntilChanged()
+                .collect { types -> if (!types.isNullOrEmpty()) VehicleStore.get(context).keepReportedFuelTypes(types) }
+        }
+        scope.launch { holdAdapterNetwork() }
+        scope.launch { watchHeadUnitWifi() }
+        scope.launch { followLinkChanges() }
+        scope.launch { watchConnect() }
+    }
+
+    /**
+     * Each change of the link's settings, judged against the one before ([ConnectWatch.linkChanged]): one that changes how
+     * Carlink connects starts an attempt under the new settings at once while no session is up, on a coroutine of its own,
+     * so the next change is judged meanwhile. The emulator, 30 Nov: Remove during "USB in 20 s" started nothing.
+     */
+    private suspend fun followLinkChanges() {
+        var before = wifiLink.current
+        wifiLink.flow.collect { after ->
+            val was = before
+            before = after
+            if (was != after && !released) scope.launch { connectWatch.linkChanged(was, after) }
+            // A road chosen during a session: the adapter's link follows it over that session, when it can carry it.
+            if (was.link != after.link) followWifiRoad()
+        }
+    }
+
+    /**
+     * The adapter's Wi-Fi link follows the road chosen (the owner, 1 Dec, A3; [WifiLinkSetup.followRoad]): with USB chosen it
+     * is removed from the adapter and its set-up kept here, and with Wi-Fi chosen again the kept set-up goes back to that
+     * adapter by itself. Off the caller's thread: MGMT_INFO's hearer runs on whichever asked for it. What it did goes to
+     * [linkRestart], which restarts the session only for Wi-Fi chosen by the driver in this very session, never for a
+     * session's own start.
+     */
+    private fun followWifiRoad() {
+        if (released || client?.helloAcked != true) return
+        scope.launch(Dispatchers.IO) { linkRestart.followed(wifiSetup.followRoad()) }
+    }
+
+    /**
+     * The one safety net under every wait ([ConnectWatch.look]), for this manager's life: a look every
+     * [ConnectWatch.PERIOD_MS], and a start when two in a row found Carlink disconnected with nothing scheduled or holding it
+     * off and an adapter to reach. The start is the usual one under the lifecycle lock, awaited here: no look overlaps it.
+     */
+    private suspend fun watchConnect() {
+        while (!released) {
+            delay(ConnectWatch.PERIOD_MS)
+            val why = connectWatch.look(lookNow()) ?: continue
+            logWarn("[CONNECT] Carlink was disconnected with nothing scheduled to connect, and $why: a start", tag = Logger.Tags.USB)
+            startIfDisconnected("the connect watch ($why)")
+        }
+    }
+
+    /** One look for the connect watch: the display, the state, what is scheduled or holds Carlink off, and an adapter to reach. */
+    private fun lookNow(): ConnectWatch.Look {
+        val on = displayOn && !dormantForDisplayOff && isInteractive()
+        val disconnected = state == State.DISCONNECTED && client == null
+        val scheduled = scheduledToConnect()
+        val held = heldOff
+        // The USB list (a binder call) only when the rest says idle.
+        val idle = on && disconnected && scheduled == null && held == null
+        return ConnectWatch.Look(
+            displayOn = on,
+            disconnected = disconnected,
+            scheduled = scheduled,
+            held = held,
+            adapterOnUsb = idle && BridgeBulkTransport.findAdapter(context) != null,
+            wifiActive = wifiLink.current.wifiActive,
+        )
+    }
+
+    /** What is under way or scheduled to connect, for the connect watch ([ConnectWatch.Look.scheduled]); null for nothing. */
+    private fun scheduledToConnect(): String? =
+        when {
+            lifecycleMutex.isLocked -> "a start or stop under way"
+            reconnectJob?.isActive == true -> "a reconnect's backoff"
+            wifiSearchJob?.isActive == true -> "Wi-Fi's search between starts"
+            starts.waking -> "the display wake"
+            usbPermission.watching -> "a USB prompt watched for its answer"
+            rebootWait?.isActive == true -> "the wait for the adapter after Reboot adapter"
+            connectWatch.relinking -> "a start after a change of the Wi-Fi link"
+            setupNetwork.phase.value.let { it != SetupOverNetwork.Phase.IDLE && it != SetupOverNetwork.Phase.DONE } ->
+                "the set-up over the adapter's set-up Wi-Fi"
+            else -> null
+        }
+
+    /**
+     * The head unit's Wi-Fi is watched while Wi-Fi is chosen and set up ([wifiWatch]), and only then: nothing is said or
+     * asked for any other driver. Its judgement of the link's network follows the link's mode and names. The app's start,
+     * once the watch has looked, gives Wi-Fi its first fair chance ([WifiChance.Trigger.APP_START]).
+     */
+    private suspend fun watchHeadUnitWifi() {
+        var first = true
+        wifiLink.flow
+            .map { it.wifiActive to listOf(it.linkedMode, it.ssid, it.apName) }
+            .distinctUntilChanged()
+            .collect { (on, _) ->
+                if (on && !released) wifiWatch.start() else wifiWatch.stop()
+                wifiWatch.refresh()
+                if (first) beginWifiChance(WifiChance.Trigger.APP_START)
+                first = false
+            }
+    }
+
+    /**
+     * The AP link's network, asked of Android for as long as the AP link is chosen and set up ([adapterNetwork]): from a
+     * set-up, a choice of Wi-Fi, or the start, until Remove, another choice, or a switch to the hotspot link. Off
+     * otherwise, and so for every driver who never chose Wi-Fi: nothing is asked and nothing is said.
+     */
+    private suspend fun holdAdapterNetwork() {
+        wifiLink.flow
+            .map { AdapterNetworkRequest.wanted(it) }
+            .distinctUntilChanged()
+            .collect { on -> if (on && !released) adapterNetwork.hold() else adapterNetwork.release() }
     }
 
     /** Lazily rendered once per manager; the launcher icon cannot change under a running process. */
@@ -2024,13 +3101,35 @@ class CarlinkManager(
         // STOP_GRACE was removed 2026-09-03, docs/ops/06_CORRECTIONS_LEDGER.md). Nothing is reused
         // by a relaunch — the next SUBSCRIBE is a fresh session. A stop that sent CT_STOP is stamped, so the next HELLO waits
         // out the box's teardown (BoxTeardown, W1); decided by the stop itself, so a SUBSCRIBE still in flight counts.
-        if (client?.stop() == true) BoxTeardown.process.stopped()
+        val overUsb = transport.isUsb()
+        if (client?.stop() == true) {
+            BoxTeardown.process.stopped()
+            if (overUsb) quietAfterUsbStop()
+        }
         client = null
         transport?.stop()
         transport = null
+        linkEnded()
 
         setState(State.DISCONNECTED)
         setStatusText("Disconnected")
+    }
+
+    /** The transport is USB, the bridge's or Carlink's own. */
+    private fun RawBulkTransport?.isUsb(): Boolean = this is BridgeBulkTransport || this is UsbDirectTransport
+
+    /**
+     * Carlink ended a USB session on purpose with CT_STOP (display off, Close app, Reset connection, Reboot adapter): in
+     * Wi-Fi mode, no USB frame to the adapter for [WifiFair.USB_QUIET_AFTER_STOP_MS], so it can turn its Wi-Fi link back on;
+     * the next start looks on Wi-Fi first ([UsbGates], [usbVerdict]).
+     */
+    private fun quietAfterUsbStop() {
+        if (!wifiLink.current.wifiActive) return
+        UsbGateStamps.process.stoppedOverUsb()
+        logInfo(
+            "[WIFI] CT_STOP sent over USB: no USB frame to the adapter for ${WifiFair.USB_QUIET_AFTER_STOP_MS / 1000} s, so it can turn its Wi-Fi link back on",
+            tag = Logger.Tags.USB,
+        )
     }
 
     /**
@@ -2044,7 +3143,11 @@ class CarlinkManager(
      */
     suspend fun disconnect() {
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
+        // Off on purpose until the next trigger: Disconnect adapter "stays off until you reset the connection or replug", and
+        // the connect watch leaves it so (a display wake connects, as it always did).
+        heldOff = HELD_DISCONNECTED
         cancelReconnect()
+        stopLookingOnWifi()
         starts.closing() // nor may the wake start a session after Close app, or arm a cut again
         startingJob?.let { job ->
             if (job.isActive) logInfo("[LIFECYCLE] disconnect(): cancelling the start in flight", tag = Logger.Tags.ADAPTR)
@@ -2280,6 +3383,11 @@ class CarlinkManager(
 
     // ==================== Device Management ====================
 
+    /** Settings › Adapter connection, while it shows: MGMT_INFO again, for the adapter's `wifi_link` ([noteAdapterInfo]). */
+    fun refreshAdapterInfo() {
+        scope.launch(Dispatchers.IO) { client?.takeIf { it.helloAcked }?.mgmtGetInfo() }
+    }
+
     /**
      * Ask the box for a fresh device snapshot.
      *
@@ -2291,9 +3399,14 @@ class CarlinkManager(
         scope.launch(Dispatchers.IO) { pollBoxInfo() }
     }
 
-    /** Every MGMT_INFO, whoever asked: the adapter's name, followed when it changes, for Settings and the pairing screen. */
+    /**
+     * Every MGMT_INFO, whoever asked: the adapter's name, followed when it changes, for Settings and the pairing screen; its
+     * `wifi_link` and which adapter it is, for the Wi-Fi link, whose link then follows the road chosen ([followWifiRoad]).
+     */
     private fun noteAdapterInfo(json: String) {
         val info = runCatching { JSONObject(json) }.getOrNull() ?: return
+        wifiSetup.onAdapterInfo(WifiLinkInfo.from(info), AdapterUnit.from(info))
+        followWifiRoad()
         preloadNote.line(info.optString("preload"))?.let { logInfo(it, tag = Logger.Tags.ADAPTR) }
         val name = info.optString("name").takeIf { it.isNotBlank() } ?: return
         val was = ocbmAdapterName
@@ -2422,10 +3535,40 @@ class CarlinkManager(
      * (`tools/session_supervisor.sh` `teardown`), and the new session re-arms it.
      */
     suspend fun cleanSlateReset(): Boolean {
-        if (released) return false
+        // One at a time, claimed as it is asked: a second one asked while the first waits for the lifecycle lock or runs is
+        // refused at once, rather than running again after it (Reset connection tapped during the automatic one, say).
+        if (released || !cleanSlate.claim()) return false
         // On the manager's scope, the caller only awaiting it: a Troubleshoot pane left mid-reset cancelled the reset's
         // own coroutine, so the session it ended never came back (the 13 Nov lifecycle review). release() still stops it.
-        return detached("Reset connection") { lifecycleMutex.withLock { withContext(Dispatchers.IO) { cleanSlate.run() } } }
+        return detached("Reset connection") {
+            runClaimedReset()
+            true
+        }
+    }
+
+    /**
+     * The automatic reset after a Wi-Fi set-up ([linkRestart]): [cleanSlateReset]'s, started on this manager's scope with
+     * nobody awaiting it, [done] once it is over however it ends; false, with nothing started, while one is asked or runs.
+     */
+    private fun resetForLink(done: () -> Unit): Boolean {
+        if (released || !cleanSlate.claim()) return false
+        scope.launch {
+            try {
+                runClaimedReset()
+            } finally {
+                done()
+            }
+        }
+        return true
+    }
+
+    /** The claimed reset's sequence under the lifecycle lock, its claim let go however it ends. */
+    private suspend fun runClaimedReset() {
+        try {
+            lifecycleMutex.withLock { withContext(Dispatchers.IO) { cleanSlate.sequence() } }
+        } finally {
+            cleanSlate.release()
+        }
     }
 
     /**
@@ -2437,6 +3580,7 @@ class CarlinkManager(
     suspend fun endForRebuild() {
         if (released) return
         endingForRebuild = true
+        heldOff = HELD_REBUILD
         lifecycleMutex.withLock {
             withContext(Dispatchers.IO) {
                 stopImpl(preserveEscalation = true)
@@ -2451,6 +3595,9 @@ class CarlinkManager(
     /** True while [cleanSlateReset] or [endForRebuild] is in flight — the UI keeps its spinner on this. */
     val resetInFlight: Boolean get() = cleanSlate.isInFlight || endingForRebuild
 
+    /** Reset connection is asked or runs, Settings' or the automatic one after a Wi-Fi set-up: Troubleshoot's rows follow it. */
+    val resetRunning: StateFlow<Boolean> get() = cleanSlate.inFlight
+
     private val cleanSlate =
         CleanSlateReset(
             object : CleanSlateReset.Steps {
@@ -2458,6 +3605,7 @@ class CarlinkManager(
                     // Escalation context preserved: a reset is diagnostic recovery, not a fresh
                     // install — the NEXT failure should still read as "after a prior session".
                     stopImpl(preserveEscalation = true)
+                    beginWifiChance(WifiChance.Trigger.RESET)
                 }
 
                 override fun rotateInstanceNonce(): Int {
@@ -2708,6 +3856,10 @@ class CarlinkManager(
         why: String,
     ) {
         helloReplayJob?.cancel()
+        val action = WifiAttach.onDecided(r.live, r.mode, transport is WifiBulkTransport)
+        if (action == WifiAttach.Action.ATTACH) r.mode?.let(::attachToRunningSession)
+        // Attached or not, no phone is known to be in a session yet: its first video key says "Phone connected".
+        WifiAttach.statusOnDecided(action, lastStatusText)?.let(::setStatusText)
         if (!r.live) {
             logInfo("[SESSION] the box's replayed session ended at once ($why): the last host's; its phone and video key dropped", tag = Logger.Tags.ADAPTR)
             client?.reannounceKeyed()
@@ -2803,10 +3955,11 @@ class CarlinkManager(
         // Should that broadcast never come, search anyway once the adapter has had time to return
         // (the OCBM box was back on USB within ~10 s on the emulator, 2026-10-20); the search itself
         // keeps scanning for a while, so a slower box is still found.
-        scope.launch {
-            delay(REBOOT_FALLBACK_MS)
-            if (rebootAtMs != 0L) startIfDisconnected("no attach broadcast ${REBOOT_FALLBACK_MS / 1000}s after the reboot")
-        }
+        rebootWait =
+            scope.launch {
+                delay(REBOOT_FALLBACK_MS)
+                if (rebootAtMs != 0L) startIfDisconnected("no attach broadcast ${REBOOT_FALLBACK_MS / 1000}s after the reboot")
+            }
     }
 
     /** When [rebootAdapter] ran (elapsedRealtime), until the adapter is seen again; 0 = not waiting. */
@@ -2832,6 +3985,9 @@ class CarlinkManager(
         }
         // Ends a display-on wake's wait for it, and an adapter search's wait between its looks, at once.
         usbAttaches.attached(now)
+        // The adapter's boot: in Wi-Fi mode no USB for a while ([WifiFair.ADAPTER_BOOT_GRACE_MS]), and Wi-Fi a fair chance.
+        UsbGateStamps.process.attached()
+        beginWifiChance(WifiChance.Trigger.ADAPTER_ATTACHED)
         if (starts.awaitingAttach) {
             // That wake connects to it with its short HELLO; a start of this one's would take the lock first, with 20 s.
             logInfo("[USB] Adapter attached — the display-on wake connects to it", tag = Logger.Tags.USB)
@@ -2904,6 +4060,7 @@ class CarlinkManager(
         dormantForDisplayOff = false
         reconnects.reset()
         logInfo("[POWER] display ON ($source): state=$state dormant=$wasDormant", tag = Logger.Tags.USB)
+        beginWifiChance(WifiChance.Trigger.DISPLAY_ON)
         // One reading for both: the ledger matches the wake WakeStarts reports back by this time.
         val now = SystemClock.elapsedRealtime()
         connectTimer.displayOn(now, SystemClock.uptimeMillis()) // ledger
@@ -2924,10 +4081,14 @@ class CarlinkManager(
 
         retireVideoEpoch("adapter rebooting")
         releaseAudio()
+        val overUsb = transport.isUsb()
         client?.stop()
+        // The adapter's next start comes up in Wi-Fi mode; its boot grace (at the attach) and this quiet keep USB off it.
+        if (overUsb) quietAfterUsbStop()
         client = null
         transport?.stop()
         transport = null
+        linkEnded()
 
         codecDeferred = true
         currentPhoneType = null
@@ -2938,6 +4099,7 @@ class CarlinkManager(
         setState(State.DISCONNECTED)
         rebootAtMs = android.os.SystemClock.elapsedRealtime()
         setStatusText("Adapter rebooting...")
+        beginWifiChance(WifiChance.Trigger.REBOOT)
     }
 
     /**
@@ -2950,6 +4112,8 @@ class CarlinkManager(
         released = true
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
         scope.cancel()
+        adapterNetwork.release() // the AP link's network request: this manager's, never left behind
+        wifiWatch.stop() // the head unit's Wi-Fi watch: this manager's too
 
         stop()
         stockConversion.reset()
@@ -3007,6 +4171,12 @@ class CarlinkManager(
         logWarn("[USB] Device detached broadcast received", tag = Logger.Tags.USB)
         if (state == State.DISCONNECTED) {
             logInfo("[USB] Already disconnected, ignoring detach", tag = Logger.Tags.USB)
+            return
+        }
+        val overUsb = transport is BridgeBulkTransport || transport is UsbDirectTransport
+        if (!WifiAttach.detachEndsSession(wifiLink.current.wifiChosen, overUsb)) {
+            // Wi-Fi mode, USB not the road in use (linked over Wi-Fi, or a start still searching): the Wi-Fi link decides.
+            logInfo("[USB] detach in Wi-Fi mode with USB not in use: ignored", tag = Logger.Tags.USB)
             return
         }
         handleError("USB device physically disconnected")
@@ -3346,19 +4516,25 @@ class CarlinkManager(
      * Gated on a live video epoch, NOT on `state == STREAMING`: OCBM stamps STREAMING on the first
      * media metadata, so a session can sit in DEVICE_CONNECTED with video on screen indefinitely
      * (live-verified 2026-09-25: Back from Settings skipped the recovery there and left a stale
-     * frame). A retired epoch (no session, or stopped) is the only "nothing to recover".
+     * frame). A retired epoch (no session, or stopped) is "nothing to recover", and so is an epoch that has drawn no frame
+     * yet: the watchdog rebuilds only video that was flowing before the overlay and doesn't resume after it ([OverlayRecovery];
+     * 29 Nov, 19:11:41: a rebuild at CONNECTING with no frame drawn).
      */
     fun recoverVideoFromOverlay() {
         val e = videoEpoch ?: return
         logInfo("[LIFECYCLE] Recovering video after overlay close (state=$state)", tag = Logger.Tags.VIDEO)
         val before = e.renderer.framesRendered.get()
         client?.requestKeyframe()
+        if (!OverlayRecovery.watches(before)) {
+            logInfo("[LIFECYCLE] No video yet in this epoch (state=$state): nothing stale for the overlay watchdog to rebuild", tag = Logger.Tags.VIDEO)
+            return
+        }
 
         scope.launch {
             delay(OVERLAY_RECOVERY_WATCHDOG_MS)
             val still = videoEpoch ?: return@launch
             if (still.seq != e.seq) return@launch // already replaced
-            if (still.renderer.framesRendered.get() == before) {
+            if (OverlayRecovery.rebuild(before, still.renderer.framesRendered.get())) {
                 logWarn(
                     "[LIFECYCLE] No frames ${OVERLAY_RECOVERY_WATCHDOG_MS}ms after overlay keyframe — rebuilding decoder",
                     tag = Logger.Tags.VIDEO,
@@ -3478,7 +4654,8 @@ class CarlinkManager(
 
         // FATAL only. A box-side SEV_HOST_GONE is recoverable and the client's own backoff
         // re-subscribes; tearing down on it would fight that recovery.
-        c.onLinkDead = { reason -> handleError("usb — link dead: $reason") }
+        val road = if (transport is WifiBulkTransport) "wi-fi" else "usb"
+        c.onLinkDead = { reason -> handleError("$road — link dead: $reason", erroredClient = c) }
     }
 
     /**
@@ -4906,17 +6083,31 @@ class CarlinkManager(
      * a physical unplug fires it from two at once. The public entry posts under [lifecycleMutex]
      * so executions serialize and the blocking teardown runs on IO.
      */
-    private fun handleError(error: String) {
+    private fun handleError(
+        error: String,
         // Capture session identity AT POST TIME: the queued impl may run after a new session has
         // come up (fast unplug/replug where a new start() wins the mutex first). Without this, a
-        // stale error would tear down a healthy session.
-        val erroredClient = client
+        // stale error would tear down a healthy session. A client's own callbacks pass it.
+        erroredClient: OcbmClient? = client,
+    ) {
+        // With no client to name, the session that exists now: an error from before a start's client must not end the
+        // session that start makes (a detach during a Wi-Fi search, the reviewer's 24 Nov finding).
+        val generation = clientGeneration
         scope.launch {
             lifecycleMutex.withLock {
-                withContext(Dispatchers.IO) { handleErrorImpl(error, erroredClient) }
+                withContext(Dispatchers.IO) {
+                    if (erroredClient == null && generation != clientGeneration) {
+                        logDebug("[ERROR] An error from before this session's client, ignoring: $error", tag = Logger.Tags.ADAPTR)
+                    } else {
+                        handleErrorImpl(error, erroredClient)
+                    }
+                }
             }
         }
     }
+
+    /** Bumped at each client opened ([openClient]): which session an error with no client of its own belongs to. */
+    @Volatile private var clientGeneration = 0
 
     private fun handleErrorImpl(
         error: String,
@@ -4937,6 +6128,8 @@ class CarlinkManager(
 
         logError("Adapter error: $error", tag = Logger.Tags.ADAPTR)
         connectTimer.sessionDown(SystemClock.elapsedRealtime()) // ledger
+        // A session that had come up (not a start's HELLO that went unanswered): its end gives Wi-Fi a fair chance again.
+        val sessionEnded = client?.helloAcked == true
 
         cancelDelayedKeyframe()
         currentPhoneType = null
@@ -4957,6 +6150,8 @@ class CarlinkManager(
         client = null
         transport?.stop()
         transport = null
+        linkEnded()
+        if (sessionEnded) beginWifiChance(WifiChance.Trigger.SESSION_ENDED)
 
         val isNoResponse = error.contains("no initial response")
         if (isNoResponse) consecutiveNoResponse++ else consecutiveNoResponse = 0
@@ -5001,6 +6196,7 @@ class CarlinkManager(
         connectTimer.sessionDown(SystemClock.elapsedRealtime()) // ledger
         transport?.stop()
         transport = null
+        linkEnded()
         setState(State.DISCONNECTED)
         setStatusText(statusMsg)
         if (reconnects.used > 0) {
@@ -5015,6 +6211,7 @@ class CarlinkManager(
             lowerError.contains("detach") ||
             lowerError.contains("transfer") ||
             lowerError.contains("usb") ||
+            lowerError.contains("wi-fi") ||
             lowerError.contains("no initial response")
     }
 
@@ -5060,6 +6257,8 @@ class CarlinkManager(
             // reconnect after give-up should still see the right advice on the first failure.
             setStatusText(giveUpMessage)
             CarlinkMediaBrowserService.stopConnectionForeground(context)
+            // The give-up and its advice stand until a trigger starts Carlink: the connect watch starts no fresh chain over USB.
+            connectWatch.chainGaveUp()
             return
         }
 

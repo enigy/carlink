@@ -136,7 +136,9 @@ class ConnectTimerTest {
         assertEquals(Kind.WAKE_NOT_LISTED, r.kind)
         assertEquals(Origin.DISPLAY_ON, r.origin)
         assertEquals(9_000L, r.pictureMs)
-        assertEquals("awake all the time it was off", 0L, r.suspendedMs)
+        // Awake all the time it was off, but no clock has shown it sees a sleep on this head unit yet (29 Nov).
+        assertNull("not claimed", r.suspendedMs)
+        assertEquals(ConnectRecord.SuspendBy.UNKNOWN, r.suspendBy)
     }
 
     @Test

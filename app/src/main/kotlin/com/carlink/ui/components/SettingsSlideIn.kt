@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -43,6 +44,27 @@ internal fun OnSettingsHidden(onHidden: () -> Unit) {
     val visible = LocalSettingsVisible.current
     val latest = rememberUpdatedState(onHidden)
     LaunchedEffect(visible) { if (!visible) latest.value() }
+}
+
+/**
+ * Runs [poll] at once and then every [everyMs], while [on] and the settings page is open. The page stays composed while
+ * closed, and in two panes the pane shown with it, so a poll that didn't ask ran on for the rest of the process (the review
+ * of 2 Dec: Adapter Config asked the adapter for MGMT_INFO every 3 s, and read the head unit's Wi-Fi names every 5 s).
+ */
+@Composable
+internal fun WhileSettingsShows(
+    on: Boolean,
+    everyMs: Long,
+    poll: suspend () -> Unit,
+) {
+    val polling = on && LocalSettingsVisible.current
+    val latest = rememberUpdatedState(poll)
+    LaunchedEffect(polling) {
+        while (polling) {
+            latest.value()
+            delay(everyMs)
+        }
+    }
 }
 
 /**

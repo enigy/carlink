@@ -13,8 +13,8 @@ import org.junit.Test
 
 /**
  * The clean-slate reset's sequencing, headless: the ORDER of stop / nonce rotation / wait /
- * reconnect, the wait value, the stage reports, single-flight, and that a failed reconnect still
- * closes the sequence. The wait's derivation is in [CleanSlateReset]'s KDoc; this pins the number
+ * reconnect, the wait value, the stage reports, single-flight (claimed as it is asked, too), and
+ * that a failed reconnect still closes the sequence. The wait's derivation is in [CleanSlateReset]'s KDoc; this pins the number
  * so a casual edit cannot silently shrink it below the box's own teardown settle.
  */
 class CleanSlateResetTest {
@@ -114,6 +114,32 @@ class CleanSlateResetTest {
             gate.complete(Unit)
             assertTrue(first.await())
             assertEquals(1, steps.events.count { it == "reconnect" })
+        }
+
+    @Test
+    fun `a reset claimed as it is asked refuses another until it is released, and its flow says so`() =
+        runBlocking {
+            // CarlinkManager claims as Reset connection is asked, before the lifecycle lock: Settings' row and the automatic
+            // reset after a Wi-Fi set-up never queue a second one behind the first (LinkRestart).
+            val steps = RecordingSteps()
+            val reset = CleanSlateReset(steps, wait = {})
+            assertTrue(reset.claim())
+            assertTrue(reset.inFlight.value)
+            assertTrue(reset.isInFlight)
+            assertFalse("claimed already", reset.claim())
+            assertFalse(reset.run())
+            assertTrue("nothing done for the refused one", steps.events.isEmpty())
+
+            reset.sequence()
+            assertEquals(1, steps.events.count { it == "stop" })
+            assertEquals("stage:DONE", steps.events.last())
+            assertTrue("the claim is the caller's to end", reset.isInFlight)
+            reset.release()
+            assertFalse(reset.inFlight.value)
+
+            assertTrue(reset.run())
+            assertEquals(2, steps.events.count { it == "stop" })
+            assertFalse(reset.inFlight.value)
         }
 
     @Test

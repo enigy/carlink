@@ -62,6 +62,8 @@ import com.carlink.ui.components.LocalSettingsArrival
 import com.carlink.ui.components.LocalSettingsVisible
 import com.carlink.ui.components.OnSettingsHidden
 import com.carlink.ui.components.settingsSlideIn
+import com.carlink.ui.settings.AboutPane
+import com.carlink.ui.settings.AboutText
 import com.carlink.ui.settings.AdapterPane
 import com.carlink.ui.settings.BackgroundLogoConfig
 import com.carlink.ui.settings.BackgroundLogoStore
@@ -80,6 +82,7 @@ import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.LocalPaneScroll
 import com.carlink.ui.settings.PaneScroll
 import com.carlink.ui.settings.PhonesPane
+import com.carlink.ui.settings.RouteText
 import com.carlink.ui.settings.ScrollColumn
 import com.carlink.ui.settings.SettingsCategory
 import com.carlink.ui.settings.SettingsLiveState
@@ -204,12 +207,12 @@ private fun SettingsBody(
     // Another iPhone's profile is for parked editing: driving puts Settings back on the one in use.
     LaunchedEffect(panes.live.driving) { if (panes.live.driving) DriverProfiles.edit(context, null) }
     val summaries = categorySummaries(panes, savedMode)
-    // Bridge API 6: read other apps' access each time Settings opens; Bridge Configuration is listed only while it is on.
+    // Bridge API 6: read other apps' access each time Settings opens; Bridge Config is listed only while it is on.
     LaunchedEffect(visible) { if (visible) BridgeAccessHub.refresh(context) }
     val bridgeAccess by BridgeAccessHub.state.collectAsState()
     val bridgeOn = bridgeAccess.on
-    val categories = SettingsCategory.entries.filter { it != SettingsCategory.BRIDGE || bridgeOn }
-    LaunchedEffect(bridgeOn) { if (!bridgeOn && selected == SettingsCategory.BRIDGE) selected = SettingsCategory.ADAPTER }
+    val categories = SettingsCategory.listed(bridgeOn)
+    LaunchedEffect(bridgeOn) { selected = SettingsCategory.fallback(selected, bridgeOn) }
 
     LaunchedEffect(selected) { logInfo("[UI_STATE] Settings category: $selected", tag = "UI") }
     val pick: (SettingsCategory) -> Unit = {
@@ -267,6 +270,20 @@ private fun CategoryPane(
         SettingsCategory.VEHICLE -> VehiclePane()
         SettingsCategory.TROUBLESHOOT -> TroubleshootPane(panes.carlinkManager, panes.live, connected = panes.connected)
         SettingsCategory.ADAPTER -> AdapterPane(panes.carlinkManager, panes.live)
+        // The adapter's status card is About's (owner, 28 Nov): read here, so it follows the live state as it did in Adapter Config.
+        SettingsCategory.ABOUT -> {
+            // With it, the road the live session uses (the owner, 29 Nov): the session's own, and none without one.
+            val manager = panes.carlinkManager
+            val session by manager.linkedOver.collectAsState()
+            val wifi by manager.wifiLink.flow.collectAsState()
+            // The adapter's own word that its Wi-Fi link is off while USB is in use (MGMT_INFO's usb_only), when it says it.
+            val info by manager.wifiSetup.info.collectAsState()
+            // And whether the head unit is off the link's network: what gets Wi-Fi back then starts with joining it; after a
+            // set-up of the driver's, where Carlink's own restart on the link stands instead.
+            val restart by manager.linkRestart.status.collectAsState()
+            val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly, offLink = panes.live.headUnitOffLink, restart = restart)
+            AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
+        }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
     }
 }
@@ -289,6 +306,7 @@ private fun categorySummaries(
     val vehicle = remember { VehicleStore.get(context) }
     val vehicleGps by vehicle.carGps.collectAsState()
     val vehicleShares by vehicle.shares.collectAsState()
+    val session by panes.carlinkManager.linkedOver.collectAsState()
     return mapOf(
         SettingsCategory.PHONES to SettingsModel.phonesSummary(live.connectedPhone, live.devices.size),
         SettingsCategory.DISPLAY to SettingsModel.displaySummary(savedMode, logo, layout.layout),
@@ -296,7 +314,8 @@ private fun categorySummaries(
         SettingsCategory.CLUSTER to SettingsModel.clusterSummary(live.clusterOn, laneGuidance.anyOn),
         SettingsCategory.VEHICLE to VehicleText.summary(vehicleGps, vehicleShares),
         SettingsCategory.TROUBLESHOOT to SettingsModel.troubleshootSummary(live.driveLog, live.driveLogTrouble != null),
-        SettingsCategory.ADAPTER to SettingsModel.adapterSummary(panes.carlinkManager.adapterName, live.box),
+        SettingsCategory.ADAPTER to SettingsModel.adapterSummary(panes.carlinkManager.adapterName, live.box, session),
+        SettingsCategory.ABOUT to AboutText.SUMMARY,
         SettingsCategory.BRIDGE to BridgeAccessText.summary(access),
     )
 }

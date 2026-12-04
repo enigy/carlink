@@ -105,4 +105,23 @@ class LoadingStepsTest {
         assertEquals("Finding your phone", LoadingSteps.label(LoadingStep.PHONE))
         assertEquals("Starting CarPlay", LoadingSteps.label(LoadingStep.START))
     }
+
+    @Test
+    fun `the Wi-Fi link's lines that ask the driver to act come through, and its search stays on the first step`() {
+        assertEquals("Adapter not found on Wi-Fi", action("Adapter not found on Wi-Fi"))
+        assertEquals("Waiting for the hotspot — USB in 45 s", action("Waiting for the hotspot — USB in 45 s"))
+        assertEquals(
+            "The adapter's Wi-Fi link is off: USB was used in this adapter start",
+            action("The adapter's Wi-Fi link is off: USB was used in this adapter start"),
+        )
+        // The AP link (ADDENDUM 24): the head unit not yet on the adapter's own Wi-Fi.
+        val join = "Waiting for the adapter's Wi-Fi: join it in the car's Wi-Fi settings"
+        assertEquals(join, action(join))
+        assertEquals(LoadingStep.ADAPTER, LoadingSteps.classify(join, false).step)
+        assertEquals("The adapter refused this head unit's Wi-Fi key", action("The adapter refused this head unit's Wi-Fi key"))
+        val direct = "Android didn't let Carlink open the adapter — replug it and allow USB access, or use the USB bridge"
+        assertEquals(direct, action(direct))
+        assertNull(action("Looking for the adapter on Wi-Fi..."))
+        assertEquals(LoadingStep.ADAPTER, LoadingSteps.classify("Looking for the adapter on Wi-Fi...", false).step)
+    }
 }

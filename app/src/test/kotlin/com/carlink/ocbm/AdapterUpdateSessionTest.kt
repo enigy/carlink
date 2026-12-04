@@ -1,5 +1,7 @@
 package com.carlink.ocbm
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,6 +11,8 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -85,20 +89,38 @@ class AdapterUpdateSessionTest {
     }
 
     private class FakeSupplier(
-        @Volatile var pkg: UpdatePackage?,
+        @Volatile var pkgs: List<UpdatePackage>,
         @Volatile var bytes: Result<ByteArray> = Result.success(UpdateFixtures.PACKAGE_1_1_0),
+        /** Each package's bytes by version, where they aren't [bytes]. */
+        private val byVersion: Map<String, ByteArray> = emptyMap(),
     ) : UpdateSupplier {
-        override fun known(): UpdatePackage? = pkg
+        /** The versions asked for, in order. */
+        val asked = CopyOnWriteArrayList<String>()
 
-        override fun obtain(progress: (done: Long, total: Long) -> Unit): Result<ByteArray> = bytes
+        override fun known(): List<UpdatePackage> = pkgs
+
+        override fun obtain(
+            version: String,
+            progress: (done: Long, total: Long) -> Unit,
+        ): Result<ByteArray> {
+            asked.add(version)
+            return byVersion[version]?.let { Result.success(it) } ?: bytes
+        }
     }
 
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    /** The first step kept, as a restarted Carlink would read it: a new store over the same preferences. */
+    private fun kept(): FirstStep? = FirstStepRecord(context).read()
+
     private fun start(
-        supplier: UpdateSupplier = FakeSupplier(pkg),
+        supplier: UpdateSupplier = FakeSupplier(listOf(pkg)),
         enabled: Boolean = true,
         timing: AdapterUpdateSession.Timing = AdapterUpdateSession.Timing(pollMs = 20, deadlineMs = 20_000, startMs = 100),
+        on: CoroutineScope = scope,
     ): AdapterUpdateSession {
         box?.infoJson = box?.infoJson ?: info()
+        val steps = FirstStepRecord(context) // new each start, over the same preferences, as a restarted Carlink makes it
         session =
             AdapterUpdateSession(
                 host =
@@ -117,10 +139,14 @@ class AdapterUpdateSessionTest {
                             confirms.incrementAndGet()
                             return confirmAck
                         }
+
+                        override fun firstStep(): FirstStep? = steps.read()
+
+                        override fun keepFirstStep(step: FirstStep?) = steps.write(step)
                     },
                 packages = supplier,
                 install = install,
-                scope = scope,
+                scope = on,
                 switches = AdapterUpdateSession.Switches(enabled = enabled, canFinish = true),
                 timing = timing,
             )
@@ -205,7 +231,7 @@ class AdapterUpdateSessionTest {
 
     @Test
     fun `a package that can't be had, sent or started fails, and the adapter is left as it was`() {
-        val supplier = FakeSupplier(pkg, Result.failure(IOException("HTTP 404 from the release")))
+        val supplier = FakeSupplier(listOf(pkg), Result.failure(IOException("HTTP 404 from the release")))
         start(supplier)
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
         session.update()
@@ -231,7 +257,7 @@ class AdapterUpdateSessionTest {
 
     @Test
     fun `a package that isn't the version offered is not sent`() {
-        start(FakeSupplier(pkg.copy(version = "1.2.0")))
+        start(FakeSupplier(listOf(pkg.copy(version = "1.2.0"))))
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
         session.update()
         waitUntil(2000) { session.phase.value is UpdatePhase.Failed }
@@ -370,6 +396,231 @@ class AdapterUpdateSessionTest {
         waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
         assertFalse("one already in flight", session.benchUpdate(UpdateFixtures.PACKAGE_1_1_0))
         assertEquals("only the first was sent", 1, box!!.pushed.size)
+    }
+
+    // ---- two-step updates (the owner, 1 Dec) ----------------------------------------------------------
+
+    /** Made-up pins: the step every older adapter takes, and the next release, which updates from it only. */
+    private val stepOne = UpdatePackage(version = "2.7.1", fromMin = "1.0.1", needKb = 387)
+    private val stepTwo = UpdatePackage(version = "2.8.0", fromMin = "2.7.1", needKb = 387)
+
+    private fun twoSteps() =
+        FakeSupplier(
+            listOf(stepTwo, stepOne),
+            byVersion = listOf(stepOne, stepTwo).associate { it.version to UpdateFixtures.packageOf(it.version, it.fromMin, it.needKb) },
+        )
+
+    /** Step 2 offered, saying so (the owner, 1 Dec: "Step 2 of 2"). */
+    private val secondOffer = UpdateOffer.InPlace(stepTwo, UpdateStep(of = 2, last = stepTwo, have = "2.7.1", at = 2))
+
+    /** A final install on [version], by the made-up serial and install id a first step is kept for (as hashes, [OneFileInstall.unit]). */
+    private fun finalOn(
+        version: String,
+        serial: String = "ABC",
+        installId: String = "0123456789abcdef",
+    ) = OneFileInstall(InstallMode.FINAL, version, serial = serial, installId = installId)
+
+    /** A first step an earlier Carlink kept for [finalOn]'s install: 2.7.1, then 2.8.0, confirmed at [sinceMs]. */
+    private fun keptBefore(sinceMs: Long = System.currentTimeMillis()) =
+        FirstStepRecord(context).write(FirstStep(requireNotNull(finalOn("2.7.1").unit), step1 = "2.7.1", step2 = "2.8.0", sinceMs = sinceMs))
+
+    /**
+     * The adapter restarts: its link ends (its install unknown until read again), and a new one says [update] and [result]
+     * of its update, on [version]. Returns once the session has read it.
+     */
+    private fun restartOn(
+        version: String,
+        update: String,
+        result: String,
+    ) {
+        box = null
+        install.value = null
+        session.reset()
+        waitUntil(2000) { session.offer.value == UpdateOffer.None }
+        box = FakeBox().also { it.infoJson = info(update = update, result = result) }
+        session.onSubscribed()
+        install.value = finalOn(version)
+        waitUntil(2000) { session.offer.value != UpdateOffer.None }
+    }
+
+    @Test
+    fun `an older adapter takes the step first, and the next is offered after its commit as step 2 of 2 with its own confirm, never started by itself`() {
+        install.value = finalOn("2.6.5")
+        val supplier = twoSteps()
+        start(supplier)
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        assertEquals(UpdateOffer.InPlace(stepOne, UpdateStep(of = 2, last = stepTwo, have = "2.6.5")), session.offer.value)
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        assertEquals(listOf("2.7.1"), supplier.asked)
+        assertEquals(UpdatePackageFile.read(box!!.pushed.single().second)?.version, "2.7.1")
+        assertEquals("kept on the confirm, for a restarted Carlink", listOf("2.7.1", "2.8.0"), kept()?.let { listOf(it.step1, it.step2) })
+
+        // The adapter restarts into the step's trial, where it says 2.6.5 until the commit (enigy/ocbm ocbm_dispatch.sh).
+        restartOn("2.6.5", update = "trial", result = "trial 2.7.1 (from 2.6.5 ocbm b)")
+        waitUntil(2000) { session.phase.value == UpdatePhase.Checking("2.7.1") }
+        box!!.infoJson = info(update = "committed", result = "committed 2.7.1 ocbm a (from 2.6.5 ocbm b)")
+        waitUntil(2000) { session.phase.value == UpdatePhase.Updated("2.7.1") }
+        waitUntil(2000) { updated.get() >= 1 }
+        install.value = finalOn("2.7.1") // host.updated() reads the install again: the same install, on the step's version
+
+        // Step 2 is offered on its own, saying so: in place, with nothing sent until the driver's own Update.
+        waitUntil(2000) { session.offer.value == secondOffer }
+        Thread.sleep(200) // shows that nothing goes out by itself
+        assertTrue(box!!.pushed.isEmpty() && box!!.started.isEmpty())
+        session.dismiss()
+        Thread.sleep(100)
+        assertTrue("OK on the outcome starts nothing either", box!!.pushed.isEmpty())
+        assertEquals(listOf("2.7.1"), supplier.asked)
+
+        session.update()
+        waitUntil(2000) { session.phase.value == UpdatePhase.Installing("2.8.0") }
+        assertEquals(listOf("2.7.1", "2.8.0"), supplier.asked)
+        assertEquals("2.8.0", UpdatePackageFile.read(box!!.pushed.single().second)?.version)
+
+        // Step 2's trial keeps the first step; its commit forgets it, in the store too.
+        restartOn("2.7.1", update = "trial", result = "trial 2.8.0 (from 2.7.1 ocbm a)")
+        waitUntil(2000) { session.phase.value == UpdatePhase.Checking("2.8.0") }
+        assertNotNull(kept())
+        box!!.infoJson = info(update = "committed", result = "committed 2.8.0 ocbm c (from 2.7.1 ocbm a)")
+        waitUntil(2000) { session.phase.value == UpdatePhase.Updated("2.8.0") }
+        waitUntil(2000) { kept() == null }
+    }
+
+    @Test
+    fun `the first step outlives Carlink, kept through the step's trial, and a new Carlink says step 2 on the step's version`() {
+        install.value = finalOn("2.6.5")
+        val before = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        start(twoSteps(), on = before)
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        before.cancel() // Carlink is gone (the head unit slept, or its process was replaced) while the adapter restarts
+
+        // A new Carlink, every object new, finds the adapter in the step's trial, still saying 2.6.5.
+        install.value = null
+        box = FakeBox().also { it.infoJson = info(update = "trial", result = "trial 2.7.1 (from 2.6.5 ocbm b)") }
+        start(twoSteps())
+        install.value = finalOn("2.6.5")
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        Thread.sleep(100) // shows that the trial keeps it
+        assertNotNull(kept())
+
+        // The step commits; at the next connection the adapter says 2.7.1, and step 2 says so.
+        restartOn("2.7.1", update = "committed", result = "committed 2.7.1 ocbm a (from 2.6.5 ocbm b)")
+        waitUntil(2000) { session.offer.value == secondOffer }
+
+        // And so it does from a Carlink rebuilt again, on that version.
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value == secondOffer }
+    }
+
+    @Test
+    fun `an adapter already on the step's version takes the newest in one step, and says no step`() {
+        install.value = finalOn("2.7.1")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        assertEquals(UpdateOffer.InPlace(stepTwo), session.offer.value)
+    }
+
+    @Test
+    fun `a first step undone, or its install found on any other version with nothing in flight, is forgotten`() {
+        install.value = finalOn("2.6.5")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        assertNotNull(kept())
+        // The step fails its self-test: the adapter puts 2.6.5 back and says so. Step 1 of 2 is offered again.
+        restartOn("2.6.5", update = "rolled_back", result = "rolled_back 2.7.1 ocbm a: its start-up self-test failed (kept 2.6.5 ocbm b)")
+        waitUntil(2000) { kept() == null }
+        assertEquals(UpdateOffer.InPlace(stepOne, UpdateStep(of = 2, last = stepTwo, have = "2.6.5")), session.offer.value)
+
+        // Kept by an earlier Carlink, and a new one finds that install on 2.7.2.
+        keptBefore()
+        install.value = null
+        box = FakeBox().also { it.infoJson = info(update = "committed", result = "committed 2.7.2 ocbm d (from 2.7.1 ocbm a)") }
+        start(twoSteps())
+        install.value = finalOn("2.7.2")
+        waitUntil(2000) { kept() == null }
+    }
+
+    @Test
+    fun `another adapter, or this one installed afresh, says no step and the first step is forgotten`() {
+        keptBefore()
+        install.value = finalOn("2.7.1", serial = "XYZ")
+        start(twoSteps())
+        waitUntil(2000) { kept() == null }
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+        // The adapter it was kept for, back on the step's version, no longer says step 2.
+        restartOn("2.7.1", update = "committed", result = "committed 2.7.1 ocbm a (from 2.6.5 ocbm b)")
+        assertEquals(UpdateOffer.InPlace(stepTwo), session.offer.value)
+
+        keptBefore()
+        install.value = finalOn("2.7.1", installId = "fedcba9876543210") // this adapter installed again, from a stick
+        start(twoSteps())
+        waitUntil(2000) { kept() == null }
+    }
+
+    @Test
+    fun `a first step kept more than 30 days, by the clock either way, is forgotten and says nothing`() {
+        val day = 86_400_000L
+        keptBefore(sinceMs = System.currentTimeMillis() - 31 * day)
+        install.value = finalOn("2.7.1")
+        start(twoSteps())
+        waitUntil(2000) { kept() == null }
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+
+        keptBefore(sinceMs = System.currentTimeMillis() + 31 * day) // the clock set back since
+        start(twoSteps())
+        waitUntil(2000) { kept() == null }
+
+        keptBefore(sinceMs = System.currentTimeMillis() - 29 * day) // within the 30 days it stays, and says step 2
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value == secondOffer }
+        assertNotNull(kept())
+    }
+
+    @Test
+    fun `an adapter that gives neither serial nor install id can't be told from another, so no first step is kept for it`() {
+        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+        start(twoSteps())
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        assertNull(kept())
+        install.value = OneFileInstall(InstallMode.FINAL, "2.7.1")
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(stepTwo) }
+    }
+
+    @Test
+    fun `this release's single pin keeps no first step, and says no step`() {
+        val published = AdapterUpdates.PINS.single().pkg
+        install.value = finalOn("2.6.5")
+        box!!.infoJson = info(freeKb = 9000)
+        start(FakeSupplier(listOf(published), byVersion = mapOf(published.version to UpdateFixtures.packageOf(published.version, published.fromMin, published.needKb))))
+        waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
+        assertEquals(UpdateOffer.InPlace(published), session.offer.value)
+        session.update()
+        waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
+        assertNull(kept())
+        install.value = finalOn("2.7.1")
+        waitUntil(2000) { session.offer.value == UpdateOffer.None }
+    }
+
+    @Test
+    fun `a final adapter short of room for the step is read again against the step's own figure`() {
+        install.value = OneFileInstall(InstallMode.FINAL, "2.6.5")
+        val big = stepOne.copy(needKb = 3349)
+        box!!.infoJson = info(freeKb = 2000) // the next release alone (387 KB) would fit
+        start(
+            FakeSupplier(listOf(stepTwo, big)),
+            timing = AdapterUpdateSession.Timing(pollMs = 20, deadlineMs = 20_000, startMs = 100, roomRecheckMs = 50, roomRecheckForMs = 2_000),
+        )
+        waitUntil(2000) { session.offer.value is UpdateOffer.CannotTake }
+        assertEquals(big, session.offer.value.pkg)
+        box!!.infoJson = info(freeKb = 4000)
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(big, UpdateStep(2, stepTwo, "2.6.5")) }
     }
 
     private fun waitUntil(

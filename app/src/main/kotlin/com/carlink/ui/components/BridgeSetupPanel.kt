@@ -38,10 +38,13 @@ private val TextColor = Color(0xFFDDE4E5) // the overlay's fixed light text colo
 
 /**
  * Shown on the connecting screen in place of the status words while the USB bridge
- * (android.car.usb.handler) isn't installed (Carlink2 [210]). Carlink has no USB access of its own,
- * so without the bridge it can't reach the adapter at all; this says so and offers the head unit's
+ * (android.car.usb.handler) isn't installed (Carlink2 [210]) and the connection chosen needs it ([com.carlink.link.BridgePanel]).
+ * This says so, that the bridge is optional and what it adds, the way without it (Android's own prompt, asked again after
+ * a replug; the owner's truck, 3 Dec 2026: the GM head unit shows it), and offers the head unit's
  * built-in Files app to install it from a USB drive. MainActivity re-checks on resume, so the panel goes away once
- * the user comes back.
+ * the user comes back. Wi-Fi comes only after that USB, never in its place: the Wi-Fi link's first set-up needs USB, the
+ * very road this panel is about (README, "The first set-up needs USB"). One text for every reason the panel shows (no
+ * adapter listed yet, Android refused or didn't answer, a stock adapter), so it names an OCBM adapter for the way without.
  */
 @Composable
 fun BridgeSetupPanel(onOpenFiles: () -> Boolean) {
@@ -49,8 +52,11 @@ fun BridgeSetupPanel(onOpenFiles: () -> Boolean) {
         SetupPanelSpec(
             title = "USB bridge not installed",
             body =
-                "Carlink needs its USB bridge to reach the adapter, and to show turn icons on the cluster. " +
-                    "To install it while parked:\n" +
+                "The USB bridge is optional: it adds turn icons on the cluster and HUD, and lets Carlink convert a stock " +
+                    "Carlinkit adapter. Without it, Carlink opens an OCBM adapter itself: allow USB access when Android asks " +
+                    "(unplug and replug the adapter to be asked again). Then you can set up the Wi-Fi link in Settings › " +
+                    "Adapter Config, and Carlink no longer uses USB.\n" +
+                    "To install the bridge while parked:\n" +
                     "1. Copy the bridge APK to a USB drive ($BRIDGE_APK_LOCATION).\n" +
                     "2. Plug the drive into a free USB port.\n" +
                     "3. Tap Open Files, open the drive, and tap the APK. If asked, allow Files to install apps.\n" +
@@ -86,7 +92,7 @@ fun BridgeNotStartingPanel(onOpenAppInfo: () -> Boolean) {
 }
 
 /**
- * Bridge API 6: the owner handed the adapter to another app ([label]) in Settings › Bridge Configuration, so
+ * Bridge API 6: the owner handed the adapter to another app ([label]) in Settings › Bridge Config, so
  * Carlink leaves it alone until it is taken back or the app is done.
  */
 @Composable
