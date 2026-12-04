@@ -40,15 +40,15 @@ object InstallerImage {
      */
     val PINNED: PinnedImage? =
         PinnedImage(
-            // 2.7.1, the Mac's build of main at 7012dcf with the benched programs: its files match the pinned update package.
-            tag = "installer-2.7.1",
-            url = "https://github.com/enigy/ocbm/releases/download/installer-2.7.1/A15W_Update.img",
-            sizeBytes = 2_259_337L,
-            sha256 = "1a785314935505ae3d19f0b5eb565196d0384418214a3602f194250442c89d52",
+            // 3.0.0, the Mac's build of main at 3ec9858 with the benched programs: its files match the pinned 3.0.0 package.
+            tag = "installer-3.0.0",
+            url = "https://github.com/enigy/ocbm/releases/download/installer-3.0.0/A15W_Update.img",
+            sizeBytes = 2_740_910L,
+            sha256 = "8560ddbe62751b45f78833394a042d080c1e06eb477a82fcb2a18683ea26a8fa",
         )
 
     /** Where the stick guide is: the installer image's release page (M7). A build with the switch off points at it. */
-    const val STICK_GUIDE = "github.com/enigy/ocbm/releases/tag/installer-2.7.1"
+    const val STICK_GUIDE = "github.com/enigy/ocbm/releases/tag/installer-3.0.0"
 
     /** The name the stock firmware installs from, at the root of a stick in the adapter. */
     const val FILE_NAME = "A15W_Update.img"

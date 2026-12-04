@@ -594,17 +594,21 @@ class AdapterUpdateSessionTest {
     }
 
     @Test
-    fun `this release's single pin keeps no first step, and says no step`() {
-        val published = AdapterUpdates.PINS.single().pkg
+    fun `this release's pins keep the first step from 2_6_5, 2_7_1 then 3_0_0, say step 2 of 2 on 2_7_1, and nothing on 3_0_0`() {
+        val pins = AdapterUpdates.PINS.map { it.pkg }
+        val published = pins.single { it.version == "2.7.1" }
+        val newest = pins.single { it.version == "3.0.0" }
         install.value = finalOn("2.6.5")
         box!!.infoJson = info(freeKb = 9000)
-        start(FakeSupplier(listOf(published), byVersion = mapOf(published.version to UpdateFixtures.packageOf(published.version, published.fromMin, published.needKb))))
+        start(FakeSupplier(pins, byVersion = pins.associate { it.version to UpdateFixtures.packageOf(it.version, it.fromMin, it.needKb) }))
         waitUntil(2000) { session.offer.value is UpdateOffer.InPlace }
-        assertEquals(UpdateOffer.InPlace(published), session.offer.value)
+        assertEquals(UpdateOffer.InPlace(published, UpdateStep(of = 2, last = newest, have = "2.6.5")), session.offer.value)
         session.update()
         waitUntil(2000) { session.phase.value is UpdatePhase.Installing }
-        assertNull(kept())
+        assertEquals(listOf("2.7.1", "3.0.0"), kept()?.let { listOf(it.step1, it.step2) })
         install.value = finalOn("2.7.1")
+        waitUntil(2000) { session.offer.value == UpdateOffer.InPlace(newest, UpdateStep(of = 2, last = newest, have = "2.7.1", at = 2)) }
+        install.value = finalOn("3.0.0")
         waitUntil(2000) { session.offer.value == UpdateOffer.None }
     }
 
