@@ -58,6 +58,25 @@ object AdapterUpdates {
                                 "From 2.6.5 or older it is also ready sooner after the adapter gets power, as 2.7.0 is.",
                     ),
             ),
+            PinnedPackage(
+                tag = "v3.0.0",
+                url = "https://github.com/enigy/ocbm/releases/download/v3.0.0/ocbm-update-3.0.0.tgz",
+                sizeBytes = 1_150_894L,
+                sha256 = "1b8fcf641740cb10b52fb40acff04972ecf836d001807622c1e3f1dd9b3e0c30",
+                // 3.0.0 from 2.7.1 alone: 14 files (btd, ocbmd, the new ocbm-wpa_supplicant, ten scripts and retired.list);
+                // carplayd, iap2d and iap_role_switch are 2.7.1's. The Mac's build of main at 3ec9858 with the benched
+                // programs. An adapter on 2.7.0 or older takes v2.7.1 first. ROOM trial=no.
+                pkg =
+                    UpdatePackage(
+                        version = "3.0.0",
+                        fromMin = "2.7.1",
+                        needKb = 2002,
+                        notes =
+                            "Adds the Wi-Fi link: Carlink can reach the adapter over Wi-Fi as well as USB, " +
+                                "through a hotspot or the adapter's own Wi-Fi. " +
+                                "Set it up under Adapter connection.",
+                    ),
+            ),
         )
 
     /** Where the adapter's update script takes the package from (ocbmd UPDATE_PACKAGE). */

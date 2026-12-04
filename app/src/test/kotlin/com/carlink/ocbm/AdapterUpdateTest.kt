@@ -97,17 +97,37 @@ class AdapterUpdateTest {
 
     // ---- two-step updates (the owner, 1 Dec) ----------------------------------------------------------
 
-    /** The published 2.7.1 as this build pins it, and a test pin for the next release, which updates from 2.7.1 only. */
-    private val published = AdapterUpdates.PINS.single().pkg
+    /** The published 2.7.1 as this build pins it, and a made-up test pin after it, which updates from 2.7.1 only, as the pinned 3.0.0 does. */
+    private val published = pinned("2.7.1")
     private val next = UpdatePackage(version = "2.8.0", fromMin = "2.7.1", needKb = 1200, notes = "A made-up next release.")
     private val pins = listOf(next, published)
 
+    /** This build's pin of [version]. */
+    private fun pinned(version: String) = AdapterUpdates.PINS.single { it.pkg.version == version }.pkg
+
     @Test
-    fun `this release pins the published 2_7_1 alone, so every adapter from 1_0_1 takes it in one step`() {
-        assertEquals(listOf("2.7.1"), AdapterUpdates.PINS.map { it.pkg.version })
+    fun `this release pins the published 2_7_1 and 3_0_0, so an adapter from 1_0_1 to 2_7_0 takes both in two steps, one on 2_7_1 takes 3_0_0, and a trial fits neither`() {
+        val real = AdapterUpdates.PINS.map { it.pkg }
+        val newest = pinned("3.0.0")
+        assertEquals("pinned in any order", listOf("2.7.1", "3.0.0"), real.map { it.version }.sorted())
         assertEquals("1.0.1", published.fromMin)
-        assertEquals(UpdateOffer.InPlace(published), updateOffer(OneFileInstall(InstallMode.FINAL, "2.6.5"), true, AdapterUpdates.PINS.map { it.pkg }, 9000))
-        assertEquals(listOf(published), UpdatePlan.steps("1.0.1", listOf(published)))
+        assertEquals("2.7.1", newest.fromMin)
+        for (have in listOf("1.0.1", "2.0.0", "2.6.5", "2.7.0")) {
+            assertEquals(have, listOf(published, newest), UpdatePlan.steps(have, real))
+            val offer = updateOffer(OneFileInstall(InstallMode.FINAL, have), true, real, 9000)
+            assertEquals(have, UpdateOffer.InPlace(published, UpdateStep(of = 2, last = newest, have = have)), offer)
+        }
+        assertEquals(UpdateOffer.InPlace(newest), updateOffer(OneFileInstall(InstallMode.FINAL, "2.7.1"), true, real, 9000))
+        assertEquals(UpdateOffer.None, updateOffer(OneFileInstall(InstallMode.FINAL, "3.0.0"), true, real, 9000))
+        // A trial has about 1252 KB free (enigy/ocbm's trial_kb): neither fits, so it finishes its install first, by the offered package's own figure.
+        assertEquals(
+            UpdateOffer.FinishFirst(published, "It needs about 3349 KB of flash, and this adapter has 1252 KB free.", UpdateStep(2, newest, "2.6.5")),
+            updateOffer(trial("2.6.5"), true, real, freeKb = 1252),
+        )
+        assertEquals(
+            UpdateOffer.FinishFirst(newest, "It needs about 2002 KB of flash, and this adapter has 1252 KB free."),
+            updateOffer(trial("2.7.1"), true, real, freeKb = 1252),
+        )
     }
 
     @Test
@@ -208,15 +228,28 @@ class AdapterUpdateTest {
     }
 
     @Test
-    fun `this release's single 2_7_1 pin says no step to any adapter, whatever first step is kept`() {
-        val single = AdapterUpdates.PINS.map { it.pkg }
-        val adapters = listOf("1.0.0", "1.0.1", "2.0.0", "2.6.5", "2.7.0", "2.7.1").flatMap { v -> InstallMode.entries.map { finalOn(v).copy(mode = it) } }
-        val kept = listOf(null, taken, taken.copy(step1 = "2.6.5", step2 = "2.7.1"), taken.copy(step1 = "1.0.1", step2 = "2.7.1"))
+    fun `this release's pins say step 1 of 2 from 1_0_1 to 2_7_0, step 2 of 2 on 2_7_1 only after its own first step, and no other, whatever first step is kept`() {
+        val real = AdapterUpdates.PINS.map { it.pkg }
+        val newest = pinned("3.0.0")
+        val ours = taken.copy(step2 = "3.0.0") // the first step a confirm of step 1 keeps with these pins: 2.7.1, then 3.0.0
+
+        fun stepOn(
+            have: String,
+            firstStep: FirstStep?,
+        ): UpdateStep? =
+            when (have) {
+                "1.0.0", "3.0.0" -> null // older than every FROM_MIN, or on the newest
+                "2.7.1" -> UpdateStep(of = 2, last = newest, have = have, at = 2).takeIf { firstStep == ours }
+                else -> UpdateStep(of = 2, last = newest, have = have)
+            }
+        val adapters = listOf("1.0.0", "1.0.1", "2.0.0", "2.6.5", "2.7.0", "2.7.1", "3.0.0").flatMap { v -> InstallMode.entries.map { finalOn(v).copy(mode = it) } }
+        val kept = listOf(null, ours, taken, taken.copy(step1 = "2.6.5", step2 = "2.7.1"), taken.copy(step1 = "1.0.1", step2 = "2.7.1"))
         for (install in adapters) {
             for (free in listOf(null, 1000, 9000)) {
                 for (firstStep in kept) {
-                    val offer = updateOffer(install, true, single, free, firstStep = firstStep)
-                    assertNull("${install.version}, ${install.mode.wire}, $free KB free, ${firstStep?.step1} then ${firstStep?.step2}: $offer", offer.step)
+                    val offer = updateOffer(install, true, real, free, firstStep = firstStep)
+                    val what = "${install.version}, ${install.mode.wire}, $free KB free, ${firstStep?.step1} then ${firstStep?.step2}: $offer"
+                    assertEquals(what, stepOn(requireNotNull(install.version), firstStep), offer.step)
                 }
             }
         }
