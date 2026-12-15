@@ -88,11 +88,37 @@ object SeamCrypto {
         ctAndTag: ByteArray,
         aad: ByteArray,
     ): ByteArray? =
+        decrypt(key, nonce) { cipher ->
+            cipher.updateAAD(aad)
+            cipher.doFinal(ctAndTag)
+        }
+
+    // Adapted from jrs04d. The authenticated header immediately precedes the encrypted frame.
+    internal fun openVideoSlice(
+        key: ByteArray,
+        seq: Long,
+        data: ByteArray,
+        header: Int,
+        length: Int,
+    ): ByteArray? {
+        if (header < 0 || header > data.size - HDR_LEN) return null
+        val body = header + HDR_LEN
+        if (length < TAG_LEN || length > data.size - body) return null
+        return decrypt(key, videoNonce(seq)) { cipher ->
+            cipher.updateAAD(data, header, HDR_LEN)
+            cipher.doFinal(data, body, length)
+        }
+    }
+
+    private inline fun decrypt(
+        key: ByteArray,
+        nonce: ByteArray,
+        read: (Cipher) -> ByteArray,
+    ): ByteArray? =
         try {
             val c = Cipher.getInstance("ChaCha20-Poly1305")
             c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce))
-            c.updateAAD(aad)
-            c.doFinal(ctAndTag)
+            read(c)
         } catch (_: Exception) {
             null
         }

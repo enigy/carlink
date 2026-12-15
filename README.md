@@ -116,11 +116,11 @@ Display mode, the loading screen photo, the driver's seat, and **Limit features 
 
 > ![Settings › Cluster & HUD › Lane guidance](docs/readme/settings-lane-guidance.png)
 
-### Calls
+### Media and Calls
 
-The call microphone, the call audio buffer, and echo and voice tests.
+Choose the music buffer under **Playback**, then scroll down for the call microphone, call audio buffer, and echo and voice tests.
 
-> ![Settings › Calls](docs/readme/settings-calls.png)
+> ![Settings › Media and Calls](docs/readme/settings-calls.png)
 
 ### Adapter Config
 
@@ -150,6 +150,8 @@ Below them are the logs:
 - **Record drive logs:** writes the app's and the adapter's logs to `Downloads/Carlink` as you drive, and keeps them 7 days.
 - **Copy logs to USB** (parked only)
 - **Save logs:** saved logs hide phone names and Bluetooth addresses.
+
+**Song info missing from the cluster/HUD?** Pick Carlink in the car's audio sources. If the songs still don't show, park and hold the steering wheel's End Call button for about 20 seconds to restart the radio. When the car stops handing the steering wheel's skip buttons to Carlink the usual way, Carlink logs it (`[SWC]` lines) and posts this hint as a notification.
 
 ## Install
 
@@ -362,7 +364,58 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Version 4.00**, out through Google Play internal testing and tested in the truck with every release. `:app`, `:bridge` and `:bridge-api` build; ktlint, detekt, Android lint and **1710 unit tests** pass.
+**Carlink 4.08** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+
+Open **Settings → About → System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
+
+The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### CarPlay display controls
+
+While parked, open **Settings → Display → CarPlay projection**. Choose 60%, 80%, Native, 105%, 110%, 115%, 120%, 125% or 140% and a maximum frame rate of Automatic, 30 or 60 FPS. Tap **Apply and restart CarPlay**. If CarPlay is connected, choose **Reset now** to reconnect with the saved settings (about 20 seconds) or **Later** to keep the current session until the next connection. Higher scales request more pixels, so controls may appear smaller. Automatic follows the display. The phone controls the actual frame rate. The 4.03 controls build on jrs04d’s projection work.
+
+- Unavailable choices depend on the display, safe area, split layout and decoder. Try 30 FPS before selecting a high scale. **Restore defaults** returns projection to Native and Automatic without changing your pane layout.
+- If a saved combination becomes unavailable, the session uses Native and Automatic. Two failed decoder configurations before the first frame trigger one reset to defaults. Waiting for the phone does not trigger recovery.
+- **CarPlay appearance** requests Follow vehicle, Light or Dark. **Always Dark Maps** requests dark maps independently. Carlink keeps the vehicle theme. Some apps and iPhone settings may override the request.
+- Under **Settings → About**, compare the requested dimensions with the decoded size. Performance logs include requested and effective scale, FPS choice and any fallback reason.
+
+### 4.07 custom logos and backgrounds
+
+1. On a USB drive, create the folder `Android/media/com.enigy.carlink3/` and copy in `logo.png` and/or `background.jpg`. Either filename accepts .png, .jpg or .jpeg. Use transparent PNG for logos. The limit per image is 12 MiB, 64 megapixels and 16,384 pixels on either side.
+2. With the vehicle parked and the drive mounted by Android, open **Settings → Display → Loading screen**. Tap **Import background** or **Import logo**, review the preview and tap **Save**. Carlink checks secondary media folders before primary storage and prefers PNG if several files match. USB adapter access alone does not mount a flash drive.
+3. The selected image is resized to fit and stored privately. You can unplug the drive. Choose Small, Medium (default) or Large for the logo. **Replace** previews a new image and **Remove** deletes the app copy after confirmation. To switch back without deleting, choose another background or logo.
+
+The Display mode group and Playback actions now use the same spacing as CarPlay projection. **About → System performance** also shows how many frames were skipped waiting for a keyframe.
+
+### 4.06 loading screen customization
+
+Open **Settings → Display → Loading screen**. Pick a scene and choose 50%, 75% or 100% background brightness. Show or hide the Carlink logo, toggle the blur behind Settings and turn startup animations on or off. Changes are saved immediately. They leave CarPlay video, day/night settings and the head unit's brightness unchanged.
+
+Existing private loading photos and logos appear as **My photo** and **My logo** when present. No system file picker is launched. These controls are adapted from jrs04d’s contribution.
+
+### 4.05 playback controls
+
+Park before changing playback settings. In **Settings → Media and Calls → Playback**, choose the music prefill target. The default keeps the previous 80 ms target and track capacity. Choose 40, 120 or 160 ms to try a different tradeoff between delay and continuity. Adaptive starts at 80 ms and adjusts between 40 and 160 ms. A new target takes effect at the next fill. Select **Apply and restart CarPlay** to reconnect now or save for later. The actual fill depends on the size of each audio packet and the track capacity.
+
+In **CarPlay projection**, Automatic keeps the previous codec policy. Prefer HEVC can lower Automatic FPS to 30 if necessary. H.264 omits the HEVC capability when an AVC decoder is available. The phone chooses the actual stream. Unsupported choices are unavailable. Restore defaults resets scale, frame rate and codec, preserving the music buffer.
+
+Adapted from jrs04d's contribution. The video path avoids copying the encrypted frame before decoding, limits queue waits to 75 ms, and waits for an independent frame after loss. Compare the requested codec choice with the delivered codec in System performance. Drive logs include codecChoice, musicBuffer, targetMs, appliedMs, refills and waitingForKeyframeDrops. Refill counts accumulate over the player lifetime. Compare consecutive values rather than summing them.
+
+### 4.04 display diagnostics
+
+Open **Settings → About → System performance** during CarPlay. **Decoder color** shows the range, standard and transfer function Android reports. Unrecognized values appear as numeric codes. These describe decoder output only. They cannot establish the original phone signal or the dashboard's contrast. This build keeps the current rendering path and makes no color adjustments.
+
+After changing scale, compare the requested and decoded sizes on the new stream. The performance log records `sizeCheck` as `match`, `mismatch` or `unknown`, plus Android's numeric `colorRange`, `colorStandard` and `colorTransfer` values. Missing values are `unknown`. A mismatch is informational and does not restart CarPlay.
+
+### Reading performance logs
+
+During streaming, Carlink writes `[PERF]` records without opening Settings. **Save Logs** includes the recent in-memory trail. For a full drive, turn on **Record drive logs** before connecting. Files stay on the head unit and follow the usual seven-day retention policy. The session number starts over when the app process restarts.
+
+- **start** identifies the route, requested resolution and frame rate, codec, decoder and decoded size when available.
+- **snapshot** reports interval counts and maximum delays roughly every 10 seconds. Use `intervalMs` for comparisons. `fps` includes idle time. `activeAvgFps` and `activeMinFps` cover the session so far, counting only sampling periods with rendered output. Low-motion content may produce few frames.
+- **event** records gaps, slow reads or dispatch, queue drops, keyframe requests, failures and the first successful output after a decoder error. Repeated notices of each type are limited to one every two seconds. All occurrences count toward the totals. `audioDecoded` counts decoded PCM buffers passed to the track. A receive delay includes scheduling time and, on the bridge, socket delivery.
+- **AV quiet** means neither video nor music arrived recently after both were active. **render quiet** means recent video arrived without new rendered frames. Their start and end times are estimates. A pause or a static screen can look like an interruption.
+- **summary** reports totals and maximum delays over a streaming session, including the last partial interval. An abrupt power loss can leave only earlier snapshots.
 
 ### Adapter
 

@@ -15,7 +15,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Parked echo test (Settings → Calls → Echo test, ported from Carlink2 [223]): how much of the call
+ * Parked echo test (Settings → Media and Calls → Echo test, ported from Carlink2 [223]): how much of the call
  * audio each mic path picks back up, and how late, without a phone call.
  *
  * Plays test sweeps on a track set up like Carlink's call track (16 kHz mono,

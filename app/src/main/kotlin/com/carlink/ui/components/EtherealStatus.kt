@@ -1,4 +1,9 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui.components
+
+import androidx.compose.ui.platform.LocalContext
+
+import com.carlink.ui.settings.LoadingAppearanceStore
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -16,6 +21,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import com.carlink.R
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
@@ -113,6 +122,11 @@ internal fun LoadingStatusView(
         )
 
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!LoadingAppearanceStore.get(LocalContext.current).state.animate) {
+            Text(LoadingSteps.label(shown.step), style = words)
+            shown.action?.let { Text(it, style = base, color = WORD_COLOR) }
+            return@Column
+        }
         EtherealLine(text = LoadingSteps.label(shown.step), style = words)
         StepDots(step = shown.step)
         Crossfade(targetState = shown.action, label = "loadingAction") { action ->
@@ -128,19 +142,68 @@ internal fun LoadingStatusView(
     }
 }
 
+@Composable
+private fun loadingBreath() =
+    rememberInfiniteTransition(label = "breath").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(BREATH_MS, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breath",
+    )
+
+/** The launcher mark settles once, then its light swells at the same pace as the words. */
+@Composable
+internal fun EtherealLogo(modifier: Modifier) {
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(LETTER_MS, easing = FastOutSlowInEasing)) }
+    val breath = loadingBreath()
+    val artwork = painterResource(R.mipmap.ic_launcher_foreground)
+    val halo = remember { BlurEffect(GLOW_BLUR_PX, GLOW_BLUR_PX, TileMode.Decal) }
+    Box(
+        modifier = modifier.graphicsLayer {
+            condense(entrance.value)
+            val swell = 1f + BREATH_SCALE * breath.value
+            scaleX *= swell
+            scaleY *= swell
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Keep the blur on a separate layer so the white stroke stays sharp at peak glow.
+        Image(
+            painter = artwork,
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(GLOW_COLOR),
+            modifier = Modifier.matchParentSize().graphicsLayer {
+                val b = breath.value
+                alpha = 0.63f + 0.37f * b
+                scaleX = 1.04f + 0.06f * b
+                scaleY = scaleX
+                renderEffect = halo
+            },
+        )
+        Image(
+            painter = artwork,
+            contentDescription = "Carlink",
+            modifier = Modifier.matchParentSize().graphicsLayer {
+                alpha = BREATH_MIN_ALPHA + (1f - BREATH_MIN_ALPHA) * breath.value
+            },
+        )
+        Image(
+            painter = painterResource(R.mipmap.ic_launcher_monochrome),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(WORD_COLOR),
+            modifier = Modifier.matchParentSize().graphicsLayer { alpha = 0.55f + 0.35f * breath.value },
+        )
+    }
+}
+
 /** One line of ethereal words; a new [text] condenses in while the old one dissolves into mist. */
 @Composable
 private fun EtherealLine(
     text: String,
     style: TextStyle,
 ) {
-    val breath =
-        rememberInfiniteTransition(label = "breath").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(BREATH_MS, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "breath",
-        )
+    val breath = loadingBreath()
     AnimatedContent(
         targetState = text,
         transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = false) },

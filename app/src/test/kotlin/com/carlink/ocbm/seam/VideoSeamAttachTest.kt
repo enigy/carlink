@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm.seam
 
 import com.carlink.logging.ProbeLog
@@ -121,5 +122,37 @@ class VideoSeamAttachTest {
         assertEquals(3L, seam.decryptOk.get()) // all three decrypted; only one had nowhere to go
         assertEquals(0L, seam.decryptFail.get())
         assertEquals(0L, seam.gaps.get()) // and the sequence never broke
+    }
+
+    @Test
+    fun `a sequence gap withholds dependent frames until a keyframe arrives`() {
+        val pipe = SeamPipe(1 shl 20)
+        var requests = 0
+        val seam = VideoSeam(pipe, log) { requests++ }
+        val key = ByteArray(32) { 0x5A }
+        seam.feed(videoMsg(SeamCrypto.MARK_KEY, key + le64(1L)))
+
+        fun feed(
+            seq: Long,
+            independent: Boolean,
+        ) {
+            val hdr = ByteArray(SeamCrypto.HDR_LEN)
+            hdr[4] = SeamCrypto.OPCODE_FRAME.toByte()
+            if (independent) hdr[5] = SeamCrypto.KEYFRAME_BIT.toByte()
+            val au = be32(2) + byteArrayOf(if (independent) 0x65 else 0x41, seq.toByte())
+            seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(seq) + hdr + seal(key, independentVideoNonce(seq), hdr, au)))
+        }
+
+        feed(0, true)
+        feed(2, false)
+        feed(3, false)
+        feed(4, true)
+        feed(5, false)
+        pipe.close()
+
+        assertEquals(1L, seam.gaps.get())
+        assertEquals(2L, seam.waitingForKeyframeDrops.get())
+        assertEquals(3L, seam.framesOut.get())
+        assertEquals(3, requests)
     }
 }

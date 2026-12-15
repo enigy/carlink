@@ -86,7 +86,7 @@ internal data class CallPath(
 /**
  * The call paths worth comparing on this head unit, Carlink's own first:
  *  - "System choice": VOICE_COMMUNICATION, no app effects, mode untouched — what
- *    [MicrophoneCaptureManager] records when Settings → Calls → Call microphone is System choice.
+ *    [MicrophoneCaptureManager] records when Settings → Media and Calls → Call microphone is System choice.
  *  - "Android echo canceller (Carlink2)": VOICE_COMMUNICATION with AEC/NS/AGC in
  *    MODE_IN_COMMUNICATION — Carlink2's Automatic ([193]/[194]/[235]).
  *  - "Android echo canceller, normal mode": the same effects without the mode, to see which of the two matters.

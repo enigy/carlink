@@ -62,6 +62,14 @@ import java.io.File
  * - `wifi_addr --es host <IPv4> [--ei port <n>]`: the Wi-Fi link's search tries only this address (port 7020 unless
  *   given), for this process: the bench emulator reaches the adapter through the Mac, and no mDNS crosses that. An empty
  *   host clears it. Needs no session; takes effect at the next connect (Reset connection).
+ * - `swc_episode`, then `swc_recover`: the steering-wheel routing hint ([SWC]) on a bench watch of its own ([WheelBench]),
+ *   eligible and counting every press. `swc_episode`: three presses the car's HUD service didn't route, logged half a
+ *   second later, start an episode and post the hint (heads-up only when the running manager's drive monitor knows the
+ *   car is parked, else quietly); again within the episode, no second hint. `swc_recover`: a routed press ends the
+ *   episode and takes the hint down. The real watch, its episode and its "routed before" flag are untouched. Needs no
+ *   session. From Android 13 (the bench emulator, not the head unit's 12L) the hint needs the notification permission,
+ *   which Carlink never asks for: `pm grant com.enigy.carlink3 android.permission.POST_NOTIFICATIONS` first, or the
+ *   episode's line reads "hint not shown (notifications are off)".
  */
 class BenchReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -84,6 +92,12 @@ class BenchReceiver : BroadcastReceiver() {
             val store = ConnectLedgerStore.get(context)
             logInfo("[bench] $what", tag = Logger.Tags.USB)
             scope.launch { if (what == "ledger") printLedger(store) else clearLedger(store) }
+            return
+        }
+        if (what == WheelBench.EPISODE || what == WheelBench.RECOVER) {
+            // The bench's own routing watch, on this (main) thread: no manager needed, and the real watch is left alone.
+            logInfo("[bench] $what", tag = Logger.Tags.USB)
+            WheelBench.act(context, what)
             return
         }
         if (m == null) {

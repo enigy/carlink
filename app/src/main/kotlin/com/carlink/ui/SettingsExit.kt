@@ -32,8 +32,21 @@ internal class SettingsExit(
     var asking by mutableStateOf(emptyList<String>())
         private set
 
+    var projectionPrompt by mutableStateOf(false)
+        private set
+
+    fun projectionSaved(outcome: DisplayModeOutcome) {
+        if (outcome != DisplayModeOutcome.DEFERRED) return
+        val current = built() ?: return
+        val next = saved()
+        if (current.layout.copy(layout = next.layout.layout, width = next.layout.width) == next.layout) return
+        asking = current.differences(next)
+        projectionPrompt = true
+    }
+
     /** Settings opened: what is saved now is what this visit's changes are measured from. */
     fun opened() {
+        projectionPrompt = false
         openedWith = saved()
         asking = emptyList()
     }
@@ -47,6 +60,12 @@ internal class SettingsExit(
 
     /** The driver answered (or dismissed the question). */
     fun answered() {
+        if (projectionPrompt) {
+            // Later keeps Settings open. Only acknowledge projection so other edits still prompt on exit.
+            val next = saved().layout
+            openedWith = openedWith?.let { it.copy(layout = next.copy(layout = it.layout.layout, width = it.layout.width)) }
+            projectionPrompt = false
+        }
         asking = emptyList()
     }
 
@@ -78,10 +97,16 @@ internal fun SettingsExitPrompt(
     onLater: () -> Unit,
 ) {
     val names = exit.asking
+    val projection = exit.projectionPrompt
     if (names.isEmpty()) return
     CarlinkDialog(
-        title = "Reset the connection?",
-        text = SettingsExit.question(names),
+        title = if (projection) "Restart CarPlay now?" else "Reset the connection?",
+        text =
+            if (projection) {
+                "Settings saved. Reset now to apply all saved changes. CarPlay will disconnect for about 20 seconds. Choose Later to apply them on the next connection."
+            } else {
+                SettingsExit.question(names)
+            },
         confirmLabel = "Reset now",
         onConfirm = {
             logWarn("[UI_ACTION] Settings exit: Reset now for $names", tag = "UI")
@@ -91,7 +116,7 @@ internal fun SettingsExitPrompt(
         onDismiss = {
             logInfo("[UI_ACTION] Settings exit: later for $names", tag = "UI")
             exit.answered()
-            onLater()
+            if (!projection) onLater()
         },
         icon = Icons.Default.Sync,
         dismissLabel = "Later",

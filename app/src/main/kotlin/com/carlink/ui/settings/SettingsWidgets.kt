@@ -282,12 +282,14 @@ internal fun <T : Labelled> ChoiceSetting(
 }
 
 /** A labelled single choice as a segmented row; applies the moment it is tapped. [selected] null: no option shows as chosen. */
+@Suppress("LongParameterList") // A segmented choice can disable individual unsupported options.
 @Composable
 internal fun <T : Labelled> ChoiceRow(
     options: List<T>,
     selected: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    available: (T) -> Boolean = { true },
     label: (T) -> String = { it.label },
 ) {
     val colors = MaterialTheme.colorScheme
@@ -296,6 +298,7 @@ internal fun <T : Labelled> ChoiceRow(
     SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
+                enabled = available(option),
                 selected = option == selected,
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),

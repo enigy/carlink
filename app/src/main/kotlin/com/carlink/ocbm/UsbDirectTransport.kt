@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm
 
 import android.hardware.usb.UsbConstants
@@ -75,6 +76,7 @@ class UsbDirectTransport private constructor(
 
     private val running = AtomicBoolean(false)
     private val guard = Any()
+    internal var readIssue: ((Long, Int) -> Unit)? = null
     private var inFlight = 0
     private var ended = false
     private var closed = false
@@ -105,9 +107,20 @@ class UsbDirectTransport private constructor(
     }
 
     private fun pump() {
+        var nextReport = 0L
+        var failures = 0L
         val buf = ByteArray(READ_BUF)
         while (running.get()) {
+            val start = System.nanoTime()
             val n = transfer(-1) { it.bulkTransfer(bulkIn, buf, buf.size, READ_TIMEOUT_MS) }
+            val end = System.nanoTime()
+            if (n <= 0) failures++
+            val delayed = n <= 0 || end - start >= 750_000_000L
+            if (running.get() && delayed) readIssue?.invoke((end - start) / 1_000_000, n)
+            if (running.get() && delayed && end >= nextReport) {
+                log.w("USB direct read result=$n elapsedMs=${(end - start) / 1_000_000} totalEmptyOrFailed=$failures")
+                nextReport = end + 2_000_000_000L
+            }
             when {
                 !running.get() -> return
                 n > 0 -> deliver(buf, n)

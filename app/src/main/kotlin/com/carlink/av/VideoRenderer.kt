@@ -55,6 +55,9 @@ class VideoRenderer(
     private val setups: StreamSetups? = null,
     private val onKeyframeNeeded: () -> Unit = {},
 ) {
+    internal var onStartupFailure: (() -> Unit)? = null
+    internal var onFirstOutput: (() -> Unit)? = null
+    internal var performance: () -> StreamPerformance? = { null }
     private val log = ProbeLog.sub("video")
     private val running = AtomicBoolean(false)
 
@@ -68,6 +71,11 @@ class VideoRenderer(
     @Volatile var videoCodec: VideoCodec? = null
         private set
 
+    @Volatile var decoderName: String? = null
+        private set
+
+    @Volatile internal var output: DecoderOutput? = null
+        private set
     val framesRendered = AtomicLong(0)
     val bytesIn = AtomicLong(0)
     val ausDropped = AtomicLong(0)
@@ -290,6 +298,8 @@ class VideoRenderer(
     private fun releaseCodec() {
         val c = codec ?: return
         codec = null
+        decoderName = null
+        output = null
         configured = false
         aheadUnproven = false
         builtAhead = false
@@ -332,6 +342,7 @@ class VideoRenderer(
                 mc.configure(fmt, surface, null, 0)
                 mc.start()
                 codec = mc
+                decoderName = mc.name
                 configuredCsd = s.csd
                 configured = true
                 picture?.decoderReady()
@@ -361,6 +372,8 @@ class VideoRenderer(
                     log.w("the decoder could not be built ahead (${failure.message}): the stream's own parameter sets build it")
                 } else {
                     configureFailedAt = now
+                    if (surface.isValid) onStartupFailure?.invoke()
+                    performance()?.add(Metric.VIDEO_ERROR, detail = "stage=configure")
                     log.e("configure failed (retry in ${CONFIGURE_RETRY_MS}ms): ${failure.message}")
                 }
             }
@@ -391,6 +404,7 @@ class VideoRenderer(
             ib.clear()
             if (ib.remaining() < auBytes.size) {
                 c.queueInputBuffer(idx, 0, 0, 0, 0)
+                performance()?.add(Metric.DROP)
                 ausDropped.incrementAndGet()
                 log.e("AU ${auBytes.size} B exceeds input buffer ${ib.remaining()} B — dropped, requesting keyframe")
                 requestKeyframe()
@@ -430,6 +444,7 @@ class VideoRenderer(
         wait: Long,
     ) {
         val ahead = builtAhead && framesRendered.get() == 0L
+        performance()?.add(Metric.VIDEO_ERROR, detail = "stage=decode")
         log.e("codec in error state: ${e.message} — resetting" + if (ahead) " (it was built ahead)" else "")
         releaseCodec()
         if (ahead && setups?.buildAhead?.turnOff() == true) log.w("the decoder built ahead failed at its first use: not building ahead again")
@@ -466,7 +481,9 @@ class VideoRenderer(
             if (outIdx >= 0) {
                 if (release(c, outIdx, info)) until = 0L
             } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                log.i("output format: ${c.outputFormat}")
+                val format = c.outputFormat
+                output = DecoderOutput.read { key -> if (format.containsKey(key)) format.getInteger(key) else null }
+                log.i("output format: $format")
             } else if (outIdx != MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED && !stillLooking(until)) {
                 return // INFO_TRY_AGAIN_LATER
             }
@@ -498,8 +515,10 @@ class VideoRenderer(
 
     /** A real frame, judged under [wait], went to the surface: counted, offered while that wait is open, and logged now and then. */
     private fun frameDrawn(wait: Long) {
+        performance()?.output(Metric.VIDEO)
         val n = framesRendered.incrementAndGet()
         picture?.drawn(wait)
+        if (n == 1L) onFirstOutput?.invoke()
         if (n == 1L) log.i("FIRST FRAME RENDERED")
         if (n % LOG_EVERY_FRAMES == 0L) log.i("$n frames rendered (${bytesIn.get()} B in)")
     }

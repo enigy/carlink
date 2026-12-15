@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings → Calls → Call audio tests (ported from Carlink2 [223]/[224]): which call path gives the
+ * Settings → Media and Calls → Call audio tests (ported from Carlink2 [223]/[224]): which call path gives the
  * caller the least echo and the clearest voice on this truck. Both run parked, without a call, and
  * try every path in `callPathsToCompare`: Carlink's two Call microphone choices, Carlink2's
  * equivalents, and the raw mic as the baseline. Summaries show here; the details go to the log
@@ -42,13 +42,15 @@ internal fun CallAudioTests(
 ) {
     // One Column, spaced like CallsPane's, so this emits a single node (ComposeMultipleContentEmitters).
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        SectionLabel("Call audio tests", modifier = Modifier.padding(top = 16.dp))
-        Text(
-            "Park, pause music and keep the cabin quiet. Turn the volume up to a normal call level first.",
-            style = SettingsStyle.Body,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        SectionLabel("Call audio tests")
         SettingsGroup {
+            Text(
+                "Park, pause music and keep the cabin quiet. Turn the volume up to a normal call level first.",
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                style = SettingsStyle.RowSubtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            GroupDivider()
             EchoTestRow(carlinkManager)
             GroupDivider()
             VoiceTestRow(carlinkManager)

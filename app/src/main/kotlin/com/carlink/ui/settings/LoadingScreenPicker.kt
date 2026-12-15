@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui.settings
 
 import android.content.res.Resources
@@ -45,15 +46,14 @@ import kotlinx.coroutines.withContext
 /** Scenes per row in the picker. */
 private const val PER_ROW = 3
 
-/** Thumbnails decode to about this width: six full 2400 px scenes would cost ~90 MB of bitmaps. */
+/** Decode thumbnails near this width to avoid holding every scene at full size. */
 private const val THUMB_WIDTH_PX = 480
 
 /** The connecting screen is 2400x966; the thumbnails crop to the same shape. */
 private const val SCENE_ASPECT = 2400f / 966f
 
 /**
- * The Loading screen choice as a grid of picture cards: the two brand scenes and the brand-free
- * photos. Applied the moment it is tapped (app-only setting; the box never sees it).
+ * The loading screen choices apply immediately when tapped, without reconnecting to the adapter.
  */
 @Composable
 internal fun LoadingScreenPicker(
@@ -62,7 +62,9 @@ internal fun LoadingScreenPicker(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        BackgroundLogoConfig.entries.chunked(PER_ROW).forEach { row ->
+        val store = LoadingAppearanceStore.get(LocalContext.current)
+        val hasPhoto = store.has(false)
+        BackgroundLogoConfig.entries.filter { it.available(hasPhoto) }.chunked(PER_ROW).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 row.forEach { scene ->
                     SceneCard(scene, scene == selected, onClick = { onSelect(scene) }, modifier = Modifier.weight(1f))
@@ -88,7 +90,16 @@ private fun SceneCard(
         border = BorderStroke(3.dp, if (selected) colors.primary else LocalCarlinkColors.current.cardEdge),
     ) {
         Column {
-            SceneThumbnail(scene.drawableRes, Modifier.fillMaxWidth().aspectRatio(SCENE_ASPECT))
+            val thumb = Modifier.fillMaxWidth().aspectRatio(SCENE_ASPECT)
+            if (scene == BackgroundLogoConfig.IMPORTED) {
+                Box(thumb) {
+                    importedImage(false, THUMB_WIDTH_PX)?.let {
+                        Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                }
+            } else {
+                SceneThumbnail(scene.drawableRes, thumb)
+            }
             Row(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,

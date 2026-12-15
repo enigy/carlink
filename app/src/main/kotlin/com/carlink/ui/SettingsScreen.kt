@@ -81,6 +81,7 @@ import com.carlink.ui.settings.LayoutConfig
 import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.LocalPaneScroll
 import com.carlink.ui.settings.PaneScroll
+import com.carlink.ui.settings.PerformancePanel
 import com.carlink.ui.settings.PhonesPane
 import com.carlink.ui.settings.RouteText
 import com.carlink.ui.settings.ScrollColumn
@@ -264,8 +265,15 @@ private fun CategoryPane(
 ) {
     when (category) {
         SettingsCategory.PHONES -> PhonesPane(panes.carlinkManager, panes.live, onOpenProfile = onOpenProfile)
-        SettingsCategory.DISPLAY -> DisplayPane(savedMode = savedMode, onApply = onApplyMode, onApplyLayout = onApplyLayout)
-        SettingsCategory.CALLS -> CallsPane(panes.carlinkManager)
+        SettingsCategory.DISPLAY ->
+            DisplayPane(
+                manager = panes.carlinkManager,
+                savedMode = savedMode,
+                onApply = onApplyMode,
+                onApplyLayout = onApplyLayout,
+                onApplyProjection = panes.actions.onApplyProjection,
+            )
+        SettingsCategory.CALLS -> CallsPane(panes.carlinkManager, panes.actions.onApplyProjection)
         SettingsCategory.CLUSTER -> ClusterPane(panes.live, onResetCluster = panes.actions.onResetCluster)
         SettingsCategory.VEHICLE -> VehiclePane()
         SettingsCategory.TROUBLESHOOT -> TroubleshootPane(panes.carlinkManager, panes.live, connected = panes.connected)
@@ -282,7 +290,10 @@ private fun CategoryPane(
             // set-up of the driver's, where Carlink's own restart on the link stands instead.
             val restart by manager.linkRestart.status.collectAsState()
             val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly, offLink = panes.live.headUnitOffLink, restart = restart)
-            AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                PerformancePanel(manager, routeLine)
+                AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
+            }
         }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
     }

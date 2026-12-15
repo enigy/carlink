@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm.seam
 
 import com.carlink.logging.ProbeLog
@@ -172,52 +173,60 @@ class SeamTest {
     }
 
     @Test
-    fun `sequence gap fires the keyframe request and the counter resyncs to the wire`() {
+    fun `sequence gap waits for a keyframe and resyncs to the absolute wire counter`() {
         val pipe = SeamPipe(1 shl 20)
-        var gaps = 0
-        val seam = VideoSeam(pipe, log) { gaps++ }
+        var requests = 0
+        val seam = VideoSeam(pipe, log) { requests++ }
         val key = ByteArray(32) { 0x11 }
         seam.feed(videoMsg(SeamCrypto.MARK_KEY, key + le64(1L)))
 
-        fun frameAt(seq: Long) {
-            val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe = false)
-            val au = avccAu(byteArrayOf(0x02, 0x11))
+        fun frameAt(
+            seq: Long,
+            keyframe: Boolean = false,
+        ) {
+            val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe)
+            val au = avccAu(byteArrayOf(if (keyframe) 0x26 else 0x02, 0x11))
             val body = seal(key, independentVideoNonce(seq), hdr, au)
             seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(seq) + hdr + body))
         }
 
         frameAt(0)
         frameAt(1)
-        assertEquals(0, gaps)
-        frameAt(9) // seq jumped — frames were lost
-        assertEquals(1, gaps)
-        // Resynced to the wire's absolute seq, so the next in-order frame is NOT a second gap. If the
-        // counter were incremented locally instead, every subsequent frame would look like a gap.
+        assertEquals(0, requests)
+        frameAt(9)
         frameAt(10)
-        assertEquals(1, gaps)
+        assertEquals(1L, seam.gaps.get()) // The jump to 9 is the only gap.
+        assertEquals(2L, seam.waitingForKeyframeDrops.get())
+        assertTrue("dropped dependent frames keep requesting an IDR", requests > 0)
+        assertEquals(2L, seam.framesOut.get())
         assertEquals(4L, seam.decryptOk.get())
+        frameAt(11, keyframe = true)
+        frameAt(12)
+        assertEquals(4L, seam.framesOut.get())
     }
 
     @Test
     fun `decrypt failure still advances seq so the next good frame is not a phantom gap`() {
         val pipe = SeamPipe(1 shl 20)
-        var gaps = 0
-        val seam = VideoSeam(pipe, log) { gaps++ }
+        var requests = 0
+        val seam = VideoSeam(pipe, log) { requests++ }
         val key = ByteArray(32) { 0x22 }
         seam.feed(videoMsg(SeamCrypto.MARK_KEY, key + le64(1L)))
 
         val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe = false)
-        // Ciphertext that will not authenticate.
         val junk = ByteArray(64) { 0x5A }
         seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(0L) + hdr + junk))
         assertEquals(1L, seam.decryptFail.get())
-        assertEquals(1, gaps) // the failure itself asked for a keyframe
+        assertEquals(1, requests)
 
+        val idrHeader = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe = true)
         val au = avccAu(byteArrayOf(0x26, 0x01))
-        val body = seal(key, independentVideoNonce(1L), hdr, au)
-        seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(1L) + hdr + body))
-        assertEquals(1, gaps) // seq 0 -> 1 is contiguous: no second gap
+        val body = seal(key, independentVideoNonce(1L), idrHeader, au)
+        seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(1L) + idrHeader + body))
+        assertEquals(0L, seam.gaps.get())
+        assertEquals(1, requests)
         assertEquals(1L, seam.decryptOk.get())
+        assertEquals(1L, seam.framesOut.get())
     }
 
     @Test
@@ -627,27 +636,73 @@ class SeamTest {
     }
 
     @Test
-    fun `a video frame shed for a stopped decoder asks for a keyframe, and so does the next one taken`() {
+    fun `video overflow skips dependent frames and resumes at an independent frame`() {
         val pipe = SeamPipe(10, queueDepth = 8, stallLimitMs = 20)
-        var gaps = 0
-        val seam = VideoSeam(pipe, log) { gaps++ }
+        var requests = 0
+        val seam = VideoSeam(pipe, log) { requests++ }
         val key = ByteArray(32) { 0x22 }
         seam.feed(videoMsg(SeamCrypto.MARK_KEY, key + le64(1L)))
 
-        fun frameAt(seq: Long) {
-            val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe = false)
-            val body = seal(key, independentVideoNonce(seq), hdr, avccAu(byteArrayOf(0x02, 0x11, 0x12, 0x13, 0x14)))
+        fun frameAt(
+            seq: Long,
+            keyframe: Boolean = false,
+        ) {
+            val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe)
+            val nal = byteArrayOf(if (keyframe) 0x26 else 0x02, 0x11, 0x12, 0x13, 0x14)
+            val body = seal(key, independentVideoNonce(seq), hdr, avccAu(nal))
             seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(seq) + hdr + body))
         }
 
-        frameAt(0) // 4 + 4 + 5 = 13 B: over the 10 B cap once in
-        assertEquals(0, gaps)
-        frameAt(1)
-        assertEquals("shed: the decoder needs an IDR", 1, gaps)
-        assertEquals(1L, seam.framesOut.get())
+        frameAt(0) // One frame fills the small pipe.
+        assertEquals(0, requests)
+        frameAt(1) // Shedding this frame invalidates later references to it.
+        assertEquals(1L, pipe.shed.get())
+        assertEquals(1, requests)
         assertTrue(readMsg(pipe) != null)
         frameAt(2)
-        assertEquals("the first frame taken after the gap asks again", 2, gaps)
+        assertEquals(1L, seam.waitingForKeyframeDrops.get())
+        assertEquals(1L, seam.framesOut.get())
+        frameAt(3, keyframe = true)
         assertEquals(2L, seam.framesOut.get())
+    }
+
+    @Test
+    fun `config shed by a full queue is replayed atomically before a recovery keyframe`() {
+        val pipe = SeamPipe(1 shl 20, queueDepth = 1, stallLimitMs = 20)
+        val seam = VideoSeam(pipe, log) { }
+        val key = ByteArray(32) { 0x22 }
+        seam.feed(videoMsg(SeamCrypto.MARK_KEY, key + le64(1L)))
+
+        val sps = byteArrayOf(0x67, 0x42, 0, 0x1E)
+        val pps = byteArrayOf(0x68, 0x11)
+        val rec =
+            byteArrayOf(1, 0x42, 0, 0x1E, 0xFF.toByte(), 0xE1.toByte(), 0, 4) +
+                sps + byteArrayOf(1, 0, 2) + pps
+        val cfgHdr = videoHeader(SeamCrypto.OPCODE_CONFIG, keyframe = false)
+
+        // Occupy the only queue slot. The config arrives with the decoder blocked.
+        assertTrue(pipe.write(be32(2) + byteArrayOf(3, 4)))
+        seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(0L) + cfgHdr + rec))
+        assertEquals(1L, pipe.shed.get())
+        assertArrayEquals(byteArrayOf(3, 4), readMsg(pipe))
+
+        // Inspect the NAL itself: a dependent frame marked keyframe on the wire is ignored.
+        val hdr = videoHeader(SeamCrypto.OPCODE_FRAME, keyframe = true)
+
+        fun frameAt(
+            seq: Long,
+            nal: ByteArray,
+        ) {
+            val body = seal(key, independentVideoNonce(seq), hdr, avccAu(nal))
+            seam.feed(videoMsg(SeamCrypto.MARK_FRAME, le64(seq) + hdr + body))
+        }
+        frameAt(0, byteArrayOf(0x41, 0x11))
+        assertEquals(1L, seam.waitingForKeyframeDrops.get())
+        val idr = byteArrayOf(0x65, 0x11)
+        frameAt(1, idr)
+        assertEquals(2L, seam.framesOut.get())
+        assertEquals(1L, pipe.shed.get())
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1) + sps + byteArrayOf(0, 0, 0, 1) + pps, readMsg(pipe))
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1) + idr, readMsg(pipe))
     }
 }

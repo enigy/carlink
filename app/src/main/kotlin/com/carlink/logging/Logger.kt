@@ -9,9 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - Uniform call surface (v/d/i/w/e plus the top-level logDebug/logInfo/logWarn/logError).
  * - logcat policy: DEBUG builds emit everything; RELEASE builds emit WARN/ERROR only, plus
- *   [Tags.PROTO_UNKNOWN] which always passes (protocol anomalies must reach logcat for
- *   post-mortem forensics). The log-to-file feature was removed in this variant — there is
- *   no listener fan-out and no preset/level UI.
+ *   [Tags.PROTO_UNKNOWN] and [Tags.PERF]. INFO and above always reach the trail and optional drive log.
  * - Zero-cost [logDebugOnly] family: the message lambda runs only when debug logging is
  *   enabled AND the tag is enabled, so release builds compile verbose call sites to no-ops.
  *
@@ -32,6 +30,7 @@ object Logger {
     }
 
     object Tags {
+        const val PERF = "PERF"
         const val USB = "USB"
         const val VIDEO = "VIDEO"
         const val AUDIO = "AUDIO"
@@ -65,6 +64,9 @@ object Logger {
         const val NAVI = "NAVI"
         const val CLUSTER = "CLUSTER"
         const val ICON_SHIM = "ICON_SHIM"
+
+        /** Whether the car's HUD service routes the steering wheel's skips to Carlink (media/WheelRoutingWatch). */
+        const val SWC = "SWC"
     }
 
     @Volatile
@@ -142,12 +144,13 @@ object Logger {
         message: String,
         throwable: Throwable? = null,
     ) {
-        // DEBUG builds: emit everything. RELEASE builds: WARN/ERROR only, plus PROTO_UNKNOWN — unless
+        // DEBUG builds: emit everything. RELEASE builds: WARN/ERROR only, plus PROTO_UNKNOWN and PERF — unless
         // Settings → Verbose Logs lifted the filter (VerboseLogging), which lets INFO through too.
         val emit =
             BuildConfig.DEBUG ||
                 level.priority >= Level.WARN.priority ||
                 tag == Tags.PROTO_UNKNOWN ||
+                tag == Tags.PERF ||
                 (releaseVerbose && level.priority >= Level.INFO.priority)
         val formattedMessage = if (tag != null) "[$tag] $message" else message
         // The in-process trail (LogTrail) keeps INFO and above regardless of the logcat filter, so

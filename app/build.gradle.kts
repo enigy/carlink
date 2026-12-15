@@ -34,7 +34,7 @@ android {
         targetSdk = 36
         // versionCode is the single source of truth (Play requires a monotonic integer; it is also
         // the release tag vNNN). versionName is DERIVED so the two can never drift: 1 -> "0.01".
-        val appVersionCode = 400
+        val appVersionCode = 408
         versionCode = appVersionCode
         versionName = "%d.%02d".format(appVersionCode / 100, appVersionCode % 100)
 
@@ -96,7 +96,9 @@ android {
         release {
             buildConfigField("boolean", "STOCK_CONVERSION", (stockConversion ?: true).toString())
             buildConfigField("boolean", "ADAPTER_UPDATES", (adapterUpdates ?: true).toString())
-            signingConfig = signingConfigs.getByName("release")
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

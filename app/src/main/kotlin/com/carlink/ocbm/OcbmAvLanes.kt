@@ -1,5 +1,9 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm
 
+import com.carlink.av.Metric
+import com.carlink.av.Peak
+import com.carlink.av.StreamPerformance
 import com.carlink.logging.ProbeLog
 import com.carlink.ocbm.seam.AudioSeam
 import com.carlink.ocbm.seam.MetadataSeam
@@ -101,9 +105,51 @@ class OcbmAvLanes(
     // Not thread-safe by design: the seams keep unsynchronized reassembly buffers, and confining every
     // feed to the single read thread is what makes that safe without a lock on the hot path.
 
-    fun feedVideo(p: ByteArray) = videoSeam.feed(p)
+    @Volatile var longestVideoProcessingMs = 0L
+        private set
 
-    fun feedMedia(p: ByteArray) = audioSeam.feedMedia(p)
+    @Volatile var longestMusicProcessingMs = 0L
+        private set
+
+    @Volatile internal var performance: StreamPerformance? = null
+
+    @Volatile internal var videoNs = 0L
+        private set
+
+    @Volatile internal var mediaNs = 0L
+        private set
+
+    fun feedVideo(p: ByteArray) {
+        val started = System.nanoTime()
+        videoNs = started
+        val session = performance
+        session?.arrival(Peak.VIDEO_GAP, Metric.VIDEO_GAP, started / 1_000_000, 750)
+        val gaps = videoSeam.gaps.get()
+        val skipped = videoSeam.waitingForKeyframeDrops.get()
+        videoSeam.feed(p)
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        longestVideoProcessingMs = maxOf(longestVideoProcessingMs, elapsed)
+        session?.observe(Peak.VIDEO, elapsed)
+        val lost = videoSeam.gaps.get() - gaps
+        if (lost > 0) session?.add(Metric.SEQUENCE, lost)
+        val withheld = videoSeam.waitingForKeyframeDrops.get() - skipped
+        if (withheld > 0) session?.add(Metric.WAIT_KEYFRAME, withheld)
+    }
+
+    val arrivals = com.carlink.av.ArrivalGaps(750)
+    val mediaArrivals = com.carlink.av.ArrivalGaps(250)
+
+    fun feedMedia(p: ByteArray) {
+        val started = System.nanoTime()
+        mediaNs = started
+        mediaArrivals.record(started / 1_000_000)
+        val session = performance
+        session?.arrival(Peak.MUSIC_GAP, Metric.MUSIC_GAP, started / 1_000_000, 250)
+        audioSeam.feedMedia(p)
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        longestMusicProcessingMs = maxOf(longestMusicProcessingMs, elapsed)
+        session?.observe(Peak.MUSIC, elapsed)
+    }
 
     fun feedVoice(p: ByteArray) = audioSeam.feedVoice(p)
 
@@ -123,6 +169,7 @@ class OcbmAvLanes(
      * consumer EOF, so the joins can actually complete instead of timing out.
      */
     fun close() {
+        performance?.finish()
         if (!closed.compareAndSet(false, true)) return
         videoSeam.attach(null)
         mediaPipe.close()

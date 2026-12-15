@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.VisibleForTesting
 import com.carlink.logging.Logger
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
@@ -70,10 +71,7 @@ class DriveStateMonitor(
     private val handler = Handler(Looper.getMainLooper())
 
     private val listener =
-        CarUxRestrictionsManager.OnUxRestrictionsChangedListener { r ->
-            publish(r.isRequiresDistractionOptimization)
-            setParked(!r.isRequiresDistractionOptimization)
-        }
+        CarUxRestrictionsManager.OnUxRestrictionsChangedListener { r -> onReading(r.isRequiresDistractionOptimization) }
 
     /** Idempotent. Safe to call on any device; a no-op where there is no car service. */
     fun start() {
@@ -82,6 +80,10 @@ class DriveStateMonitor(
             logInfo("[DRIVE] Not an automotive build — drive-state tracking disabled", tag = Logger.Tags.ADAPTR)
             return
         }
+
+        // Before the car service can answer (createCar may call back right here): until this monitor reads parked,
+        // DrivingState.parked stays false, whatever an earlier monitor last read.
+        DrivingState.monitorStarted(this)
 
         // CAR_WAIT_TIMEOUT_DO_NOT_WAIT: the blocking form of createCar can stall for seconds if
         // car service is still coming up, and this runs on the main thread during startup.
@@ -100,6 +102,8 @@ class DriveStateMonitor(
         car = null
         connected = false
         parked = false
+        // Closed while parked must not leave the screens believing it (the process lives on through the media service).
+        DrivingState.monitorStopped(this)
     }
 
     private fun onCarReady(c: Car) {
@@ -117,11 +121,19 @@ class DriveStateMonitor(
             mgr.registerListener(listener)
             // Prime from the current value: registerListener does not replay, so without this a
             // session that starts while already in Drive would never be told.
-            val current = mgr.currentCarUxRestrictions
-            publish(current?.isRequiresDistractionOptimization ?: false)
-            // A missing reading primes driving false, but it says nothing about being parked.
-            setParked(current?.isRequiresDistractionOptimization == false)
+            onReading(mgr.currentCarUxRestrictions?.isRequiresDistractionOptimization)
         }.onFailure { logWarn("[DRIVE] registerListener failed: ${it.message}", tag = Logger.Tags.ADAPTR) }
+    }
+
+    /**
+     * One reading from the car service: the priming one (null when it had none to give) or a change. Internal for the
+     * tests, which have no car service and play its readings here.
+     */
+    @VisibleForTesting
+    internal fun onReading(requiresDistractionOptimization: Boolean?) {
+        publish(requiresDistractionOptimization ?: false)
+        // A missing reading primes driving false, but it says nothing about being parked.
+        setParked(requiresDistractionOptimization == false)
     }
 
     private fun onCarLost() {
@@ -131,12 +143,15 @@ class DriveStateMonitor(
         setParked(false)
     }
 
-    /** Edge-triggered, like [publish]: [onParkedChanged] hears only a change. */
+    /**
+     * [onParkedChanged] hears only a change, like [publish]. [DrivingState] hears every reading, so it holds this
+     * monitor's last one whatever [parked] said before: its edge check once swallowed a new monitor's first reading.
+     */
     private fun setParked(now: Boolean) {
+        DrivingState.monitorReading(this, now)
         if (now == parked) return
         parked = now
         logInfo("[DRIVE] parked=$now", tag = Logger.Tags.ADAPTR)
-        DrivingState.setParked(now)
         handler.post { onParkedChanged?.invoke(now) }
     }
 
