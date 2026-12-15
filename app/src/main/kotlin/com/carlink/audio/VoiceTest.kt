@@ -14,7 +14,7 @@ import androidx.core.content.ContextCompat
 import kotlin.math.min
 
 /**
- * Parked voice test (Settings → Calls → Voice test, ported from Carlink2 [224]): records the driver
+ * Parked voice test (Settings → Media and Calls → Voice test, ported from Carlink2 [224]): records the driver
  * counting aloud on every path in [callPathsToCompare], then plays every take back through the
  * speakers, so the driver hears what each path would send the caller. The echo test alone can't
  * pick a path: a path can have no echo because it hears nothing (an empty Voice_Uplink bus), and a

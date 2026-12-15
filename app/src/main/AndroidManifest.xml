@@ -100,6 +100,12 @@
              USB drive (util/FilesLauncher, Carlink2 [210]). -->
         <package android:name="com.android.documentsui" />
         <package android:name="com.google.android.documentsui" />
+        <!-- The car's media services that route a steering-wheel press ([SWC], media/WheelRoutingHost): their versions in
+             the start-of-run line, and the HUD service's presence before the song info hint is shown. -->
+        <package android:name="com.gm.rhmi" />
+        <package android:name="com.gm.car.media.gmcarmediaservice" />
+        <package android:name="com.gm.gmaudio.server" />
+        <package android:name="com.android.car.media" />
     </queries>
 
     <application

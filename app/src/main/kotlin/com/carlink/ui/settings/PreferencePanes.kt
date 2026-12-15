@@ -29,14 +29,13 @@ import com.carlink.logging.logWarn
 private val PANE_MAX_WIDTH = 1100.dp
 
 /**
- * Calls: which input a phone call records from and the call track's buffer ([226]), both applied
- * the moment they are tapped. Call microphone offers Automatic, the system's choice, and every
- * input this car lists that a call could use ([CallPaths.candidates]); the line under it says what
- * Automatic picked and why.
+ * Music buffer changes use the CarPlay restart flow. Call microphone and call buffer
+ * selections are saved immediately. The microphone note explains the automatic choice.
  */
 @Composable
 internal fun CallsPane(
     carlinkManager: CarlinkManager,
+    onApplyPlayback: (LayoutConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -48,35 +47,47 @@ internal fun CallsPane(
         remember {
             (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let { am -> CallPaths.candidates(am).map { CallPaths.key(it) } }.orEmpty()
         }
-    val hint = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(modifier = modifier.widthIn(max = PANE_MAX_WIDTH), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        PaneHeader(title = "Calls")
+        PaneHeader(title = SettingsCategory.CALLS.title)
+        PlaybackControls(onApplyPlayback)
         SectionLabel("Call microphone")
-        ChoiceRow(
+        CallChoiceGroup(
             options = CallMicChoices.options(inputKeys, callMic),
             selected = callMic,
-            onSelect = {
-                logWarn("[UI_ACTION] Call Mic -> ${it.code}", tag = "UI")
-                callAudio.setCallMic(it)
-            },
-        )
-        Text(
-            CallMicChoices.note(callMic, autoPath, android.os.Build.FINGERPRINT, inputKeys.isNotEmpty()),
-            style = SettingsStyle.Body,
-            color = hint,
-        )
-        SectionLabel("Call audio buffer", modifier = Modifier.padding(top = 16.dp))
-        ChoiceRow(
+            note = CallMicChoices.note(callMic, autoPath, android.os.Build.FINGERPRINT, inputKeys.isNotEmpty()),
+        ) {
+            logWarn("[UI_ACTION] Call Mic -> ${it.code}", tag = "UI")
+            callAudio.setCallMic(it)
+        }
+        SectionLabel("Call audio buffer")
+        CallChoiceGroup(
             options = CallBufferConfig.entries,
             selected = callBuffer,
-            onSelect = {
-                logWarn("[UI_ACTION] Call Buffer -> ${it.name}", tag = "UI")
-                callAudio.setCallBuffer(it)
-            },
-        )
-        Text("Standard rides out network hiccups. Low cuts delay. Applies on the next call.", style = SettingsStyle.Body, color = hint)
+            note = "Standard rides out network hiccups. Low cuts delay. Applies on the next call.",
+        ) {
+            logWarn("[UI_ACTION] Call Buffer -> ${it.name}", tag = "UI")
+            callAudio.setCallBuffer(it)
+        }
         CallAudioTests(carlinkManager)
+    }
+}
+
+@Composable
+private fun <T : Labelled> CallChoiceGroup(
+    options: List<T>,
+    selected: T,
+    note: String,
+    onSelect: (T) -> Unit,
+) {
+    SettingsGroup {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ChoiceRow(options = options, selected = selected, onSelect = onSelect)
+            Text(note, style = SettingsStyle.RowSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

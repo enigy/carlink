@@ -57,6 +57,10 @@ enum class PaneWidth(
 data class LayoutConfig(
     val layout: PaneLayout = PaneLayout.DEFAULT,
     val width: PaneWidth = PaneWidth.DEFAULT,
+    val codec: CodecChoice = CodecChoice.AUTO,
+    val music: MusicBuffer = MusicBuffer.DEFAULT,
+    val scale: ProjectionScale = ProjectionScale.NATIVE,
+    val frameLimit: FrameLimit = FrameLimit.AUTO,
 ) {
     val split: Boolean get() = layout.split
 
@@ -75,6 +79,10 @@ class LayoutStore private constructor(
     private val state =
         MutableStateFlow(
             LayoutConfig(
+                codec = savedOption(prefs.getString("video_codec", null), CodecChoice.AUTO),
+                music = savedOption(prefs.getString("music_buffer", null), MusicBuffer.DEFAULT),
+                scale = ProjectionScale.fromPercent(prefs.getInt("projection_scale", 100)),
+                frameLimit = FrameLimit.fromFps(prefs.getInt("projection_fps", 0)),
                 layout = PaneLayout.fromCode(prefs.getString(KEY_LAYOUT, null)),
                 width = PaneWidth.fromCode(prefs.getString(KEY_WIDTH, null)),
             ),
@@ -87,6 +95,10 @@ class LayoutStore private constructor(
     fun set(config: LayoutConfig) {
         prefs
             .edit()
+            .putString("video_codec", config.codec.name)
+            .putString("music_buffer", config.music.name)
+            .putInt("projection_scale", config.scale.percent)
+            .putInt("projection_fps", config.frameLimit.fps)
             .putString(KEY_LAYOUT, config.layout.code)
             .putString(KEY_WIDTH, config.width.code)
             .apply()

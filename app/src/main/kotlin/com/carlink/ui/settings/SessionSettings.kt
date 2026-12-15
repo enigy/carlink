@@ -18,7 +18,11 @@ data class SessionSettings(
     fun differences(other: SessionSettings): List<String> =
         buildList {
             if (displayMode != other.displayMode) add(DISPLAY_MODE)
-            if (layout != other.layout) add(LAYOUT)
+            if (layout.layout != other.layout.layout || layout.width != other.layout.width) add(LAYOUT)
+            if (layout.codec != other.layout.codec) add("Video codec")
+            if (layout.music != other.layout.music) add("Music buffer")
+            if (layout.scale != other.layout.scale) add("Projection scale")
+            if (layout.frameLimit != other.layout.frameLimit) add("Maximum frame rate")
             if (driveSide != other.driveSide) add(DRIVER_SEAT)
             if (askLanes != other.askLanes) add(ASK_LANES)
         }

@@ -139,6 +139,14 @@ class VoiceRouter(
     fun isCallActive(): Boolean = synchronized(sinks) { sinks[Purpose.CALL]?.isConfigured == true }
 
     /**
+     * [isCallActive] without the sink map's lock, for a reader that must never wait: the steering-wheel watch's gate
+     * ([SWC]), read on the main thread as a press arrives. That lock is held while a sink is built or released, its focus
+     * request and AudioTrack setup included. Set as the call's sink finishes configuring, cleared as it is released.
+     */
+    @Volatile var callAudioUp = false
+        private set
+
+    /**
      * Sees the caller's decoded S16LE PCM (with its rate and channels) as it goes to the call track,
      * on the decode thread. The in-call echo monitor ([com.carlink.audio.CallEchoMonitor]) listens
      * here; must not block.
@@ -609,6 +617,7 @@ class VoiceRouter(
                 channels = c
                 codec = cod
                 isConfigured = true
+                if (p == Purpose.CALL) callAudioUp = true
                 configureFailedAt = 0L
                 lastAudioAt = now
                 log.i(
@@ -769,6 +778,7 @@ class VoiceRouter(
                 channels = 0
                 codec = -1
                 isConfigured = false
+                if (p == Purpose.CALL) callAudioUp = false
             }
     }
 

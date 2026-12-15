@@ -1,5 +1,8 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm
 
+import com.carlink.av.Metric
+import com.carlink.av.Peak
 import com.carlink.ocbm.seam.MetadataSeam
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -385,6 +388,43 @@ class OcbmClient(
      */
     @Volatile var instanceNonce: Int = 0
 
+    internal val routeLabel get() =
+        when (transport) {
+            is UsbDirectTransport -> "USB direct"
+            is BridgeBulkTransport -> "USB bridge"
+            is WifiBulkTransport -> "Wi-Fi"
+            else -> "other"
+        }
+
+    @Volatile private var controlNs = 0L
+
+    private fun recordArrival(channel: Int) {
+        val now = System.nanoTime()
+        if (channel == Ocbm.CH_CTRL) controlNs = now
+        val lane = lanes ?: return
+        lane.arrivals.record(now / 1_000_000)
+        lane.performance?.arrival(Peak.TRAFFIC, Metric.TRAFFIC_GAP, now / 1_000_000, 750)
+    }
+
+    private fun sampleProjection() {
+        val now = System.nanoTime()
+
+        fun age(t: Long) = if (t == 0L) -1L else (now - t).coerceAtLeast(0L) / 1_000_000
+        val lane = lanes
+        val v = age(lane?.videoNs ?: 0L)
+        val m = age(lane?.mediaNs ?: 0L)
+        lane?.performance?.tick(v, m) {
+            "controlAgeMs=${age(controlNs)} receiveAgeMs=${age(lastInNs)} dispatchAgeMs=${age(dispatchSinceNs)}"
+        }
+    }
+
+    private fun recordIdle(ns: Long) {
+        val session = lanes?.performance ?: return
+        val ms = ns / NANOS_PER_MS
+        session.observe(Peak.RECEIVE, ms)
+        if (ns >= SLOW_RECEIVE_NS) session.add(Metric.RECEIVE, detail = "idleMs=$ms")
+    }
+
     fun start() {
         if (stopped) {
             log.e("start() on a stopped client — construct a fresh transport + client")
@@ -393,17 +433,35 @@ class OcbmClient(
         if (!running.compareAndSet(false, true)) return
         transport.setReadHandler { data, len ->
             readThread = Thread.currentThread()
-            lastInNs = System.nanoTime()
+            val receivedAt = System.nanoTime()
+            val finishedPreviousRead = completedReadCallbackNs
+            if (len > 0) {
+                lastInNs = receivedAt
+                if (finishedPreviousRead != 0L) recordIdle(receivedAt - finishedPreviousRead)
+                if (finishedPreviousRead != 0L && receivedAt - finishedPreviousRead >= SLOW_RECEIVE_NS) {
+                    slowReadIdle = SlowReadIdle(receivedAt, receivedAt - finishedPreviousRead)
+                }
+            }
             bytesIn += len
             reasm.push(data, len)
             while (true) {
                 val f = reasm.next() ?: break
                 framesIn++
                 dispatchChannel = f.channel
-                dispatchSinceNs = System.nanoTime()
-                dispatch(f)
-                dispatchSinceNs = 0L
+                val began = System.nanoTime()
+                dispatchSinceNs = began
+                try {
+                    dispatch(f)
+                } finally {
+                    val ended = System.nanoTime()
+                    if (ended - began >= SLOW_DISPATCH_NS) {
+                        lanes?.performance?.add(Metric.DISPATCH, detail = "channel=${f.channel} elapsedMs=${(ended - began) / NANOS_PER_MS}")
+                        slowDispatch = SlowDispatch(f.channel, ended, ended - began)
+                    }
+                    dispatchSinceNs = 0L
+                }
             }
+            completedReadCallbackNs = System.nanoTime()
         }
         // The transport's own word for how the link ended, where it has one (the Wi-Fi link's: who ended it and why).
         transport.setDeadHandler { announceLinkDead(transport.howItEnded ?: "read loop died") }
@@ -424,6 +482,7 @@ class OcbmClient(
      * is reused, and `push` copies it synchronously.
      */
     private fun dispatch(f: OcbmFrame) {
+        recordArrival(f.channel)
         when (f.channel) {
             Ocbm.CH_CTRL -> handleCtrl(f.payload, replay = f.flags.toInt() and Ocbm.F_REPLAY.toInt() != 0)
             Ocbm.CH_MGMT, Ocbm.CH_FILE -> replyQueue(f.channel).offer(f.payload)
@@ -455,6 +514,62 @@ class OcbmClient(
     @Volatile private var dispatchSinceNs = 0L
 
     @Volatile private var dispatchChannel = -1
+
+    // Monotonic timestamps. Only the transport reader writes these values.
+    private var completedReadCallbackNs = 0L
+
+    @Volatile private var slowReadIdle: SlowReadIdle? = null
+
+    @Volatile private var slowDispatch: SlowDispatch? = null
+
+    private data class SlowReadIdle(
+        val ended: Long,
+        val duration: Long,
+    )
+
+    private data class SlowDispatch(
+        val channel: Int,
+        val ended: Long,
+        val duration: Long,
+    )
+
+    /**
+     * Context at the time Android reports a music underrun. Receive idle is time outside Carlink's
+     * transport callback, so it includes transport delivery and scheduling. These timestamps
+     * correlate nearby activity without assuming which part of the path caused the interruption.
+     */
+    internal fun musicUnderrunTiming(
+        lane: OcbmAvLanes,
+        now: Long = System.nanoTime(),
+    ): String? {
+        if (lanes !== lane) return null
+
+        fun ms(ns: Long) = ns.coerceAtLeast(0) / NANOS_PER_MS
+
+        fun age(whenNs: Long) = if (whenNs == 0L) "unseen" else "${ms(now - whenNs)} ms ago"
+        val music = lane.mediaArrivals
+        val musicAt = music.lastArrivalMs.takeUnless { it == Long.MIN_VALUE }?.times(NANOS_PER_MS) ?: 0L
+        return buildString {
+            append("transport received ${age(lastInNs)}, music received ${age(musicAt)}")
+            music.lastGap?.let {
+                val ended = it.endedAtMs * NANOS_PER_MS
+                if (now - ended in 0..RECENT_TIMING_NS) {
+                    append(", music arrival gap ${it.durationMs} ms ended ${age(ended)}")
+                }
+            }
+            slowReadIdle?.takeIf { now - it.ended in 0..RECENT_TIMING_NS }?.let {
+                append(", receive idle ${ms(it.duration)} ms ended ${age(it.ended)}")
+            }
+            val since = dispatchSinceNs
+            val channel = dispatchChannel
+            if (since != 0L && now - since >= SLOW_DISPATCH_NS && since == dispatchSinceNs) {
+                append(", ${Ocbm.channelName(channel)} dispatch still running for ${ms(now - since)} ms")
+            }
+            slowDispatch?.takeIf { now - it.ended in 0..RECENT_TIMING_NS }?.let {
+                append(", ${Ocbm.channelName(it.channel)} dispatch took ${ms(it.duration)} ms and ended ${age(it.ended)}")
+            }
+        }
+    }
 
     /**
      * Where the read side is, for the log when the heartbeat stops getting through. On the 2026-11-02 bench
@@ -853,7 +968,11 @@ class OcbmClient(
      * failure, so a wrong key produces one call per frame — 60/s — while a single IDR repaints the
      * whole screen anyway.
      */
-    fun requestKeyframe(): Boolean = throttledKeyframe(lastKeyframeReqNs, Ocbm.INPUT_KEYFRAME, "keyframe")
+    fun requestKeyframe(): Boolean {
+        val queued = throttledKeyframe(lastKeyframeReqNs, Ocbm.INPUT_KEYFRAME, "keyframe")
+        if (queued) lanes?.performance?.add(Metric.KEYFRAME)
+        return queued
+    }
 
     /** The cluster lane has its own counter so a main gap and an alt gap can't suppress each other. */
     fun requestAltKeyframe(): Boolean = throttledKeyframe(lastAltKeyframeReqNs, Ocbm.INPUT_KEYFRAME_ALT, "keyframe-alt")
@@ -1056,6 +1175,7 @@ class OcbmClient(
                     while (running.get()) {
                         try {
                             Thread.sleep(Ocbm.HEARTBEAT_MS)
+                            if (running.get()) sampleProjection()
                         } catch (_: InterruptedException) {
                             break
                         }
@@ -1452,6 +1572,9 @@ private const val FILE_CHUNK = 16 * 1024
 private const val FILE_MODE_READABLE = 0x1A4
 
 private const val NANOS_PER_MS = 1_000_000L
+private const val SLOW_RECEIVE_NS = 120 * NANOS_PER_MS
+private const val SLOW_DISPATCH_NS = 50 * NANOS_PER_MS
+private const val RECENT_TIMING_NS = 5_000 * NANOS_PER_MS
 
 /** How long a MGMT request waits for its answer, unless it says otherwise. */
 private const val MGMT_ANSWER_MS = 5_000L

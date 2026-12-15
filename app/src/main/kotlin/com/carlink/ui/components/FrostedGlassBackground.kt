@@ -1,4 +1,9 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui.components
+
+import androidx.compose.ui.platform.LocalContext
+
+import com.carlink.ui.settings.LoadingAppearanceStore
 
 import android.graphics.Bitmap
 import android.os.Build
@@ -65,7 +70,8 @@ fun FrostedGlassBackground(
     backgroundLogo: BackgroundLogoConfig,
     modifier: Modifier = Modifier,
 ) {
-    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val options = LoadingAppearanceStore.get(LocalContext.current).state
+    val blurSupported = options.blur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val glass = LocalCarlinkColors.current
     val tint = MaterialTheme.colorScheme.surface.copy(alpha = if (blurSupported) glass.glassTint else glass.glassTintNoBlur)
     val grain = remember { ShaderBrush(ImageShader(grainTile(), TileMode.Repeated, TileMode.Repeated)) }
@@ -73,16 +79,18 @@ fun FrostedGlassBackground(
     Box(modifier = modifier.fillMaxSize()) {
         // Blurred at 1/BLUR_DOWNSCALE size, then scaled up: the blur pass touches 1/16 of the
         // pixels, and a blurred image has no detail for the upscale to lose.
-        val glassWidth = (LocalWindowInfo.current.containerSize.width / BLUR_DOWNSCALE).toInt()
-        val scene = rememberScene(backgroundLogo.drawableRes, glassWidth.coerceAtLeast(1))
+        val glassWidth = (LocalWindowInfo.current.containerSize.width / if (blurSupported) BLUR_DOWNSCALE else 1f).toInt()
+        val scene = if (backgroundLogo == BackgroundLogoConfig.IMPORTED) com.carlink.ui.settings.importedImage(false, glassWidth)
+            else rememberScene(backgroundLogo.drawableRes, glassWidth.coerceAtLeast(1))
         Box(modifier = Modifier.fillMaxSize().background(NO_BACKGROUND_BRUSH))
         if (scene != null) {
             Image(
                 bitmap = scene,
+                alpha = options.light.alpha,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier =
-                    Modifier.align(Alignment.TopStart).fillMaxSize(1f / BLUR_DOWNSCALE).graphicsLayer {
+                    if (!blurSupported) Modifier.fillMaxSize() else Modifier.align(Alignment.TopStart).fillMaxSize(1f / BLUR_DOWNSCALE).graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = BLUR_DOWNSCALE
                         scaleY = BLUR_DOWNSCALE

@@ -14,7 +14,7 @@ import kotlin.math.min
 
 /**
  * The inputs a phone call could record from on this car, and the silent check Automatic uses to
- * pick one. Settings → Calls lists [candidates] as manual choices; [CallMicConfig.AUTOMATIC] relies
+ * pick one. Settings → Media and Calls lists [candidates] as manual choices; [CallMicConfig.AUTOMATIC] relies
  * on [probeCarCallPath] at first launch and [SilenceGuard] during each call.
  */
 internal object CallPaths {

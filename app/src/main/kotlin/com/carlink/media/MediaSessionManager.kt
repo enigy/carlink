@@ -41,8 +41,8 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "CARLINK_MEDIA"
 
-/** A skip arriving the other way within this long of the last one is the same press ([SkipGate]). */
-private const val SKIP_ECHO_MS = 500L
+/** A skip arriving the other way within this long of the last one is the same press ([SkipGate], [WheelRoutingWatch]). */
+internal const val SKIP_ECHO_MS = 500L
 
 /**
  * Cluster / system consumers that read album-art `content://` URIs from outside the
@@ -98,6 +98,14 @@ private fun playerCommandName(command: Int): String =
         Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> "skip next"
         Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> "skip back"
         else -> "command $command"
+    }
+
+/** A skip command's direction for the [SWC] watch: true next, false back, null for any other command. */
+private fun skipDirection(command: Int): Boolean? =
+    when (command) {
+        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> true
+        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> false
+        else -> null
     }
 
 /**
@@ -311,6 +319,20 @@ class MediaSessionManager(
 
         /** Headset-hook long-press or an explicit voice-assist key: trigger the phone's assistant. */
         fun onVoiceAssist() {}
+
+        /**
+         * [SWC] Whether a steering-wheel skip arriving now counts for the routing watch ([WheelRoutingWatch.counts]).
+         * Read on the main thread as a press arrives; it never changes what happens to the press. Must not wait (no
+         * locks, no binder calls): for a skip from the HUD service it is read before Media3 runs that skip.
+         */
+        fun countsWheelPress(): Boolean = false
+
+        /**
+         * [SWC] Whether the car is known to be parked now, as the live drive monitor says: the song info hint may pop up
+         * only then ([com.carlink.ui.WheelRoutingHint.post]). Read on the main thread as the hint is posted. False when it
+         * isn't known, so with no manager attached the hint goes quietly into the list.
+         */
+        fun knownParked(): Boolean = false
     }
 
     /** Raw media-button decoder; touched only on the session's application thread (main). */
@@ -729,6 +751,9 @@ class MediaSessionManager(
                 if (controller.packageName == CAR_MEDIA_CONNECTOR && (playerCommand == Player.COMMAND_PREPARE || playerCommand == Player.COMMAND_PLAY_PAUSE)) {
                     log("[MEDIA_SESSION] car selected this app as primary source (connector $name)")
                 }
+                // [SWC] A skip from the car's HUD service is a wheel press it routed here. Observed only, before the
+                // player runs it: the watch's gate takes no lock ([MediaControlCallback.countsWheelPress]).
+                skipDirection(playerCommand)?.let { next -> watchWheel { it.onCommand(next, controller.packageName) } }
                 lastCommandSender = controller.packageName
                 return super.onPlayerCommandRequest(session, controller, playerCommand)
             }
@@ -759,7 +784,12 @@ class MediaSessionManager(
                     MediaKeyDecoder.Decoded.Unhandled -> super.onMediaButtonEvent(session, controller, intent)
                     MediaKeyDecoder.Decoded.Ignore -> true
                     is MediaKeyDecoder.Decoded.Fire -> {
-                        dispatchKey(d.action)
+                        val action = d.action
+                        dispatchKey(action)
+                        // [SWC] A raw skip key: the press reached this app without the HUD service routing it, unless
+                        // its skip comes too. Observed only, after the dispatch, so the watch never holds up the skip;
+                        // its gate takes no lock either ([MediaControlCallback.countsWheelPress]).
+                        if (action == MediaKeyAction.NEXT || action == MediaKeyAction.PREVIOUS) watchWheel { it.onKey(next = action == MediaKeyAction.NEXT) }
                         true
                     }
                 }
@@ -1532,6 +1562,9 @@ class MediaSessionManager(
         logCallback.log(message)
     }
 
+    /** The package names of the controllers bound to the session now, for the [SWC] not-routed line. Main thread. */
+    private fun controllerPackages(): List<String> = runCatching { synchronized(sessionLock) { mediaSession }?.connectedControllers?.map { it.packageName } }.getOrNull().orEmpty()
+
     /**
      * Launch a coroutine that emits one [SNAPSHOT] line every [SNAPSHOT_INTERVAL_MS] until
      * [release] cancels [scope]. Reads player state on the application looper (per
@@ -1611,6 +1644,40 @@ class MediaSessionManager(
         // CarlinkManager (main/IO), read by the playerCallback trampoline on main.
         @Volatile
         private var sharedControlCallback: MediaControlCallback? = null
+
+        /**
+         * [SWC] The steering-wheel routing watch, one for the process: when the HUD service last routed a press, and an
+         * episode, outlive a new session instance (the media service restarted). Main thread. It reads the live instance's
+         * context and controllers, and the attached callback's gate and parked state, each time it needs them.
+         */
+        private val wheelWatch: WheelRoutingWatch by lazy {
+            WheelRoutingWatch(
+                windowMs = SKIP_ECHO_MS,
+                clock = SystemClock::elapsedRealtime,
+                scheduler = WheelRoutingThread.scheduler,
+                host =
+                    WheelRoutingHost(
+                        context = { currentInstance?.context },
+                        sessionControllers = { currentInstance?.controllerPackages().orEmpty() },
+                        gate = { sharedControlCallback?.countsWheelPress() == true },
+                        parked = { sharedControlCallback?.knownParked() == true },
+                    ),
+            )
+        }
+
+        /**
+         * Hands [block] the [SWC] watch on the main thread (at once when already there). Observe-only: whatever the watch
+         * throws stays there ([WheelRoutingThread]), away from the press, the session and the audio.
+         */
+        private fun watchWheel(block: (WheelRoutingWatch) -> Unit) {
+            runCatching { WheelRoutingThread.onMain { block(wheelWatch) } }
+        }
+
+        /** [SWC] A skip this app sent went to another source too: the focus loss right after it ([com.carlink.av.SkipAftermath]). Any thread. */
+        fun wheelPressReachedAnotherSource() = watchWheel { it.onOtherSource() }
+
+        /** [SWC] The adapter disconnected (its DISCONNECTED): the wheel-press counts since it connected, which can span several CarPlay sessions. Any thread. */
+        fun wheelDriveEnded() = watchWheel { it.endDrive() }
 
         /**
          * Detach [expected] only if it is still the attached callback. COMPANION function:

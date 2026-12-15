@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.av
 
 import android.media.AudioAttributes
@@ -8,6 +9,7 @@ import android.media.AudioTrack
 import android.os.Process
 import android.os.SystemClock
 import com.carlink.logging.ProbeLog
+import com.carlink.ocbm.seam.SeamPipe
 import com.carlink.ocbm.seam.VoiceTag
 import java.io.InputStream
 import java.util.concurrent.Executors
@@ -72,6 +74,7 @@ import java.util.concurrent.atomic.AtomicLong
  * write). Releasing a MediaCodec from another thread while `decode` is inside a dequeue is a native
  * crash, not an exception.
  */
+@Suppress("TooManyFunctions") // Keep track lifecycle, pause coordination and refill work on the same owner.
 class MediaAudioPlayer(
     am: AudioManager?,
     /**
@@ -93,7 +96,9 @@ class MediaAudioPlayer(
      * it, whatever the phone's metadata says: see [isAudible].
      */
     private val onAudible: () -> Unit = {},
+    musicBuffer: com.carlink.ui.settings.MusicBuffer = com.carlink.ui.settings.MusicBuffer.DEFAULT,
 ) {
+    val recovery = MusicRecovery(musicBuffer)
     private val log = ProbeLog.sub("media")
     private val running = AtomicBoolean(false)
 
@@ -108,7 +113,18 @@ class MediaAudioPlayer(
     @Volatile private var consumeStarted = false
 
     @Volatile private var pausedForAssistant = false
+    private val assistantLock = Any()
 
+    internal var performance: () -> StreamPerformance? = { null }
+    internal val underrunTotal = AtomicLong(0)
+    internal var underrunTiming: () -> String? = { null }
+    private val reportUnderrun: (Int, Boolean) -> String? = { delta, logging ->
+        underrunTotal.addAndGet(delta.toLong())
+        val timing = if (logging) underrunTiming() else null
+        performance()?.add(Metric.UNDERRUN, delta.toLong(), timing.orEmpty())
+        timing
+    }
+    val holdsFocus: Boolean get() = focus.held
     val framesDecoded = AtomicLong(0)
     val bytesIn = AtomicLong(0)
 
@@ -192,9 +208,9 @@ class MediaAudioPlayer(
                 )
             }
         if (track != null) return
-        runCatching { MediaTrack(PRIME_RATE, PRIME_CHANNELS, attrs, log) }
+        runCatching { MediaTrack(PRIME_RATE, PRIME_CHANNELS, attrs, log, recovery, reportUnderrun) }
             .onSuccess {
-                track = it
+                adoptTrack(it)
                 applyGain()
                 log.i("primed AudioTrack ${PRIME_RATE}Hz ${PRIME_CHANNELS}ch — waiting for the stream")
             }.onFailure { log.w("prime failed (harmless; configure will build one): ${it.message}") }
@@ -207,13 +223,22 @@ class MediaAudioPlayer(
      * continues where it left off. The seam keeps delivering; writes block until we resume.
      */
     fun setAssistantSpeaking(speaking: Boolean) {
-        if (pausedForAssistant == speaking) return
-        pausedForAssistant = speaking
-        if (speaking) ramp.interrupted(mediaWasActive = SystemClock.elapsedRealtime() - lastAudibleAt < ACTIVE_WINDOW_MS)
-        val t = track ?: return
-        runCatching { t.setPaused(speaking) }
-            .onSuccess { log.i(if (speaking) "media paused for the assistant" else "media resumed after the assistant") }
-            .onFailure { log.w("assistant pause/resume: ${it.javaClass.simpleName}: ${it.message}") }
+        synchronized(assistantLock) {
+            if (pausedForAssistant == speaking) return
+            pausedForAssistant = speaking
+            if (speaking) ramp.interrupted(mediaWasActive = SystemClock.elapsedRealtime() - lastAudibleAt < ACTIVE_WINDOW_MS)
+            val t = track ?: return
+            runCatching { t.setPaused(speaking) }
+                .onSuccess { log.i(if (speaking) "media paused for the assistant" else "media resumed after the assistant") }
+                .onFailure { log.w("assistant pause/resume: ${it.javaClass.simpleName}: ${it.message}") }
+        }
+    }
+
+    private fun adoptTrack(next: MediaTrack) {
+        synchronized(assistantLock) {
+            if (pausedForAssistant) runCatching { next.setPaused(true) }
+            track = next
+        }
     }
 
     /** Duck for a voice stream. Effective gain is min(this, focus-driven gain). */
@@ -272,6 +297,8 @@ class MediaAudioPlayer(
         consumeStarted = true
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val hdr = ByteArray(VoiceTag.LEN)
+        val pipe = ins as? SeamPipe
+        if (pipe != null) pipe.beforeReadWait = { if (pipe.isClosed) null else serviceRefill() }
         try {
             while (running.get()) {
                 val (fmt, au) = readTaggedFrame(ins, hdr, log) ?: break
@@ -279,11 +306,23 @@ class MediaAudioPlayer(
                 if (au.isNotEmpty()) handle(fmt, au)
             }
         } finally {
+            pipe?.beforeReadWait = null
             // No catch: OcbmAvLanes.runConsumer logs a dying consumer; this only has to release.
             releaseAv()
             log.i("seam ended — ${framesDecoded.get()} frames decoded")
         }
     }
+
+    private fun serviceRefill(): Long? =
+        try {
+            track?.serviceRefill(running)
+        } catch (e: IllegalStateException) {
+            performance()?.add(Metric.AUDIO_ERROR, detail = "stage=refill")
+            log.e("recovery playback: ${e.javaClass.simpleName}: ${e.message}")
+            releaseAv()
+            configureFailedAt = SystemClock.elapsedRealtime()
+            null
+        }
 
     private fun handle(
         f: VoiceTag.Fmt,
@@ -312,6 +351,7 @@ class MediaAudioPlayer(
             // otherwise keep the broken decoder forever: release both on the consume thread (the only
             // legal owner) and ARM the backoff — without it the next AU reconfigures immediately and
             // a persistent fault rebuilds a decoder + track ~47 times a second.
+            performance()?.add(Metric.AUDIO_ERROR, detail = "stage=decode")
             log.e("decode: ${e.javaClass.simpleName}: ${e.message}")
             releaseAv()
             configureFailedAt = SystemClock.elapsedRealtime()
@@ -344,15 +384,18 @@ class MediaAudioPlayer(
             if (now - lastAudibleAt >= ACTIVE_WINDOW_MS) runCatching { onAudible() }
             lastAudibleAt = now
         }
-        if (!trk.write(pcm, off, len, running)) {
+        if (!trk.write(pcm, off, len, running, audible && !pausedForAssistant && focus.gain >= 1f)) {
+            performance()?.add(Metric.AUDIO_ERROR, detail = "stage=track")
             log.e("AudioTrack ERROR_DEAD_OBJECT — rebuilding")
             track = null
             runCatching { trk.release() }
-            track =
-                runCatching { MediaTrack(trk.rate, trk.channels, attrs, log) }
-                    .onSuccess { applyGain() }
-                    .onFailure { log.e("track rebuild failed: ${it.message}") }
-                    .getOrNull()
+            runCatching { MediaTrack(trk.rate, trk.channels, attrs, log, recovery, reportUnderrun) }
+                .onSuccess {
+                    adoptTrack(it)
+                    applyGain()
+                }.onFailure { log.e("track rebuild failed: ${it.message}") }
+        } else {
+            performance()?.output(Metric.AUDIO)
         }
         focus.noticeAudible(pcm, off, len)
     }
@@ -383,9 +426,9 @@ class MediaAudioPlayer(
                 track = null
                 runCatching { primed.release() }
             }
-            if (track == null) built = MediaTrack(rate, channels, attrs, log)
+            if (track == null) built = MediaTrack(rate, channels, attrs, log, recovery, reportUnderrun)
             decoder = dec
-            built?.let { track = it }
+            built?.let(::adoptTrack)
             codec = cod
             configureFailedAt = 0L
             applyGain()
@@ -397,6 +440,7 @@ class MediaAudioPlayer(
             runCatching { built?.release() }
             decoder = null
             configureFailedAt = now
+            performance()?.add(Metric.AUDIO_ERROR, detail = "stage=configure")
             log.e("configure failed (retry in ${CONFIGURE_RETRY_MS}ms): ${e.message}")
         }
     }
@@ -561,19 +605,19 @@ private class MediaFocus(
  * One `USAGE_MEDIA` S16 [AudioTrack] with the `carlink_native` playback discipline: built STOPPED,
  * pre-filled, then started; blocking writes after that; underruns counted; dead objects reported.
  */
+@Suppress("TooManyFunctions") // Keep track lifecycle, pause coordination and refill work on the same owner.
 private class MediaTrack(
     val rate: Int,
     val channels: Int,
     attrs: AudioAttributes,
     private val log: ProbeLog.Logger,
+    private val recovery: MusicRecovery,
+    private val reportUnderrun: (Int, Boolean) -> String?,
 ) {
     private companion object {
         /** `carlink_native` `AudioConfig.bufferMultiplier` — 4x minimum absorbs the measured P99 jitter. */
         const val BUFFER_MULTIPLIER = 4
         const val MIN_BUFFER_BYTES = 4096
-
-        /** `carlink_native` `prefillThresholdMs`. */
-        const val PREFILL_MS = 80
 
         /** A gap this long means the phone stopped the stream; the next data re-arms the pre-fill. */
         const val REPRIME_GAP_MS = 1_000L
@@ -587,13 +631,18 @@ private class MediaTrack(
         const val MS_PER_S = 1000L
     }
 
-    private val bytesPerSecond = rate * channels * 2
+    private val bytesPerFrame = channels * 2
+    private val bytesPerSecond = rate * bytesPerFrame
     private val bufferBytes: Int
     private val prefillBytes: Int
+        get() = minOf(bytesPerSecond * recovery.targetMs / 1000, bufferBytes / 2)
     private val track: AudioTrack
 
+    private val playStateLock = Any()
+    private val refillDeadline = MediaRefillDeadline()
     private var started = false
     private var prefilled = 0
+    private var writtenBytes = 0L
 
     @Volatile var lastWriteAt = 0L
         private set
@@ -602,13 +651,13 @@ private class MediaTrack(
     private var lastUnderrunLogAt = 0L
 
     @Volatile private var paused = false
+    private var closed = false
 
     init {
         val mask = if (channels >= 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val minBuf = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
         require(minBuf > 0) { "AudioTrack.getMinBufferSize(${rate}Hz) = $minBuf" }
-        bufferBytes = maxOf(minBuf, MIN_BUFFER_BYTES) * BUFFER_MULTIPLIER
-        prefillBytes = minOf((bytesPerSecond * PREFILL_MS / MS_PER_S).toInt(), bufferBytes / 2)
+        bufferBytes = recovery.capacity(maxOf(minBuf, MIN_BUFFER_BYTES) * BUFFER_MULTIPLIER, bytesPerSecond)
         track =
             AudioTrack
                 .Builder()
@@ -643,26 +692,33 @@ private class MediaTrack(
 
     /** Assistant pause/resume. A resume before the pre-fill completed leaves `play()` to the pre-fill. */
     fun setPaused(p: Boolean) {
-        paused = p
-        if (p) {
-            track.pause()
-        } else if (started) {
-            track.play()
+        synchronized(playStateLock) {
+            if (closed) return
+            paused = p
+            if (p) {
+                track.pause()
+            } else if (started) {
+                track.play()
+            }
         }
     }
 
     /** Cross-thread teardown unblock: pause interrupts an in-flight blocking write, flush drops the queue. */
     fun pauseAndFlush() {
-        paused = true
-        runCatching { track.pause() }
-        runCatching { track.flush() }
+        synchronized(playStateLock) {
+            closed = true
+            paused = true
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+        }
     }
 
     fun release() {
-        runCatching { track.pause() }
-        runCatching { track.flush() }
-        runCatching { track.stop() }
-        runCatching { track.release() }
+        pauseAndFlush()
+        synchronized(playStateLock) {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
     }
 
     /**
@@ -678,27 +734,48 @@ private class MediaTrack(
         off: Int,
         len: Int,
         running: AtomicBoolean,
+        audible: Boolean,
     ): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (gapSinceLastWrite(now)) reprime(now - lastWriteAt)
+        val gap = now - lastWriteAt
+        checkStarvation(now, gap, audible)
         var o = off
         var remaining = len
         while (remaining > 0 && running.get()) {
-            val w = if (started) track.write(pcm, o, remaining) else prefillWrite(pcm, o, remaining)
+            val w =
+                if (started) {
+                    track.write(pcm, o, remaining).also { if (it > 0) writtenBytes += it }
+                } else {
+                    prefillWrite(pcm, o, remaining, running)
+                }
             if (w < 0) {
                 log.w("AudioTrack.write -> $w")
                 // ERROR_DEAD_OBJECT (audioserver restart / route change) and ERROR_INVALID_OPERATION
                 // (track uninitialised) both mean this track will never accept data again.
                 return w != AudioTrack.ERROR_DEAD_OBJECT && w != AudioTrack.ERROR_INVALID_OPERATION
             }
-            if (w == 0 && started) SystemClock.sleep(PAUSED_POLL_MS)
+            if (w == 0) SystemClock.sleep(PAUSED_POLL_MS)
             o += w
             remaining -= w
         }
         // Stamped AFTER the write: a write that blocked through a Siri turn must not read as a gap.
         lastWriteAt = SystemClock.elapsedRealtime()
-        if (started && ++writes % UNDERRUN_POLL_EVERY == 0) pollUnderruns()
+        if (started && ++writes % UNDERRUN_POLL_EVERY == 0) pollUnderruns(audible && !paused, gap)
         return true
+    }
+
+    private fun checkStarvation(
+        now: Long,
+        gap: Long,
+        audible: Boolean,
+    ) {
+        if (gapSinceLastWrite(now)) {
+            pollUnderruns(false, gap)
+            reprime(gap)
+            return
+        }
+        if (!started || paused || recovery.mode != com.carlink.ui.settings.MusicBuffer.ADAPTIVE) return
+        if (gap >= 100 && pollUnderruns(audible, gap)) reprime(gap)
     }
 
     /** Non-blocking until the threshold, then `play()`. Anything the stopped buffer would not take is written after. */
@@ -706,25 +783,74 @@ private class MediaTrack(
         pcm: ByteArray,
         off: Int,
         len: Int,
+        running: AtomicBoolean,
     ): Int {
         val w = track.write(pcm, off, len, AudioTrack.WRITE_NON_BLOCKING)
         if (w < 0) return w
+        writtenBytes += w
         prefilled += w
-        if (prefilled >= prefillBytes || w < len) {
-            if (!paused) track.play()
-            started = true
-            underruns = track.underrunCount
-            log.i("pre-fill complete: ${prefilled}B (~${prefilled * MS_PER_S / bytesPerSecond} ms) buffered, playback started")
+        if (w > 0 && refillDeadline.needsFirstWrite) {
+            refillDeadline.queued(SystemClock.elapsedRealtime(), recovery.targetMs)
+        }
+        // In recovery a zero write can be transient. Resume without a fresh write only if the
+        // track already has PCM queued from before its pause. An empty track must wait for data.
+        val shortWriteCanPlay =
+            w < len &&
+                (!refillDeadline.needsFirstWrite || prefilled > 0 || hasQueuedPcm())
+        if (prefilled >= prefillBytes || shortWriteCanPlay) {
+            synchronized(playStateLock) {
+                if (running.get() && !closed) finishPrefill("target or track capacity")
+            }
         }
         return w
     }
 
-    /** The stream stopped long enough to drain the track; go back to the pre-fill state so it restarts clean. */
+    private fun hasQueuedPcm(): Boolean {
+        val playedFrames = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+        val pendingFrames = (writtenBytes / bytesPerFrame - playedFrames) and 0xFFFF_FFFFL
+        return pendingFrames in 1..track.bufferCapacityInFrames.toLong()
+    }
+
+    /** Called by the music consumer while it waits for another access unit. */
+    fun serviceRefill(running: AtomicBoolean): Long? {
+        if (started || !refillDeadline.hasFirstWrite) return null
+        return synchronized(playStateLock) {
+            when {
+                !running.get() || closed -> null
+                paused -> PAUSED_POLL_MS
+                else -> {
+                    val remaining = refillDeadline.remaining(SystemClock.elapsedRealtime())
+                    if (remaining == 0L) {
+                        finishPrefill("recovery deadline")
+                        null
+                    } else {
+                        remaining
+                    }
+                }
+            }
+        }
+    }
+
+    /** Called under [playStateLock]. An assistant pause defers play() until its matching resume. */
+    private fun finishPrefill(reason: String) {
+        recovery.appliedMs = prefilled * 1000 / bytesPerSecond
+        if (!paused) track.play()
+        started = true
+        refillDeadline.reset()
+        underruns = track.underrunCount
+        log.i("pre-fill complete ($reason): ${prefilled}B (~${prefilled * MS_PER_S / bytesPerSecond} ms) buffered")
+    }
+
+    /** A starvation refill has a deadline once its first fresh PCM is queued. Initial startup does not. */
     private fun reprime(gapMs: Long) {
-        pollUnderruns()
-        runCatching { track.pause() }
-        started = false
-        prefilled = 0
+        recovery.refill()
+        synchronized(playStateLock) {
+            if (closed) return
+            runCatching { track.pause() }
+            started = false
+            prefilled = 0
+            refillDeadline.arm()
+        }
         log.i("stream resumed after a $gapMs ms gap — re-arming pre-fill")
     }
 
@@ -736,15 +862,23 @@ private class MediaTrack(
      * stays PLAYING and starves at the mixer period (~20/s). Count them all; log at most once per
      * [UNDERRUN_LOG_INTERVAL_MS] so a paused phone does not fill the log at 400 ms cadence.
      */
-    private fun pollUnderruns() {
+    private fun pollUnderruns(
+        audible: Boolean,
+        gap: Long,
+    ): Boolean {
         val n = runCatching { track.underrunCount }.getOrDefault(underruns)
-        if (n <= underruns) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastUnderrunLogAt >= UNDERRUN_LOG_INTERVAL_MS) {
-            log.w("media underrun +${n - underruns} (total $n)")
+        val increase = recovery.observe(now, (n - underruns).coerceAtLeast(0), audible, gap)
+        if (n <= underruns) return false
+        val logging = now - lastUnderrunLogAt >= UNDERRUN_LOG_INTERVAL_MS
+        val detail = reportUnderrun(n - underruns, logging)
+        if (logging) {
+            val timing = detail?.let { " · $it" }.orEmpty()
+            log.w("media underrun +${n - underruns} (total $n) · last PCM write gap ${gap}ms$timing")
             lastUnderrunLogAt = now
         }
         underruns = n
+        return increase
     }
 }
 

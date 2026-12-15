@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm
 
 import com.carlink.logging.ProbeLog
@@ -664,6 +665,41 @@ class OcbmClientTest {
         val idle = c.stallSnapshot()
         assertTrue(idle, idle.contains("read thread waiting for bytes"))
         assertTrue(idle, idle.contains("ms ago"))
+    }
+
+    @Test
+    fun `music underrun timing reports the active dispatch lane and ignores old gaps`() {
+        val t = FakeTransport()
+        val c = subscribedClient(t)
+        val lanes = checkNotNull(c.lanes)
+        val reference = System.nanoTime()
+        val referenceMs = reference / 1_000_000
+        lanes.mediaArrivals.record(referenceMs - 550)
+        lanes.mediaArrivals.record(referenceMs - 150)
+
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        c.onBoxLog = {
+            entered.countDown()
+            release.await()
+        }
+        val feeder = thread { t.deliver(Ocbm.CH_LOG, ByteArray(1)) }
+        try {
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val timing = checkNotNull(c.musicUnderrunTiming(lanes, System.nanoTime() + 100_000_000))
+            assertTrue(timing, "transport received" in timing)
+            assertTrue(timing, "music received" in timing)
+            assertTrue(timing, "music arrival gap 400 ms" in timing)
+            assertTrue(timing, "LOG dispatch still running" in timing)
+        } finally {
+            release.countDown()
+            feeder.join(2000)
+        }
+        val expired = checkNotNull(c.musicUnderrunTiming(lanes, System.nanoTime() + 5_001_000_000))
+        assertFalse(expired, "music arrival gap" in expired)
+        assertFalse(expired, "dispatch still running" in expired)
+        t.deliver(Ocbm.CH_CTRL, byteArrayOf(Ocbm.CT_SESSION_EVENT, Ocbm.SEV_HOST_GONE))
+        assertNull(c.musicUnderrunTiming(lanes))
     }
 
     private fun drainWritten(t: FakeTransport) {

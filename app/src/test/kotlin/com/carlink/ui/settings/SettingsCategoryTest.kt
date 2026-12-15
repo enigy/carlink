@@ -20,11 +20,11 @@ class SettingsCategoryTest {
     @Test
     fun `the whole list, with Bridge Config listed and without it`() {
         assertEquals(
-            listOf("Phones", "Display", "Cluster & HUD", "Calls", "Vehicle", "Adapter Config", "Bridge Config", "About", "Troubleshoot"),
+            listOf("Phones", "Display", "Cluster & HUD", "Media and Calls", "Vehicle", "Adapter Config", "Bridge Config", "About", "Troubleshoot"),
             SettingsCategory.listed(bridgeOn = true).map { it.title },
         )
         assertEquals(
-            listOf("Phones", "Display", "Cluster & HUD", "Calls", "Vehicle", "Adapter Config", "About", "Troubleshoot"),
+            listOf("Phones", "Display", "Cluster & HUD", "Media and Calls", "Vehicle", "Adapter Config", "About", "Troubleshoot"),
             SettingsCategory.listed(bridgeOn = false).map { it.title },
         )
     }

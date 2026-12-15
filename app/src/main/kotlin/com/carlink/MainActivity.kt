@@ -74,8 +74,10 @@ import com.carlink.ui.settings.DisplayMode
 import com.carlink.ui.settings.DisplayModeStore
 import com.carlink.ui.settings.LayoutConfig
 import com.carlink.ui.settings.LayoutStore
+import com.carlink.ui.settings.ProjectionResolver
 import com.carlink.ui.settings.SessionSettings
 import com.carlink.ui.settings.VehicleStore
+import com.carlink.ui.settings.defaults
 import com.carlink.ui.theme.CarlinkTheme
 import com.carlink.usb.CarlinkBridge
 import com.carlink.usb.UsbPermissionPrompt
@@ -83,6 +85,7 @@ import com.carlink.util.DisplayProfile
 import com.carlink.util.FilesLauncher
 import com.carlink.util.LogCallback
 import com.carlink.util.SigningCerts
+import com.carlink.util.panelDiagnostics
 import com.carlink.video.VideoOverlay
 import com.carlink.voice.VoiceKeys
 import kotlinx.coroutines.Dispatchers
@@ -352,6 +355,7 @@ class MainActivity : ComponentActivity() {
             CarlinkTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     if (manager != null) {
+                        ProjectionRecovery(manager) { restoreNative(manager) }
                         CarlinkApp(
                             carlinkManager = manager,
                             session =
@@ -510,31 +514,28 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun restoreNative(manager: CarlinkManager) {
+        if (carlinkManager !== manager || layoutStore.current != appliedLayout || manager.resetInFlight) return
+        logWarn("[PERF] fallback=decoder_startup restoring Native and Automatic", tag = "MAIN")
+        layoutStore.set(appliedLayout.defaults())
+        resetToApplySettings()
+    }
+
     private fun initializeCarlinkManager() {
-        // Launch-time display detection: the content area under the active display mode (window
-        // minus the bars it leaves visible), refresh rate, density, cutouts/waterfall/rounded
-        // corners. This — not a stored setting — is what the CT_SUBSCRIBE config declares, what
-        // the decoder is sized to, and what the video surface is laid out to (MainScreen pads by
-        // the same barInsets), so touch is normalised over the rectangle iOS encodes for.
+        // The surface stays native. Freeze the negotiated panel and layout for this manager.
         val profile = DisplayProfile.detect(this, appliedDisplayMode.visibleBarTypes)
         activeProfile = profile
         appliedLayout = layoutStore.current
-        val g = profile.geometry
+        val projection = ProjectionResolver.resolve(profile.geometry, appliedLayout)
+        val g = projection.panel
+        logInfo("[DISPLAY] ${projection.report} ${projection.description}", tag = "MAIN")
         val cutout = profile.cutout
 
         // ViewArea/SafeArea binary blobs for the adapter (safeArea ⊆ viewArea ⊆ content area).
         val viewAreaData = buildViewAreaData(g.width, g.height)
-        val safeAreaData =
-            buildSafeAreaData(
-                g.width,
-                g.height,
-                cutout.top,
-                cutout.bottom,
-                cutout.left,
-                cutout.right,
-            )
+        val safeAreaData = buildSafeAreaData(g)
 
-        // Hardcoded adapter config (cp-stripped): adapter audio, 48kHz, app mic, 5GHz, 60fps,
+        // Hardcoded adapter config (cp-stripped): adapter audio, 48kHz, app mic, 5GHz,
         // 1000ms media delay, LHD. AdapterConfig defaults bake the rest. width/height are the
         // declared panel (= the content area, even, inside PanelRule's envelope) so the decoder
         // and the pushed config are one number.
@@ -542,7 +543,7 @@ class MainActivity : ComponentActivity() {
             AdapterConfig(
                 width = g.width,
                 height = g.height,
-                fps = 60,
+                fps = g.maxFps,
                 dpi = g.dpi,
                 // Show the CarPlay OEM "Exit" host-UI icon (airplay.conf oemIconVisible=1).
                 oemIconVisible = true,
@@ -557,6 +558,7 @@ class MainActivity : ComponentActivity() {
                 "cutout T:${cutout.top} B:${cutout.bottom} L:${cutout.left} R:${cutout.right}",
             tag = "MAIN",
         )
+        logInfo("[PANEL] ${profile.panelDiagnostics().replace('\n', ' ')}", tag = "MAIN")
         logInfo("Display config: ${config.width}x${config.height}@${config.fps}fps, ${config.dpi}dpi", tag = "MAIN")
 
         // Adapter audio mode (hardcoded false) — acquire the app-scope MediaSession singleton.
@@ -565,7 +567,7 @@ class MainActivity : ComponentActivity() {
         // On the application context: the manager can outlive this activity ([SessionKeeper]), so nothing it binds
         // or registers (the car service, the call notification's receiver) may hang on the activity.
         val manager =
-            CarlinkManager(applicationContext, config, mediaSessionManager, profile, appliedDisplayMode).also {
+            CarlinkManager(applicationContext, config, mediaSessionManager, profile, appliedDisplayMode, projection).also {
                 it.addBoxStatusListener(displayModeApplier)
             }
         carlinkManager = manager
@@ -841,45 +843,6 @@ class MainActivity : ComponentActivity() {
             }
         pendingReinitRunnable = reinitRunnable
         mainHandler.postDelayed(reinitRunnable, 200)
-    }
-
-    /** Build HU_VIEWAREA_INFO (24 bytes): [screen_w, screen_h, view_w, view_h, originX, originY] */
-    private fun buildViewAreaData(
-        width: Int,
-        height: Int,
-    ): ByteArray =
-        ByteBuffer
-            .allocate(24)
-            .order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(width)
-            .putInt(height) // screen dims
-            .putInt(width)
-            .putInt(height) // viewarea dims (same)
-            .putInt(0)
-            .putInt(0) // origin
-            .array()
-
-    /** Build HU_SAFEAREA_INFO (20 bytes): [safe_w, safe_h, originX, originY, drawOutside] */
-    private fun buildSafeAreaData(
-        videoW: Int,
-        videoH: Int,
-        insetTop: Int,
-        insetBottom: Int,
-        insetLeft: Int,
-        insetRight: Int,
-    ): ByteArray {
-        val safeW = videoW - insetLeft - insetRight
-        val safeH = videoH - insetTop - insetBottom
-        val hasInsets = (insetTop or insetBottom or insetLeft or insetRight) != 0
-        return ByteBuffer
-            .allocate(20)
-            .order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(safeW)
-            .putInt(safeH)
-            .putInt(insetLeft)
-            .putInt(insetTop)
-            .putInt(if (hasInsets) 1 else 0) // wallpaper outside safe area only when cutouts exist
-            .array()
     }
 
     private fun requestMicrophonePermission() {
@@ -1261,6 +1224,7 @@ fun CarlinkApp(
                     onNavigateBack = requestClose,
                     onDisplayModeSelected = session.onDisplayModeSelected,
                     onLayoutSelected = session.onLayoutSelected,
+                    onApplyProjection = { exit.projectionSaved(session.onLayoutSelected(it)) },
                     onResetCluster = cluster.onResetCluster,
                 ),
         )
@@ -1330,5 +1294,43 @@ private fun SettingsOverlay(
             actions = actions,
             visible = visible,
         )
+    }
+}
+
+/** Build HU_VIEWAREA_INFO (24 bytes): [screen_w, screen_h, view_w, view_h, originX, originY] */
+private fun buildViewAreaData(
+    width: Int,
+    height: Int,
+): ByteArray =
+    ByteBuffer
+        .allocate(24)
+        .order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(width)
+        .putInt(height) // screen dims
+        .putInt(width)
+        .putInt(height) // viewarea dims (same)
+        .putInt(0)
+        .putInt(0) // origin
+        .array()
+
+/** Build HU_SAFEAREA_INFO (20 bytes): [safe_w, safe_h, originX, originY, drawOutside] */
+private fun buildSafeAreaData(panel: com.carlink.util.PanelGeometry): ByteArray =
+    ByteBuffer
+        .allocate(20)
+        .order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(panel.safe.width)
+        .putInt(panel.safe.height)
+        .putInt(panel.safe.x)
+        .putInt(panel.safe.y)
+        .putInt(if (panel.drawUiOutsideSafeArea) 1 else 0)
+        .array()
+
+@Composable
+private fun ProjectionRecovery(
+    manager: CarlinkManager,
+    restore: () -> Unit,
+) {
+    LaunchedEffect(manager) {
+        manager.projectionFailed.collect { failed -> if (failed) restore() }
     }
 }

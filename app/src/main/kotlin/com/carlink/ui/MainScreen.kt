@@ -1,9 +1,11 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui
 
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -80,6 +82,7 @@ import com.carlink.ui.components.BridgeNotStartingPanel
 import com.carlink.ui.components.BridgeSetupPanel
 import com.carlink.ui.components.CarlinkDialog
 import com.carlink.ui.components.ConversionPanelOr
+import com.carlink.ui.components.EtherealLogo
 import com.carlink.ui.components.ForestFogEffect
 import com.carlink.ui.components.HandedOverPanel
 import com.carlink.ui.components.InstallPanelOr
@@ -93,8 +96,12 @@ import com.carlink.ui.components.VideoSurfaceState
 import com.carlink.ui.components.rememberScene
 import com.carlink.ui.components.rememberVideoSurfaceState
 import com.carlink.ui.pane.SplitPane
+import com.carlink.ui.settings.BackgroundLogoConfig
 import com.carlink.ui.settings.BackgroundLogoStore
+import com.carlink.ui.settings.LoadingAppearanceStore
+import com.carlink.ui.settings.Mark
 import com.carlink.ui.settings.ResetConnectionDialog
+import com.carlink.ui.settings.importedImage
 import com.carlink.ui.theme.AutomotiveDimens
 import com.carlink.usb.BridgeAccessHub
 import com.carlink.usb.CarlinkBridge
@@ -201,7 +208,8 @@ fun MainScreen(
         }
         // The loading screen fades out over about a second as CarPlay starts streaming, not a hard cut (Scott, 15 Nov),
         // and is back at once when the session ends. Its buttons go at once: no tap lands on one as it fades.
-        AnimatedVisibility(visible = !ui.projecting, enter = EnterTransition.None, exit = fadeOut(tween(LOADING_FADE_MS))) {
+        val animate = LoadingAppearanceStore.get(LocalContext.current).state.animate
+        AnimatedVisibility(visible = !ui.projecting, enter = EnterTransition.None, exit = if (animate) fadeOut(tween(LOADING_FADE_MS)) else ExitTransition.None) {
             LoadingOverlay(carlinkManager, ui.statusText, bridge)
         }
         if (!ui.projecting) {
@@ -312,8 +320,9 @@ private fun SessionEffects(
     // on every theme flip (MainActivity handles the uiMode config change without recreating).
     val darkTheme = isSystemInDarkTheme()
     val streaming = ui.connectionState == CarlinkManager.State.STREAMING
-    LaunchedEffect(darkTheme, ui.projecting, streaming) {
-        if (ui.projecting || streaming) carlinkManager.setNightMode(darkTheme)
+    val appearance by carlinkManager.appearance.flow.collectAsState()
+    LaunchedEffect(carlinkManager, darkTheme, appearance, ui.projecting, streaming) {
+        if (ui.projecting || streaming) carlinkManager.applyAppearance(darkTheme, appearance)
     }
 
     // Surface init for the adapter — uses container (content-area) dimensions. Idempotent across
@@ -492,7 +501,13 @@ private fun LoadingOverlay(
         // Decoded at panel width off the main thread (the photo scenes ship as large originals). The
         // gradient underneath is "No background", and covers a photo's first frames while it decodes.
         val panelWidth = LocalWindowInfo.current.containerSize.width
-        val scene = rememberScene(backgroundLogo.drawableRes, panelWidth.coerceAtLeast(1))
+        val options = LoadingAppearanceStore.get(context).state
+        val scene =
+            if (backgroundLogo == BackgroundLogoConfig.IMPORTED) {
+                importedImage(false, panelWidth)
+            } else {
+                rememberScene(backgroundLogo.drawableRes, panelWidth.coerceAtLeast(1))
+            }
         Box(modifier = Modifier.fillMaxSize().background(NO_BACKGROUND_BRUSH))
         if (scene != null) {
             Image(
@@ -502,19 +517,15 @@ private fun LoadingOverlay(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (backgroundLogo.showsFog) ForestFogEffect()
+        if (options.light.alpha < 1f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - options.light.alpha)))
+        if (backgroundLogo.showsFog && options.animate) ForestFogEffect()
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             // Half an inch below dead-centre, so the icon and words sit lower over the scene.
             modifier = Modifier.offset(y = 80.dp),
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_phone_projection),
-                contentDescription = "Carlink",
-                modifier = Modifier.height(220.dp),
-            )
-            Spacer(modifier = Modifier.height(24.dp))
+            LoadingLogo(options.mark, options.size.scale, options.animate)
             ConnectingWords(carlinkManager, statusText, bridge, projectionMode) { CarlinkBridge.openAppInfo(context) }
         }
         BoxStatusLine(
@@ -747,4 +758,23 @@ private fun handleTouchEvent(
             entry.setValue(entry.value.copy(action = MultiTouchAction.MOVE))
         }
     }
+}
+
+@Composable
+private fun LoadingLogo(
+    mark: Mark,
+    scale: Float,
+    animate: Boolean,
+) {
+    if (mark == Mark.NONE) return
+    val custom = if (mark == Mark.CUSTOM) importedImage(true, 800) else null
+    val bounds = Modifier.width(380.dp * scale).height(180.dp * scale)
+    if (animate && mark == Mark.ORIGINAL) {
+        EtherealLogo(bounds)
+    } else if (custom == null) {
+        Image(painterResource(R.mipmap.ic_launcher_foreground), "Carlink", bounds, contentScale = ContentScale.Fit)
+    } else {
+        Image(custom, "Custom logo", bounds, contentScale = ContentScale.Fit)
+    }
+    Spacer(modifier = Modifier.height(24.dp))
 }

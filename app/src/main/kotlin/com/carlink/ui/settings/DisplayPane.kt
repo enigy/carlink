@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,7 +80,8 @@ internal fun DisplayPane(
     savedMode: DisplayMode,
     onApply: (DisplayMode) -> Unit,
     onApplyLayout: (LayoutConfig) -> Unit,
-    modifier: Modifier = Modifier,
+    onApplyProjection: (LayoutConfig) -> Unit,
+    manager: com.carlink.CarlinkManager? = null,
 ) {
     val window = LocalActivity.current?.window
     var pending by remember(savedMode) { mutableStateOf(savedMode) }
@@ -90,34 +92,34 @@ internal fun DisplayPane(
     LaunchedEffect(pending) { if (pending == latestSaved) preview.restore() else preview.show(pending) }
     DisposableEffect(preview) { onDispose { preview.restore() } }
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PaneHeader(title = "Display")
         SectionLabel("Display mode")
-        ModeGrid(pending = pending, saved = savedMode, onPick = { pending = it })
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Button(
-                onClick = {
+        SettingsGroup {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 24.dp)) {
+                ModeGrid(pending = pending, saved = savedMode, onPick = { pending = it })
+            }
+            DisplayActions {
+                ApplyAndRestartButton(enabled = pending != savedMode) {
                     logInfo("[DISPLAY] User applied display mode: ${pending.name}", tag = "UI")
                     preview.forget()
                     onApply(pending)
-                },
-                enabled = pending != savedMode,
-                modifier = Modifier.heightIn(min = 72.dp),
-            ) {
-                Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(26.dp))
-                Text("Apply and restart CarPlay", style = SettingsStyle.Action, modifier = Modifier.padding(start = 12.dp))
+                }
+                Text(
+                    "Tapping a mode previews it. With a phone connected, it applies at the next connection.",
+                    style = SettingsStyle.RowSubtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.widthIn(max = 580.dp),
+                )
             }
-            Text(
-                "Tapping a mode previews it. With a phone connected, it applies at the next connection.",
-                style = SettingsStyle.RowSubtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
         }
+        manager?.displayProfile?.let { ProjectionControls(it.geometry, onApplyProjection) }
+        manager?.let { AppearanceControls(it.appearance) }
         LayoutChoice(onApply = onApplyLayout)
         DriveSideChoice()
         SectionLabel("Loading screen", modifier = Modifier.padding(top = 8.dp))
         LoadingScreenChoice()
+        AppearanceOptions()
     }
 }
 
@@ -212,9 +214,9 @@ private fun ModeGrid(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         MODE_ORDER.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 pair.forEach { mode ->
-                    ModeCard(mode, selected = mode == pending, current = mode == saved, onClick = { onPick(mode) }, modifier = Modifier.weight(1f))
+                    ModeCard(mode, selected = mode == pending, current = mode == saved, onClick = { onPick(mode) }, modifier = Modifier.weight(1f).fillMaxHeight())
                 }
             }
         }
@@ -408,4 +410,15 @@ private class BarPreview(
         WindowCompat.getInsetsController(w, w.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+}
+
+@Composable
+internal fun ApplyAndRestartButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 72.dp)) {
+        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(26.dp))
+        Text("Apply and restart CarPlay", style = SettingsStyle.Action, modifier = Modifier.padding(start = 12.dp))
+    }
 }

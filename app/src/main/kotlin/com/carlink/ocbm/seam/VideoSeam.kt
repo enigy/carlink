@@ -1,5 +1,8 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm.seam
 
+import com.carlink.av.VideoCodec
+import com.carlink.av.VideoCodecs
 import com.carlink.logging.ProbeLog
 import java.util.concurrent.atomic.AtomicLong
 
@@ -86,6 +89,7 @@ class VideoSeam(
     val decryptOk = AtomicLong(0)
     val decryptFail = AtomicLong(0)
     val gaps = AtomicLong(0)
+    val waitingForKeyframeDrops = AtomicLong(0)
 
     /** Access units produced while no pipe was attached (no surface). Counted, not an error. */
     val framesDroppedNoPipe = AtomicLong(0)
@@ -125,6 +129,13 @@ class VideoSeam(
 
     /** From the codec config: how many bytes prefix each NAL in the AVCC access units. */
     private var nalLengthSize = 4
+    private var frameCodec: VideoCodec? = null
+    private var waitingForKeyframe = false
+
+    // Owned by the seam's read thread. A valid config remains available if the decoder's pipe was
+    // full or detached when it arrived. A replacement pipe starts with no config of its own.
+    private var latestConfig: ByteArray? = null
+    private var configDeliveredTo: SeamPipe? = null
 
     fun feed(payload: ByteArray) {
         compact()
@@ -218,6 +229,13 @@ class VideoSeam(
         when (b[off].toInt() and 0xFF) {
             SeamCrypto.MARK_KEY -> {
                 if (len < 33) return
+                if (key != null) {
+                    // A different phone may use a different codec. Never replay the last stream's configuration.
+                    latestConfig = null
+                    configDeliveredTo = null
+                    frameCodec = null
+                    waitingForKeyframe = false
+                }
                 key = b.copyOfRange(off + 1, off + 33)
                 haveSeq = false // a re-key is a new stream; the old counter means nothing
                 keysReceived.incrementAndGet()
@@ -238,7 +256,7 @@ class VideoSeam(
                     ViewAreaRect.parse(b, hdrOff)?.let { r -> runCatching { onViewArea?.invoke(r) } }
                     onConfig(b.copyOfRange(bodyOff, bodyOff + bodyLen))
                 } else if (opcode == SeamCrypto.OPCODE_FRAME) {
-                    onFrame(b, hdrOff, bodyOff, bodyLen, seq)
+                    onFrame(b, hdrOff, bodyLen, seq)
                 }
             }
         }
@@ -257,18 +275,22 @@ class VideoSeam(
             return
         }
         nalLengthSize = parsed.nalLengthSize
-        runCatching { onCodec?.invoke(isHvcC(rec)) }
+        val isHevc = isHvcC(rec)
+        frameCodec = if (isHevc) VideoCodec.HEVC else VideoCodec.H264
+        runCatching { onCodec?.invoke(isHevc) }
         log.i(
             "video config: ${if (isHvcC(rec)) "hvcC" else "avcC"}, ${parsed.paramSets.size} B " +
                 "parameter sets, NAL length size $nalLengthSize",
         )
-        emit(parsed.paramSets)
+        if (parsed.paramSets.isEmpty()) return
+        latestConfig = parsed.paramSets
+        val output = pipe
+        configDeliveredTo = if (emit(output, parsed.paramSets)) output else null
     }
 
     private fun onFrame(
         b: ByteArray,
         hdrOff: Int,
-        bodyOff: Int,
         bodyLen: Int,
         seq: Long,
     ) {
@@ -285,19 +307,17 @@ class VideoSeam(
             if (n == 1L || n % 300 == 0L) {
                 log.i("video gap: seq $lastSeq -> $seq — resync + keyframe (gaps=$n)")
             }
-            onGap()
+            requireKeyframe()
         }
-        val hdr = b.copyOfRange(hdrOff, hdrOff + SeamCrypto.HDR_LEN)
-        val body = b.copyOfRange(bodyOff, bodyOff + bodyLen)
-        val plain = SeamCrypto.openVideo(k, seq, hdr, body)
+        val plain = SeamCrypto.openVideoSlice(k, seq, b, hdrOff, bodyLen)
         if (plain != null) {
             decryptOk.incrementAndGet()
-            emit(avccToAnnexB(plain, nalLengthSize))
+            deliverFrame(avccToAnnexB(plain, nalLengthSize), b[hdrOff + 5].toInt())
         } else {
             val n = decryptFail.incrementAndGet()
             // A failed decrypt is a lost frame; the gap detector cannot fire for it because seq still
             // advances, so recover the same way.
-            onGap()
+            requireKeyframe()
             if (n == 1L || n % 300 == 0L) {
                 log.e("video decrypt FAILED (ok=${decryptOk.get()} fail=$n) — requesting keyframe")
             }
@@ -307,36 +327,75 @@ class VideoSeam(
         haveSeq = true
     }
 
-    /** Wrap in the renderer's `[u32 BE len][payload]` framing and hand it over. */
-    private fun emit(annexB: ByteArray) {
-        if (annexB.isEmpty()) return
-        val p = pipe
-        if (p == null) {
-            framesDroppedNoPipe.incrementAndGet()
+    private fun deliverFrame(
+        annexB: ByteArray,
+        flags: Int,
+    ) {
+        val output = pipe
+        val config = latestConfig?.takeIf { configDeliveredTo !== output }
+        if (output == null || (!waitingForKeyframe && config == null)) {
+            emit(output, annexB)
             return
         }
-        val out = ByteArray(4 + annexB.size)
-        out[0] = ((annexB.size ushr 24) and 0xFF).toByte()
-        out[1] = ((annexB.size ushr 16) and 0xFF).toByte()
-        out[2] = ((annexB.size ushr 8) and 0xFF).toByte()
-        out[3] = (annexB.size and 0xFF).toByte()
-        System.arraycopy(annexB, 0, out, 4, annexB.size)
-        if (p.write(out)) {
-            framesOut.incrementAndGet()
-            // The first frame the decoder takes after it stopped follows a gap: ask for the IDR again.
-            if (shedGap) {
-                shedGap = false
-                onGap()
+        val codec = frameCodec
+        val independent =
+            if (codec == null) {
+                flags and SeamCrypto.KEYFRAME_BIT != 0
+            } else {
+                VideoCodecs.scan(codec, annexB).keyframe
             }
-        } else if (!p.isClosed) {
-            // Shed: the decoder had stopped (SeamPipe). Every later P-frame is broken until an IDR.
-            shedGap = true
-            onGap()
+        if (!independent) {
+            waitingForKeyframeDrops.incrementAndGet()
+            onGap() // The client throttles requests while the decoder waits.
+        } else if (emit(output, annexB, config)) {
+            if (config != null) configDeliveredTo = output
+            waitingForKeyframe = false
         }
     }
 
-    /** A frame was shed for a decoder that stopped; the next one taken asks for an IDR too. */
-    private var shedGap = false
+    private fun requireKeyframe() {
+        waitingForKeyframe = true
+        onGap()
+    }
+
+    /**
+     * Hand over one renderer message, with any missing config immediately before a recovery
+     * keyframe. The two remain distinct length-prefixed messages in the byte stream but enter the
+     * queue as one entry, even if only one slot is free.
+     */
+    private fun emit(
+        output: SeamPipe?,
+        annexB: ByteArray,
+        config: ByteArray? = null,
+    ): Boolean {
+        if (annexB.isEmpty()) return false
+        if (output == null) {
+            framesDroppedNoPipe.incrementAndGet()
+            return false
+        }
+        val frameAt = if (config == null) 0 else 4 + config.size
+        val out = ByteArray(frameAt + 4 + annexB.size)
+        if (config != null) frameInto(out, 0, config)
+        frameInto(out, frameAt, annexB)
+        if (output.write(out)) {
+            framesOut.addAndGet(if (config == null) 1 else 2)
+            return true
+        }
+        if (!output.isClosed) requireKeyframe()
+        return false
+    }
+
+    private fun frameInto(
+        out: ByteArray,
+        at: Int,
+        data: ByteArray,
+    ) {
+        out[at] = (data.size ushr 24).toByte()
+        out[at + 1] = (data.size ushr 16).toByte()
+        out[at + 2] = (data.size ushr 8).toByte()
+        out[at + 3] = data.size.toByte()
+        data.copyInto(out, destinationOffset = at + 4)
+    }
 
     // ---- codec configuration records -------------------------------------------------------------
 

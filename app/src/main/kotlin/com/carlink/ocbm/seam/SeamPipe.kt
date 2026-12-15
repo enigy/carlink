@@ -84,6 +84,7 @@ class SeamPipe(
 
     @Volatile private var shedding = false
     private var shedThisStall = 0L
+    internal var onShed: (() -> Unit)? = null
 
     /** True after [close]. */
     val isClosed: Boolean get() = closed.get()
@@ -124,17 +125,24 @@ class SeamPipe(
         deadline: Long,
     ): Boolean {
         while (resident.get() > capacityBytes) {
-            if (closed.get() || System.nanoTime() >= deadline) return false
-            Thread.sleep(1)
+            val remaining = deadline - System.nanoTime()
+            if (closed.get() || remaining <= 0) return false
+            TimeUnit.NANOSECONDS.sleep(minOf(remaining, NANOS_PER_MS))
         }
+        if (closed.get()) return false
         resident.addAndGet(msg.size.toLong())
-        while (!q.offer(msg, 50, TimeUnit.MILLISECONDS)) {
-            if (closed.get() || System.nanoTime() >= deadline) {
-                resident.addAndGet(-msg.size.toLong())
-                return false
+        var queued = false
+        try {
+            queued = q.offer(msg)
+            while (!queued && !closed.get()) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) break
+                queued = q.offer(msg, minOf(remaining, 50 * NANOS_PER_MS), TimeUnit.NANOSECONDS)
             }
+            return queued
+        } finally {
+            if (!queued) resident.addAndGet(-msg.size.toLong())
         }
-        return true
     }
 
     /** [msg] did not enter: dropped on a closed pipe, else shed for a consumer that stopped. Always false. */
@@ -151,6 +159,7 @@ class SeamPipe(
         }
         shed.incrementAndGet()
         shedThisStall++
+        onShed?.invoke()
         return false
     }
 
@@ -180,12 +189,20 @@ class SeamPipe(
         return n
     }
 
+    /**
+     * Optional consumer-side work before a blocking read, with the next wake-up delay in milliseconds.
+     * Set and cleared by the consumer thread. Other lanes use the normal EOF poll interval.
+     */
+    internal var beforeReadWait: (() -> Long?)? = null
+
     /** Block until a message is available, or return null at EOF. */
     private fun fill(): ByteArray? {
         cur?.let { return it }
         while (true) {
+            if (closed.get() && q.isEmpty()) return null
             // Poll rather than take() so a close() while parked still surfaces EOF promptly.
-            val m = q.poll(100, TimeUnit.MILLISECONDS)
+            val waitMs = beforeReadWait?.invoke()?.coerceIn(1, 100) ?: 100L
+            val m = q.poll(waitMs, TimeUnit.MILLISECONDS)
             if (m != null) {
                 cur = m
                 curOff = 0

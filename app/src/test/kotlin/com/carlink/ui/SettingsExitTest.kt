@@ -4,10 +4,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.carlink.ui.settings.ApplyAndRestartButton
 import com.carlink.ui.settings.DisplayMode
 import com.carlink.ui.settings.DriveSide
+import com.carlink.ui.settings.FrameLimit
 import com.carlink.ui.settings.LayoutConfig
 import com.carlink.ui.settings.PaneLayout
+import com.carlink.ui.settings.ProjectionScale
 import com.carlink.ui.settings.SessionSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +34,61 @@ class SettingsExitTest {
     private var saved = built
     private var session: SessionSettings? = built
     private val exit = SettingsExit(saved = { saved }, built = { session })
+
+    @Test
+    fun `projection offers immediate restart and Later does not ask again on exit`() {
+        var resets = 0
+        var closes = 0
+        exit.opened()
+        compose.setContent {
+            MaterialTheme {
+                ApplyAndRestartButton(enabled = true) {
+                    saved = built.copy(layout = built.layout.copy(scale = ProjectionScale.EXTRA))
+                    exit.projectionSaved(DisplayModeOutcome.DEFERRED)
+                }
+                SettingsExitPrompt(exit, onReset = { resets++ }, onLater = { closes++ })
+            }
+        }
+        compose.onNodeWithText("Apply and restart CarPlay").performClick()
+        compose.onNodeWithText("Restart CarPlay now?").assertExists()
+        compose.onNodeWithText("Later").performClick()
+        compose.runOnIdle {
+            assertEquals(0 to 0, resets to closes)
+            assertEquals(ProjectionScale.EXTRA, saved.layout.scale)
+            assertFalse(exit.holdForAnswer())
+            saved = saved.copy(layout = saved.layout.copy(frameLimit = FrameLimit.THIRTY))
+            exit.projectionSaved(DisplayModeOutcome.DEFERRED)
+        }
+        compose.onNodeWithText("Reset now").performClick()
+        compose.runOnIdle {
+            assertEquals(1 to 0, resets to closes)
+            assertTrue(exit.asking.isEmpty())
+        }
+    }
+
+    @Test
+    fun `deferring projection still prompts for a separate seat change`() {
+        exit.opened()
+        saved = built.copy(driveSide = DriveSide.RIGHT, layout = built.layout.copy(frameLimit = FrameLimit.THIRTY))
+        exit.projectionSaved(DisplayModeOutcome.DEFERRED)
+        assertTrue(exit.projectionPrompt)
+        exit.answered()
+        assertTrue(exit.holdForAnswer())
+        assertFalse(exit.projectionPrompt)
+        assertTrue(SessionSettings.DRIVER_SEAT in exit.asking)
+    }
+
+    @Test
+    fun `no restart prompt without a session or after returning to the running projection`() {
+        exit.opened()
+        saved = built.copy(driveSide = DriveSide.RIGHT)
+        exit.projectionSaved(DisplayModeOutcome.DEFERRED)
+        assertTrue(exit.asking.isEmpty())
+        session = null
+        saved = built.copy(layout = built.layout.copy(scale = ProjectionScale.MAX))
+        exit.projectionSaved(DisplayModeOutcome.DEFERRED)
+        assertTrue(exit.asking.isEmpty())
+    }
 
     @Test
     fun `nothing changed closes at once`() {

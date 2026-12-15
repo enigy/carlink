@@ -38,7 +38,7 @@ enum class SettingsCategory(
     PHONES("Phones", Icons.Default.PhoneIphone),
     DISPLAY("Display", Icons.Default.DesktopWindows),
     CLUSTER("Cluster & HUD", Icons.Default.Navigation),
-    CALLS("Calls", Icons.Default.Mic),
+    CALLS("Media and Calls", Icons.Default.Mic),
     VEHICLE("Vehicle", Icons.Default.DirectionsCar),
     ADAPTER("Adapter Config", Icons.Default.Memory),
 

@@ -46,7 +46,7 @@ Carlink does not keep audio, contacts, call history, messages or your routes. Th
 | Location | Car GPS for the iPhone (Settings › Vehicle, on by default): the head unit's GPS goes to your iPhone through the adapter, to help its own. Nearby stations (off by default): the car's position goes to OpenStreetMap to find fuel stations, as above. Read only while Carlink runs, never stored, sent nowhere else. |
 | Vehicle energy and information | The car's engine type (gasoline, diesel or electric), or the one you choose in Settings › Vehicle, goes to your iPhone each time it connects. Range and the low-fuel warning go only if you share them there (off by default). Your iPhone may use them in CarPlay. Never stored. |
 | Internet | Lyrics lookups, adapter downloads and nearby stations, as above |
-| Notifications | Incoming calls, and setting up the USB Bridge |
+| Notifications | Incoming calls, setting up the USB Bridge, and a hint when the cluster/HUD stops showing song info |
 | Car templates and surfaces | Turn-by-turn directions on the cluster and HUD |
 | Foreground services and wake lock | Keeping CarPlay, music and calls running while Carlink is on screen |
 

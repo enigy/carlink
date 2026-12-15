@@ -16,14 +16,17 @@ import com.carlink.audio.MicProfile
 import com.carlink.audio.MicRecovery
 import com.carlink.audio.MicrophoneCaptureManager
 import com.carlink.audio.SilenceGuard
+import com.carlink.av.DecoderOutput
 import com.carlink.av.EpochKeeper
 import com.carlink.av.IdleAheadWatch
 import com.carlink.av.MediaAudioPlayer
+import com.carlink.av.Metric
 import com.carlink.av.OverlayRecovery
 import com.carlink.av.PictureGate
 import com.carlink.av.PictureWatch
 import com.carlink.av.PictureWatchdog
 import com.carlink.av.SkipAftermath
+import com.carlink.av.StreamPerformance
 import com.carlink.av.StreamSetups
 import com.carlink.av.TransientFocusPolicy
 import com.carlink.av.VideoCodec
@@ -96,6 +99,7 @@ import com.carlink.logging.logDebug
 import com.carlink.logging.logError
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
+import com.carlink.media.CarMediaServices
 import com.carlink.media.CarlinkMediaBrowserService
 import com.carlink.media.ConnectPlay
 import com.carlink.media.MediaControl
@@ -105,6 +109,7 @@ import com.carlink.media.NowPlayingState
 import com.carlink.media.PlayStatus
 import com.carlink.media.TrackChangeHold
 import com.carlink.media.TrackWords
+import com.carlink.media.WheelRoutingWatch
 import com.carlink.navigation.LaneActivity
 import com.carlink.navigation.OcbmNavigationFeed
 import com.carlink.navigation.compose.ComposedIconStore
@@ -160,6 +165,8 @@ import com.carlink.ui.settings.DriverProfiles
 import com.carlink.ui.settings.LaneGuidanceStore
 import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.MusicStore
+import com.carlink.ui.settings.Projection
+import com.carlink.ui.settings.ProjectionStartup
 import com.carlink.ui.settings.RouteText
 import com.carlink.ui.settings.SessionSettings
 import com.carlink.ui.settings.VehicleStore
@@ -174,6 +181,7 @@ import com.carlink.usb.UsbPermissionWait
 import com.carlink.util.DisplayProfile
 import com.carlink.util.LogCallback
 import com.carlink.util.PanelGeometry
+import com.carlink.util.panelDiagnostics
 import com.carlink.video.ExoVideoEngine
 import com.carlink.video.VideoPlayback
 import com.carlink.video.proxy.PhoneProxy
@@ -261,8 +269,26 @@ class CarlinkManager(
     val displayProfile: DisplayProfile? = null,
     /** The display mode the window was set to for [displayProfile]: part of what each session is built with. */
     private val displayMode: DisplayMode = DisplayMode.DEFAULT,
+    val projection: Projection? = null,
 ) {
+    private val startup = ProjectionStartup()
+    internal val projectionFailed = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var config: AdapterConfig = initialConfig
+    private val projectionFps get() = projection?.panel?.maxFps ?: displayProfile?.maxFps ?: config.fps
+    private val sessionPanel get() = projection?.panel ?: displayProfile?.geometry ?: PanelGeometry.fromConfig(config)
+
+    private fun checkSurfaceDimensions() {
+        val nativeWidth = displayProfile?.panelWidth ?: config.width
+        val nativeHeight = displayProfile?.panelHeight ?: config.height
+        if (pendingSurfaceWidth != nativeWidth || pendingSurfaceHeight != nativeHeight) {
+            logWarn(
+                "[RES] Surface stabilized at ${pendingSurfaceWidth}x$pendingSurfaceHeight " +
+                    "but the native panel is ${nativeWidth}x$nativeHeight — persistent divergence " +
+                    "(Δ=${nativeWidth - pendingSurfaceWidth}x${nativeHeight - pendingSurfaceHeight})",
+                tag = Logger.Tags.VIDEO,
+            )
+        }
+    }
 
     /** The name an OCBM adapter's Bluetooth advertises: MGMT_INFO's "name", from its latest read; null until one has said. */
     @Volatile private var ocbmAdapterName: String? = null
@@ -446,6 +472,7 @@ class CarlinkManager(
         /** Must hold one whole 2400x960 HEVC IDR; see [SeamPipe]'s capacity contract. */
         private const val VIDEO_PIPE_BYTES = 8 * 1024 * 1024
         private const val VIDEO_PIPE_DEPTH = 64
+        private const val VIDEO_PIPE_STALL_LIMIT_MS = 75L
 
         /** After an overlay closes, how long to wait for frames before assuming a stuck decoder. */
         private const val OVERLAY_RECOVERY_WATCHDOG_MS = 750L
@@ -1734,19 +1761,7 @@ class CarlinkManager(
                         tag = Logger.Tags.VIDEO,
                     )
 
-                    // Persistent-divergence detector: the decoder runs at the pushed config while
-                    // these are the live UI dimensions. A mismatch at first init is an expected
-                    // startup transient the debounce coalesces away — but one that SURVIVES the
-                    // debounce means the on-screen area genuinely disagrees with the projection
-                    // area, i.e. a visible scale/crop mismatch.
-                    if (pendingSurfaceWidth != config.width || pendingSurfaceHeight != config.height) {
-                        logWarn(
-                            "[RES] Surface stabilized at ${pendingSurfaceWidth}x$pendingSurfaceHeight " +
-                                "but the decoder is ${config.width}x${config.height} — persistent divergence " +
-                                "(Δ=${config.width - pendingSurfaceWidth}x${config.height - pendingSurfaceHeight})",
-                            tag = Logger.Tags.VIDEO,
-                        )
-                    }
+                    checkSurfaceDimensions()
 
                     this@CarlinkManager.callback = finalCallback
                     // A new screen over a live session (a rebuilt activity adopted this manager) heard nothing
@@ -1883,6 +1898,23 @@ class CarlinkManager(
                     override fun onVoiceAssist() {
                         requestSiri()
                     }
+
+                    // [SWC] Read by the routing watch as a wheel press arrives (main); it changes nothing. The phone's
+                    // music is what the session reports to the car, which sends the wheel to the source that plays.
+                    // Lock-free reads only, since a HUD-service skip is watched before Media3 runs it: the call is
+                    // phoneCallActive without VoiceRouter's lock, which is held while a voice sink is built or released.
+                    override fun countsWheelPress(): Boolean =
+                        WheelRoutingWatch.counts(
+                            streaming = state == State.STREAMING,
+                            holdsFocus = mediaPlayer?.holdsFocus == true,
+                            musicPlaying = lastIsPlaying,
+                            inCall = callPresentationState.value != CallRoster.Presentation.None || voiceRouter?.callAudioUp == true,
+                        )
+
+                    // [SWC] The song info hint pops up only when this says parked: the live drive monitor, never
+                    // DrivingState, which can stay parked after Carlink closes while parked and reopens while moving.
+                    // No monitor: false, so quiet.
+                    override fun knownParked(): Boolean = isParked
                 }
             attachedMediaControlCallback = transportCallback
             session.setMediaControlCallback(transportCallback)
@@ -2809,6 +2841,9 @@ class CarlinkManager(
         clientGeneration++
         transport = t
         val c = OcbmClient(t, ocbmLog)
+        if (t is UsbDirectTransport) {
+            t.readIssue = { elapsed, bytes -> c.lanes?.performance?.add(Metric.USB, detail = "elapsedMs=$elapsed result=$bytes") }
+        }
         c.onInfo = ::noteAdapterInfo
         // Stable for this manager's whole life, NOT per client: a reattach after a USB blip is the same
         // host and should warm-reuse the box's live session, whereas a new process must force a re-arm.
@@ -2846,7 +2881,7 @@ class CarlinkManager(
     private fun vehicleConfigSpec(): VehicleConfigSpec {
         // Detected panel first (DisplayProfile.geometry, already clamped and legalised); the stored
         // AdapterConfig only fills in when no profile exists. The spec's own checks are a backstop.
-        val g = displayProfile?.geometry ?: PanelGeometry.fromConfig(config)
+        val g = sessionPanel
         // Advertise HEVC only when this head unit can actually decode it at the negotiated geometry:
         // `enablesHEVC` drives the box's `hevcInfo` lever (carplayd main.rs), and a stream iOS
         // encodes in a codec the decoder cannot take is a black screen with no error anywhere.
@@ -2855,7 +2890,8 @@ class CarlinkManager(
         val askLanes = LaneGuidanceStore.get(context).current.ask
         // Settings › Display › Layout: CarPlay's side of the split, or null for the whole panel. A
         // panel with no legal area (below the floor) stays full screen rather than failing.
-        val layout = LayoutStore.get(context).current
+        val layout = projection?.layout ?: LayoutStore.get(context).current
+        val advertiseHevc = if (projection?.reason != null) caps.hevc else layout.codec.advertiseHevc(caps.hevc, caps.h264Decoder != null)
         val split = layout.carPlayArea(g.width, g.height)
         declaredSplitArea = split
         val driveSide = DriveSideStore.get(context).current
@@ -2867,12 +2903,12 @@ class CarlinkManager(
         }
         logInfo(
             "[CONFIG] decoders at ${g.width}x${g.height}@${g.maxFps}: h264=${caps.h264Decoder ?: "NONE"} " +
-                "hevc=${caps.hevcDecoder ?: "NONE"} -> enablesHEVC=${caps.hevc}",
+                "hevc=${caps.hevcDecoder ?: "NONE"} -> enablesHEVC=$advertiseHevc",
             tag = Logger.Tags.VIDEO,
         )
         val spec =
             VehicleConfigSpec(
-                enablesHevc = caps.hevc,
+                enablesHevc = advertiseHevc,
                 name = config.boxName,
                 width = g.width,
                 height = g.height,
@@ -3254,22 +3290,22 @@ class CarlinkManager(
         }
     }
 
-    /**
-     * Forward the AAOS day/night state to CarPlay mid-session, so CarPlay's own UI follows the
-     * head unit's theme.
-     *
-     * `setNightMode` is global and advisory — one input alongside iOS's own appearance logic. The
-     * explicit per-display commands are sent too, so the flip is deterministic rather than
-     * depending on the user's iPhone-side "Automatic" preference.
-     */
-    fun setNightMode(night: Boolean) {
-        logInfo("[NIGHT] AAOS night=$night", tag = Logger.Tags.ADAPTR)
-        val c = client ?: return
-        scope.launch(Dispatchers.IO) {
-            c.sendNightMode(night)
-            c.sendAppearance(dark = night, isMap = false)
-            c.sendAppearance(dark = night, isMap = true)
-        }
+    internal val appearance =
+        com.carlink.ui.settings
+            .AppearanceStore(context)
+
+    /** Enqueue in order on the UI thread. The transport's own writer handles I/O. */
+    internal fun applyAppearance(
+        vehicleDark: Boolean,
+        settings: com.carlink.ui.settings.CarPlayAppearance,
+    ) {
+        val link = client ?: return
+        val dark = settings.darkInterface(vehicleDark)
+        val map = settings.darkMap(vehicleDark)
+        val nightQueued = link.sendNightMode(dark)
+        val uiQueued = link.sendAppearance(dark = dark, isMap = false)
+        val mapQueued = link.sendAppearance(dark = map, isMap = true)
+        logInfo("[NIGHT] vehicle=$vehicleDark ui=$dark map=$map queued=$nightQueued/$uiQueued/$mapQueued", tag = Logger.Tags.ADAPTR)
     }
 
     /**
@@ -4110,6 +4146,7 @@ class CarlinkManager(
         // then cancel the scope so in-flight coroutines die at their next suspension point rather
         // than racing the synchronous teardown below.
         released = true
+        endPerformance()
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
         scope.cancel()
         adapterNetwork.release() // the AP link's network request: this manager's, never left behind
@@ -4216,7 +4253,7 @@ class CarlinkManager(
 
         val seq = videoEpochSeq.incrementAndGet()
         val openedAt = SystemClock.elapsedRealtime()
-        val pipe = SeamPipe(VIDEO_PIPE_BYTES, VIDEO_PIPE_DEPTH, name = "cp-video", log = ocbmLog)
+        val pipe = SeamPipe(VIDEO_PIPE_BYTES, VIDEO_PIPE_DEPTH, name = "cp-video", log = ocbmLog, stallLimitMs = VIDEO_PIPE_STALL_LIMIT_MS)
         val watch =
             PictureWatch({ pictureGate.waiting }, SystemClock::elapsedRealtime, pictureGate::videoIn) { wait, frame ->
                 onPictureDrawn(seq, wait, frame)
@@ -4226,6 +4263,12 @@ class CarlinkManager(
             VideoRenderer(config.width, config.height, surface, picture = watch, setups = setups) {
                 client?.requestKeyframe()
             }
+        if (projection?.custom == true) {
+            renderer.onStartupFailure = { if (startup.failed()) projectionFailed.value = true }
+            renderer.onFirstOutput = startup::rendered
+        }
+        renderer.performance = { lanes.performance }
+        pipe.onShed = { lanes.performance?.add(Metric.VIDEO_QUEUE) }
         renderer.start()
         val thread = lanes.runConsumer("cp-video", pipe) { renderer.consume(it) }
         // The current epoch before any video can reach it: its first frame is offered as the picture only as the current one's.
@@ -4475,6 +4518,51 @@ class CarlinkManager(
      */
     fun videoFramesRendered(): Long = videoEpoch?.renderer?.framesRendered?.get() ?: 0L
 
+    /** Sampled only while About is open. A gap cannot by itself diagnose the source of a dropout. */
+    internal fun panelVisible(visible: Boolean) {
+        logInfo("[PERF] diagnostics visible=$visible route=${client?.routeLabel}")
+    }
+
+    fun performance(): com.carlink.av.PerformanceSample {
+        val epoch = videoEpoch
+        val renderer = epoch?.renderer
+        val lanes = client?.lanes
+        val display = displayProfile?.panelDiagnostics() ?: "Display unavailable"
+        val codec = renderer?.videoCodec?.label?.uppercase() ?: "Waiting for codec"
+        val output = renderer?.output
+        return com.carlink.av.PerformanceSample(
+            display + (projection?.let { "\n${it.description}" } ?: ""),
+            "${config.width} × ${config.height} requested · $projectionFps fps max · $codec" +
+                (output?.description(config.width, config.height)?.let { "\n$it" } ?: ""),
+            renderer?.framesRendered?.get() ?: 0,
+            renderer?.ausDropped?.get() ?: 0,
+            renderer?.decoderName ?: "No active decoder",
+            output?.colors ?: "Waiting for decoder output",
+            performanceAudio(),
+            performanceGaps(lanes),
+            epoch?.seq?.toLong() ?: -1L,
+        )
+    }
+
+    private fun performanceAudio(): String =
+        mediaPlayer?.let {
+            "${it.framesDecoded.get()} frames decoded · ${it.underrunTotal.get()} Android underruns" +
+                "\n" + it.recovery.description
+        } ?: "No audio session"
+
+    private fun performanceGaps(lanes: OcbmAvLanes?): String {
+        fun line(
+            name: String,
+            gaps: com.carlink.av.ArrivalGaps,
+        ) = "$name · ${gaps.count}" + if (gaps.count > 0) " (last ${gaps.lastMs} ms)" else ""
+        return lanes?.let {
+            line("All traffic ≥750 ms", it.arrivals) + "\n" + line("Music ≥250 ms", it.mediaArrivals) +
+                "\n${it.mediaPipe.shed.get()} media queue drops" +
+                "\nSlowest processing · video ${it.longestVideoProcessingMs} ms · music ${it.longestMusicProcessingMs} ms" +
+                "\nVideo sequence gaps ${it.videoSeam.gaps.get()}\n${it.videoSeam.waitingForKeyframeDrops.get()} frames skipped awaiting keyframe"
+        } ?: "No adapter stream"
+    }
+
     /**
      * The renderer's thread: epoch [seq] drew a frame while the gate waited for [wait]. The current epoch's first one is the
      * picture; a retired epoch's is not (its surface may already be another's).
@@ -4603,7 +4691,7 @@ class CarlinkManager(
      * thread, never main — so anything touching Android state hops through [scope].
      */
     private fun wireClientCallbacks(c: OcbmClient) {
-        c.onLanesArmed = { lanes -> onLanesArmed(lanes) }
+        c.onLanesArmed = { lanes -> onLanesArmed(c, lanes) }
         c.onLanesRetired = { onLanesRetired() }
         c.onTunnel = { op, payload -> tunnels.onMessage(op, payload) }
 
@@ -4734,7 +4822,10 @@ class CarlinkManager(
         videoPlayback.onParked(isParked)
     }
 
-    private fun onLanesArmed(lanes: OcbmAvLanes) {
+    private fun onLanesArmed(
+        link: OcbmClient,
+        lanes: OcbmAvLanes,
+    ) {
         logInfo("[SESSION] A/V lanes armed", tag = Logger.Tags.ADAPTR)
         lanes.videoSeam.onCodec = { hevc -> onSeamCodec(if (hevc) VideoCodec.HEVC else VideoCodec.H264) }
 
@@ -4755,6 +4846,7 @@ class CarlinkManager(
         val player =
             MediaAudioPlayer(
                 am,
+                musicBuffer = (projection?.layout ?: LayoutStore.get(context).current).music,
                 onFocusLost = { reclaim ->
                     // ...unless the loss is the aftermath of a skip we just sent: the car gave the
                     // press to the radio as well, which started and took the focus. Keep the music.
@@ -4763,6 +4855,7 @@ class CarlinkManager(
                             "[FOCUS] lost right after a skip this app sent — the car gave the press to another source too; keeping the music, asking for the audio back",
                             tag = Logger.Tags.ADAPTR,
                         )
+                        MediaSessionManager.wheelPressReachedAnotherSource() // [SWC], observed only
                         reclaim("the skip's aftermath")
                     } else {
                         sendMediaButton(Ocbm.MEDIA_BTN_PAUSE)
@@ -4778,6 +4871,10 @@ class CarlinkManager(
                 // overrides (1.02) — this only replays a push the dedup may have swallowed.
                 onAudible = { scope.launch { pushPlaybackState() } },
             ).also { it.start() }
+        lanes.mediaPipe.onShed = { lanes.performance?.add(Metric.MUSIC_QUEUE) }
+        if (client === link && state == State.STREAMING) startPerformance(link, lanes)
+        player.performance = { lanes.performance }
+        player.underrunTiming = { link.musicUnderrunTiming(lanes) }
         mediaPlayer = player
         val router =
             VoiceRouter(
@@ -4798,6 +4895,7 @@ class CarlinkManager(
     }
 
     private fun onLanesRetired() {
+        endPerformance()
         // Contract with OcbmAvLanes: the video pipe is OURS, so we must close it here. Lanes
         // close only the two audio pipes; a video consumer left parked on an open pipe would
         // hold its codec and burn the join timeout.
@@ -5934,6 +6032,52 @@ class CarlinkManager(
 
     // ==================== Private Methods ====================
 
+    private val performanceLock = Any()
+    private var measuredLanes: OcbmAvLanes? = null
+
+    private fun startCurrentPerformance() {
+        val link = client ?: return
+        startPerformance(link, link.lanes ?: return)
+    }
+
+    private fun startPerformance(
+        link: OcbmClient,
+        lanes: OcbmAvLanes,
+    ): Unit =
+        synchronized(performanceLock) {
+            if (released || link !== client || state != State.STREAMING) return
+            if (measuredLanes === lanes || link.lanes !== lanes) return
+            endPerformance()
+            val requested = "requested=${config.width}x${config.height} requestedFps=$projectionFps"
+            var codec = "unknown"
+            var output = DecoderOutput()
+            var decoder = "unknown"
+            // The audio track can retire before the final report. Keep only this stream's last counters.
+            var buffer = "musicBuffer=unknown targetMs=unknown appliedMs=unknown refills=unknown"
+            val session =
+                StreamPerformance(link.routeLabel, format = {
+                    videoEpoch?.renderer?.let { renderer ->
+                        renderer.videoCodec?.let { codec = it.label }
+                        output = renderer.output ?: DecoderOutput()
+                        decoder = renderer.decoderName ?: "unknown"
+                    }
+                    val details = output.report(config.width, config.height, decoder)
+                    mediaPlayer?.recovery?.let { buffer = it.report }
+                    "$requested ${projection?.report.orEmpty()} codec=$codec $details $buffer"
+                })
+            measuredLanes = lanes
+            lanes.performance = session
+        }
+
+    private fun endPerformance(): Unit =
+        synchronized(performanceLock) {
+            val lanes = measuredLanes ?: return
+            measuredLanes = null
+            val session = lanes.performance
+            lanes.performance = null
+            session?.finish()
+        }
+
     private fun setState(newState: State) {
         // HAZARD: the callback dispatch and updateMediaSessionState fire OUTSIDE the CAS, so two
         // concurrent setState calls could dispatch in unspecified order even though each
@@ -5942,6 +6086,11 @@ class CarlinkManager(
         // AtomicReference. A third caller on another thread needs a lock around the whole body.
         val oldState = currentState.getAndSet(newState)
         if (oldState != newState) {
+            if (newState == State.STREAMING) {
+                startCurrentPerformance()
+            } else if (oldState == State.STREAMING) {
+                endPerformance()
+            }
             callback?.onStateChanged(newState)
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 updateMediaSessionState(newState)
@@ -6002,6 +6151,7 @@ class CarlinkManager(
             State.DISCONNECTED -> {
                 connectPlay.disarm()
                 connectPlayJob?.cancel()
+                MediaSessionManager.wheelDriveEnded() // [SWC] the wheel-press counts since the adapter connected
                 mediaSessionManager?.setInactive()
                 CarlinkMediaBrowserService.clearNowPlaying()
                 // Keep the FGS through an active reconnect backoff. This branch runs POSTED to
@@ -6027,6 +6177,9 @@ class CarlinkManager(
                 CarlinkMediaBrowserService.startConnectionForeground(context)
                 acquireWakeLock()
                 // Session is already ACTIVE from DEVICE_CONNECTED; metadata drives the rest.
+                // [SWC] The start-of-run line, at each STREAMING so each drive log has it: by now a drive log, when on,
+                // records. Binder calls, so on IO.
+                scope.launch(Dispatchers.IO) { CarMediaServices.log(context) }
             }
         }
     }

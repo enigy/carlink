@@ -19,6 +19,7 @@ class SettingsActions(
     val onNavigateBack: () -> Unit,
     val onDisplayModeSelected: (DisplayMode) -> DisplayModeOutcome,
     val onLayoutSelected: (LayoutConfig) -> DisplayModeOutcome = { DisplayModeOutcome.APPLIED },
+    val onApplyProjection: (LayoutConfig) -> Unit = { onLayoutSelected(it) },
     /** Carlink: tear down and re-establish the Templates Host cluster binding (MainActivity). */
     val onResetCluster: () -> Unit = {},
 )

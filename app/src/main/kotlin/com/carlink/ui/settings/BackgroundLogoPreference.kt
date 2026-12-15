@@ -1,3 +1,4 @@
+// Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui.settings
 
 import android.content.Context
@@ -22,6 +23,7 @@ enum class BackgroundLogoConfig(
 
     /** res/drawable-nodpi/loading_bg_chevrolet.jpg — same scene with the Chevrolet bowtie. */
     CHEVROLET("chevrolet", "CHEVROLET", R.drawable.loading_bg_chevrolet),
+    ZR2_STORM_TRAIL("zr2_storm_trail", "ZR2 Storm Trail", trailArtwork),
 
     // Brand-free scenes for either truck: CC0 photos (Unsplash, pre-2017, via Wikimedia Commons),
     // credited in NOTICE.md. 2400 px wide in res/drawable-nodpi; ContentScale.Crop fits the panel.
@@ -32,6 +34,7 @@ enum class BackgroundLogoConfig(
 
     /** No picture: the plain dark gradient that sits behind every scene ([NO_BACKGROUND_BRUSH]). */
     NONE("none", "No background", null),
+    IMPORTED("imported", "My photo", null),
     ;
 
     /**
@@ -40,6 +43,13 @@ enum class BackgroundLogoConfig(
      * only GMC and Chevrolet get it; on the photos it sat over roads, water and benches.
      */
     val showsFog: Boolean get() = this == GMC || this == CHEVROLET
+
+    internal fun available(hasPhoto: Boolean): Boolean =
+        when (this) {
+            ZR2_STORM_TRAIL -> drawableRes != null
+            IMPORTED -> hasPhoto
+            else -> true
+        }
 
     companion object {
         val DEFAULT = GMC
@@ -57,7 +67,12 @@ class BackgroundLogoStore private constructor(
     context: Context,
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val state = MutableStateFlow(BackgroundLogoConfig.fromCode(prefs.getString(KEY_LOGO, null)))
+    private val state =
+        MutableStateFlow(
+            BackgroundLogoConfig
+                .fromCode(prefs.getString(KEY_LOGO, null))
+                .takeIf { it.available(LoadingAppearanceStore.get(context).has(false)) } ?: BackgroundLogoConfig.DEFAULT,
+        )
 
     /** Current choice; collect it to follow changes. */
     val flow: StateFlow<BackgroundLogoConfig> = state.asStateFlow()
