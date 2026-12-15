@@ -345,6 +345,7 @@ class MediaSessionManager(
 
     private var player: UsbAdapterPlayer? = null
     private var mediaSession: MediaLibrarySession? = null
+    private val hud = HudSongInfo(context, ::log)
 
     // COMPANION-level storage (see sharedControlCallback): the transport callback must
     // survive instance swaps. If the system restarts the MBS, onCreate builds a NEW
@@ -687,7 +688,8 @@ class MediaSessionManager(
                 if (isGmAaosObserver(packageName)) {
                     log(
                         "[MEDIA_SESSION] GM/AAOS observer bound: package=$packageName uid=$uid " +
-                            "trusted=$isTrusted ifaceVer=${controller.interfaceVersion}",
+                            "trusted=$isTrusted ifaceVer=${controller.interfaceVersion} " +
+                            "controller=${System.identityHashCode(controller)} session=${System.identityHashCode(session)}",
                     )
                 }
 
@@ -720,7 +722,7 @@ class MediaSessionManager(
                 // The other half of "observer bound": a GM component that let go of this session can
                 // no longer send it a skip (2026-10-23).
                 if (isGmAaosObserver(controller.packageName)) {
-                    log("[MEDIA_SESSION] GM/AAOS observer gone: package=${controller.packageName} uid=${controller.uid}")
+                    log("[MEDIA_SESSION] GM/AAOS observer gone: package=${controller.packageName} uid=${controller.uid} controller=${System.identityHashCode(controller)}")
                 }
                 if (BuildConfig.DEBUG) {
                     Log.d(
@@ -743,7 +745,8 @@ class MediaSessionManager(
                 playerCommand: Int,
             ): Int {
                 val name = playerCommandName(playerCommand)
-                log("[MEDIA_SESSION] $name from ${controller.packageName}")
+                val ref = if (controller.packageName == WheelRoutingWatch.HUD_SERVICE) " controller=${System.identityHashCode(controller)}" else ""
+                log("[MEDIA_SESSION] $name from ${controller.packageName}$ref")
                 // A prepare or play from AAOS's MediaConnectorService is the car making this app its
                 // primary media source: it runs only on the boot restore and on a source switch
                 // (CarMediaService.startMediaConnectorService). One plain line, so a drive log shows
@@ -1557,6 +1560,21 @@ class MediaSessionManager(
         }
     }
 
+    private fun checkHud(reason: String) {
+        val session = mediaSession ?: return
+        val activePlayer = player ?: return
+        hud.checkPublication(scope, session, activePlayer, reason)
+    }
+
+    /** Same live focus, call and projection checks as wheel diagnostics, plus positive park confirmation. */
+    internal fun refreshHud(): Boolean {
+        val callback = sharedControlCallback ?: return false
+        if (!callback.knownParked() || !callback.countsWheelPress() || currentInstance !== this) return false
+        val requested = runCatching { mediaSession != null && player?.refreshSongInfo() == true }.getOrDefault(false)
+        if (requested) WheelRoutingThread.onMain { checkHud("manual") }
+        return requested
+    }
+
     private fun log(message: String) {
         if (BuildConfig.DEBUG) Log.d(TAG, message)
         logCallback.log(message)
@@ -1655,6 +1673,7 @@ class MediaSessionManager(
                 windowMs = SKIP_ECHO_MS,
                 clock = SystemClock::elapsedRealtime,
                 scheduler = WheelRoutingThread.scheduler,
+                onVerdict = { routed -> currentInstance?.checkHud(if (routed) "routed" else "raw") },
                 host =
                     WheelRoutingHost(
                         context = { currentInstance?.context },

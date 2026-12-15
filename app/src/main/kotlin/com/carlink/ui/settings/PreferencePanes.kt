@@ -24,6 +24,7 @@ import com.carlink.CarlinkManager
 import com.carlink.audio.CallPaths
 import com.carlink.cluster.ClusterNavigation
 import com.carlink.logging.logWarn
+import com.carlink.media.MediaSessionManager
 
 /** Panes hold their controls to a readable width on a very wide head unit. */
 private val PANE_MAX_WIDTH = 1100.dp
@@ -51,6 +52,7 @@ internal fun CallsPane(
     Column(modifier = modifier.widthIn(max = PANE_MAX_WIDTH), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PaneHeader(title = SettingsCategory.CALLS.title)
         PlaybackControls(onApplyPlayback)
+        HudSongRow()
         SectionLabel("Call microphone")
         CallChoiceGroup(
             options = CallMicChoices.options(inputKeys, callMic),
@@ -70,6 +72,26 @@ internal fun CallsPane(
             callAudio.setCallBuffer(it)
         }
         CallAudioTests(carlinkManager)
+    }
+}
+
+@Composable
+private fun HudSongRow() {
+    var status by remember { mutableStateOf("While parked, resend the current song title to Android if the HUD stops updating.") }
+    SettingsGroup {
+        SettingRow(title = "HUD song info", subtitle = status, icon = Icons.Default.Refresh) {
+            RowAction(
+                label = "Refresh",
+                onClick = {
+                    status =
+                        if (MediaSessionManager.instance()?.refreshHud() == true) {
+                            "Refresh requested. Try a steering-wheel skip and check the HUD."
+                        } else {
+                            "Park, end any call and play music through CarPlay before refreshing."
+                        }
+                },
+            )
+        }
     }
 }
 

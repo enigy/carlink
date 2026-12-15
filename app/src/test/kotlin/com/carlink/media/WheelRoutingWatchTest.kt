@@ -17,7 +17,18 @@ class WheelRoutingWatchTest {
     /** Scheduled window closes: when each is due, and what it runs. */
     private val due = mutableListOf<Pair<Long, () -> Unit>>()
     private val host = FakeHost()
-    private val watch = WheelRoutingWatch(WINDOW_MS, { now }, { delayMs, action -> due += (now + delayMs) to action }, host)
+    private val verdicts = mutableListOf<Boolean>()
+    private val watch = WheelRoutingWatch(WINDOW_MS, { now }, { delayMs, action -> due += (now + delayMs) to action }, host) { verdicts.add(it) }
+
+    @Test
+    fun `publication checks run once for each counted press after pairing`() {
+        routedPress(0)
+        notRoutedPress(1_000)
+        host.counts = false
+        notRoutedPress(2_000)
+        routedPress(3_000)
+        assertEquals(listOf(true, false), verdicts)
+    }
 
     /** Moves the clock to [t], running every scheduled close due by then, earliest first, each at its own time. */
     private fun at(t: Long) {

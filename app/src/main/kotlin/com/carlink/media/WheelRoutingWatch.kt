@@ -25,6 +25,7 @@ class WheelRoutingWatch(
     private val clock: () -> Long,
     private val scheduler: Scheduler,
     private val host: Host,
+    private val onVerdict: (Boolean) -> Unit = {},
 ) {
     /** Closes a window later, on the watch's thread: the main looper on the head unit, a fake clock in tests. */
     fun interface Scheduler {
@@ -164,6 +165,7 @@ class WheelRoutingWatch(
             host.log("$direction: not routed by the car (raw key only); ${routingContext()}$other")
             onNotRouted(press.firstAt)
         }
+        onVerdict(press.routed)
     }
 
     /** For a not-routed line: when the HUD service last routed a press, and who is bound to the session now. */
