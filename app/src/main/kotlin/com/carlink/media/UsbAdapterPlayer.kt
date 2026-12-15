@@ -279,6 +279,21 @@ class UsbAdapterPlayer(
         }
     }
 
+    /**
+     * A repeated identical item can be suppressed by Media3 or Android. Toggle the
+     * optional legacy display description between the artist and its usual absent
+     * value. Title, artist, album, item ID, position and transport stay untouched.
+     */
+    internal fun refreshSongInfo(): Boolean {
+        check(Looper.myLooper() == applicationLooper)
+        val current = synchronized(stateLock) { if (isSessionActive && isPlaying && playbackState == Player.STATE_READY) mediaMetadata else null }
+        if (current?.mediaType != MediaMetadata.MEDIA_TYPE_MUSIC || current.title.isNullOrBlank()) return false
+        val description = current.artist?.takeIf { it.isNotBlank() } ?: current.title
+        if (current.description != null && current.description != description) return false
+        updateMediaMetadata(current.buildUpon().setDescription(if (current.description == null) description else null).build())
+        return true
+    }
+
     override fun getState(): State {
         val snapshot =
             synchronized(stateLock) {
