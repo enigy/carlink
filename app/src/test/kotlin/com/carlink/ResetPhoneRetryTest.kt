@@ -18,6 +18,17 @@ class ResetPhoneRetryTest {
         assertFalse(retry.take(checkNotNull(retry.firstStart()).ticket, "phone", bonds, true, true))
     }
 
+    @Test fun reconnectOutcomesAreReportedOnceAndDoNotCarryAcrossResets() {
+        val report = ReconnectReport()
+        report.begin("settings", 10)
+        report.retry()
+        val first = checkNotNull(report.finish(35010, "streaming"))
+        assertTrue("elapsedMs=35000 retryRequested=true" in first)
+        assertTrue(report.finish(35011, "streaming") == null)
+        report.begin("reset", 40000)
+        assertTrue("retryRequested=false" in checkNotNull(report.finish(40100, "released")))
+    }
+
     @Test fun idleResetRetriesOnlyOnce() {
         val ticket = retry.begin()
         assertTrue(retry.take(ticket, "phone", bonds, true, true))

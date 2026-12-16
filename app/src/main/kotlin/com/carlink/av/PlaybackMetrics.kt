@@ -149,6 +149,7 @@ data class PerformanceSample(
     val audio: String,
     val gaps: String,
     val epoch: Long,
+    val session: String = "Waiting for stream",
 )
 
 /** AAC-LC carries 1024 samples per access unit. Cover a 400 ms gap once, with a hard timeout. */

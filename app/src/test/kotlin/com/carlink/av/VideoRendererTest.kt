@@ -132,6 +132,15 @@ class VideoRendererTest {
     private fun seam(vararg parts: Any): InputStream =
         SequenceInputStream(Collections.enumeration(parts.map { if (it is ByteArray) framed(it) else hook(it as () -> Unit) }))
 
+    @Test
+    fun oversizedInputRequiresAnotherKeyframeWithoutRebuilding() {
+        val r = run(null, vps + sps + pps, idr, trail + ByteArray(BUFFER), trail, trail, idr, trail)
+        assertEquals(1L, r.ausDropped.get())
+        assertEquals(1, keyframesAsked)
+        assertEquals(3L, r.framesRendered.get())
+        assertEquals(1, configures.size)
+    }
+
     private var renderer: VideoRenderer? = null
 
     /** One epoch: a renderer with the last stream's setup [ahead] of its stream or none, run over [parts] to the seam's end. */

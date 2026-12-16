@@ -244,13 +244,17 @@ class VideoRenderer(
 
         if (!sawKeyframe) {
             if (!scan.keyframe) {
+                performance()?.add(Metric.WAIT_KEYFRAME, detail = "stage=decoder")
                 requestKeyframe()
                 return
             }
             sawKeyframe = true
             log.i("keyframe — decoding starts")
         }
-        if (scan.sawVcl) pictureInputs.incrementAndGet()
+        if (scan.sawVcl) {
+            pictureInputs.incrementAndGet()
+            performance()?.add(Metric.PICTURE)
+        }
         feed(msg, scan.keyframe, wait)
     }
 
@@ -399,19 +403,18 @@ class VideoRenderer(
             }
             if (idx < 0) return
             val ib = c.getInputBuffer(idx)
-            if (ib == null) {
-                c.queueInputBuffer(idx, 0, 0, 0, 0)
-                return
-            }
-            ib.clear()
-            if (ib.remaining() < auBytes.size) {
-                c.queueInputBuffer(idx, 0, 0, 0, 0)
-                performance()?.add(Metric.DROP)
+            if (ib == null || ib.capacity() < auBytes.size) {
+                // Return the slot before requesting a replacement. A thrown queue goes through recover().
+                sawKeyframe = false
                 ausDropped.incrementAndGet()
-                log.e("AU ${auBytes.size} B exceeds input buffer ${ib.remaining()} B — dropped, requesting keyframe")
+                val reason = if (ib == null) "missing_input" else "small_input"
+                performance()?.add(Metric.DROP, detail = "reason=$reason bytes=${auBytes.size}")
+                log.e("Decoder $reason for ${auBytes.size} B, waiting for a new keyframe")
+                c.queueInputBuffer(idx, 0, 0, 0, 0)
                 requestKeyframe()
                 return
             }
+            ib.clear()
             ib.put(auBytes)
             // Later than every one before it, so a frame tells which wait its access unit was fed under (PictureWatch.stale).
             val pts = maxOf(lastPtsUs + 1, SystemClock.uptimeMillis() * 1000)

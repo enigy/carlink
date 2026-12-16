@@ -2844,6 +2844,7 @@ class CarlinkManager(
         clientGeneration++
         transport = t
         val c = OcbmClient(t, ocbmLog)
+        if (t is BridgeBulkTransport) t.streamMetrics = { c.lanes?.performance }
         if (t is UsbDirectTransport) {
             t.readIssue = { elapsed, bytes -> c.lanes?.performance?.add(Metric.USB, detail = "elapsedMs=$elapsed result=$bytes") }
         }
@@ -3181,6 +3182,7 @@ class CarlinkManager(
      * ~30 s holding the lifecycle mutex, and Close app waited behind it with its dialog up (owner, 5 Nov).
      */
     suspend fun disconnect() {
+        reconnectReport.finish(SystemClock.elapsedRealtime(), "disconnected")?.let { logInfo(it) }
         resetRetry.cancel()
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
         // Off on purpose until the next trigger: Disconnect adapter "stays off until you reset the connection or replug", and
@@ -3564,15 +3566,19 @@ class CarlinkManager(
     }
 
     private val resetRetry = ResetPhoneRetry()
+    private val reconnectReport = ReconnectReport()
 
-    internal fun resetPhone(): String? =
+    internal fun settingsRestart() = SettingsRestart(resetPhone(), SystemClock.elapsedRealtime())
+
+    private fun resetPhone(): String? =
         bondedMacs.singleOrNull()?.takeIf {
             bondsRead && projectionMode == Ocbm.PM_WIRELESS_CP && it.equals(connectedBtMac, ignoreCase = true)
         }
 
     // Apply and restart builds a new manager. Only its first start may use the previous phone.
-    internal fun resumeAfterSettings(mac: String) {
-        resetRetry.armFirstStart(mac)
+    internal fun resumeAfterSettings(restart: SettingsRestart) {
+        reconnectReport.begin("settings", restart.startedMs)
+        restart.phone?.let(resetRetry::armFirstStart)
     }
 
     private fun canRetrySession(session: OcbmClient): Boolean {
@@ -3593,10 +3599,11 @@ class CarlinkManager(
             val idle = state == State.CONNECTING && !phoneInCarPlay && connectAttempt.value == null
             val ready = boxHealthKnown && !pairWindowOpen && pairingCode == null && phonePolicySupported && bondsRead
             if (!resetRetry.take(ticket, mac, bondedMacs, idle, ready)) {
-                logInfo("[RECONNECT] No reset retry needed or phone unavailable")
+                logInfo("[RECONNECT] action=skip idle=$idle ready=$ready sameSoleBond=${bondedMacs.singleOrNull() == mac} state=$state")
                 return@launch
             }
-            logInfo("[RECONNECT] Still idle after reset, requesting one non-switching phone connection")
+            reconnectReport.retry()
+            logInfo("[RECONNECT] reason=idle_after_30s action=request_phone")
             connectPhone(mac)
         }
     }
@@ -3620,6 +3627,7 @@ class CarlinkManager(
         // On the manager's scope, the caller only awaiting it: a Troubleshoot pane left mid-reset cancelled the reset's
         // own coroutine, so the session it ended never came back (the 13 Nov lifecycle review). release() still stops it.
         return detached("Reset connection") {
+            reconnectReport.begin("reset", SystemClock.elapsedRealtime())
             val mac = if (retryPhone) resetPhone() else null
             val ticket = resetRetry.begin()
             runClaimedReset()
@@ -4204,6 +4212,7 @@ class CarlinkManager(
      * Release all resources. IRREVERSIBLE — a new instance is required afterwards.
      */
     fun release() {
+        reconnectReport.finish(SystemClock.elapsedRealtime(), "released")?.let { logInfo(it) }
         // Gate future starts FIRST (covers callers on foreign scopes this manager cannot cancel),
         // then cancel the scope so in-flight coroutines die at their next suspension point rather
         // than racing the synchronous teardown below.
@@ -4604,6 +4613,7 @@ class CarlinkManager(
             performanceAudio(),
             performanceGaps(lanes),
             epoch?.seq?.toLong() ?: -1L,
+            lanes?.performance?.description() ?: "Waiting for stream",
         )
     }
 
@@ -6062,6 +6072,7 @@ class CarlinkManager(
     /** STREAMING: at this phone's first media once keyed, or at its key when the media came first ([StreamingStamp]). */
     private fun markStreaming() {
         lastStreamingStartMs = SystemClock.elapsedRealtime()
+        reconnectReport.finish(lastStreamingStartMs, "streaming")?.let { logInfo(it) }
         connectTimer.streaming(lastStreamingStartMs) // ledger
         // At STREAMING, about 1 s after the picture; not for a wake with no phone for minutes, which times nothing.
         starts.streaming(lastStreamingStartMs)?.let { logInfo(it, tag = Logger.Tags.USB) }
@@ -6159,8 +6170,17 @@ class CarlinkManager(
                     mediaPlayer?.recovery?.let { buffer = it.report }
                     "$requested ${projection?.report.orEmpty()} codec=$codec $details $buffer"
                 })
+            session.playbackContext = ::playbackContext
             measuredLanes = lanes
             lanes.performance = session
+        }
+
+    private fun playbackContext(): String =
+        when {
+            phoneCallActive -> "call"
+            !appVisible -> "background"
+            !lastIsPlaying -> "paused"
+            else -> "playing"
         }
 
     private fun endPerformance(): Unit =

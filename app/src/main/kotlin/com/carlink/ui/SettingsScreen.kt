@@ -81,6 +81,7 @@ import com.carlink.ui.settings.LayoutConfig
 import com.carlink.ui.settings.LayoutStore
 import com.carlink.ui.settings.LocalPaneScroll
 import com.carlink.ui.settings.PaneScroll
+import com.carlink.ui.settings.PerformanceDisclosure
 import com.carlink.ui.settings.PerformancePanel
 import com.carlink.ui.settings.PhonesPane
 import com.carlink.ui.settings.RouteText
@@ -291,8 +292,8 @@ private fun CategoryPane(
             val restart by manager.linkRestart.status.collectAsState()
             val routeLine = RouteText.cardLine(wifi, session, panes.live.bridgeInstalled, usbOnly = info?.usbOnly, offLink = panes.live.headUnitOffLink, restart = restart)
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                PerformancePanel(manager, routeLine)
                 AboutPane(manager.adapterName, panes.live.box, routeLine = routeLine)
+                PerformanceDisclosure { PerformancePanel(manager, routeLine) }
             }
         }
         SettingsCategory.BRIDGE -> BridgePane(panes.carlinkManager, panes.live)
