@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Settings › Display › Limit features while driving (Limit CarPlay while driving until 10-29). On (the
+ * Settings › Vehicle › Limit features while driving (Limit CarPlay while driving until 10-29). On (the
  * default): when Android says the truck is being driven (UX restrictions, which GM derives from gear and
  * speed), Carlink tells CarPlay to limit its UI, and CarPlay hides the keyboard and shortens lists; the
  * music card holds its lyrics back too (owner, 10-29). Off: CarPlay is never told, so it stays as it is

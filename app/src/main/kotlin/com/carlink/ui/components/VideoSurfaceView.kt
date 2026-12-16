@@ -130,6 +130,7 @@ class VideoSurfaceView
             // Acceptable at INFO for debugging surface sizing; switch to logDebugOnly if noisy.
             logInfo("[VIDEO_SURFACE_VIEW] Surface: ${width}x$height", tag = "UI")
 
+            SurfaceColors.record(this, SurfaceColors.direct(format))
             if (isSurfaceCreated) {
                 isSurfaceCreated = false
                 callback?.onSurfaceCreated(holder.surface, width, height)

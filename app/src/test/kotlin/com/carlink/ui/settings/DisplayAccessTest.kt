@@ -3,6 +3,7 @@ package com.carlink.ui.settings
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,6 +34,77 @@ class DisplayAccessTest {
         LoadingAppearanceStore.resetForTest()
         CarPlayLimitStore.resetForTest()
         DriverProfiles.resetForTest()
+    }
+
+    @Test
+    fun colorCalibrationClosesWhenRestrictedAndRequiresAnExplicitReopen() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val limit = CarPlayLimitStore.get(context)
+        val original = limit.limitWhileDriving
+        val wasParked = DrivingState.parked.value
+        try {
+            DrivingState.setParked(false)
+            limit.setLimitWhileDriving(true)
+            compose.setContent { MaterialTheme { Column { VideoColorControls() } } }
+            val calibrate = compose.onNodeWithText("Calibrate")
+            val gamma = compose.onNodeWithText("Gamma")
+            calibrate.assertIsNotEnabled()
+            gamma.assertDoesNotExist()
+            compose.runOnIdle { limit.setLimitWhileDriving(false) }
+            calibrate.assertIsEnabled().performClick()
+            gamma.assertExists()
+            compose.runOnIdle { limit.setLimitWhileDriving(true) }
+            gamma.assertDoesNotExist()
+            calibrate.assertIsNotEnabled()
+            compose.runOnIdle { DrivingState.setParked(true) }
+            gamma.assertDoesNotExist()
+            calibrate.assertIsEnabled().performClick()
+            gamma.assertExists()
+            compose.runOnIdle { DrivingState.setParked(false) }
+            gamma.assertDoesNotExist()
+            calibrate.assertIsNotEnabled()
+        } finally {
+            DrivingState.setParked(wasParked)
+            limit.setLimitWhileDriving(original)
+        }
+    }
+
+    @Test
+    fun mediaBufferAndRefreshFollowActiveLimit() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val limit = CarPlayLimitStore.get(context)
+        val original = limit.limitWhileDriving
+        val target = if (LayoutStore.get(context).current.music == MusicBuffer.STABLE) MusicBuffer.DEFAULT else MusicBuffer.STABLE
+        var choice: MusicBuffer? = null
+        try {
+            limit.setLimitWhileDriving(true)
+            compose.setContent {
+                MaterialTheme {
+                    val enabled = drivingLimitAllowsEdits(false, limit.flow.collectAsState().value)
+                    Column {
+                        PlaybackControls(enabled) { choice = it.music }
+                        HudSongRow(enabled)
+                    }
+                }
+            }
+            val refresh = compose.onNodeWithText("Refresh")
+            val option = compose.onNodeWithText(target.label)
+            val apply = compose.onNodeWithText("Apply and restart CarPlay")
+            refresh.assertIsNotEnabled()
+            option.assertIsNotEnabled()
+            compose.runOnIdle { limit.setLimitWhileDriving(false) }
+            refresh.assertIsEnabled()
+            option.assertIsEnabled().performClick()
+            apply.assertIsEnabled()
+            compose.runOnIdle { limit.setLimitWhileDriving(true) }
+            apply.assertIsNotEnabled()
+            refresh.assertIsNotEnabled()
+            compose.runOnIdle { limit.setLimitWhileDriving(false) }
+            apply.performClick()
+            compose.runOnIdle { assertEquals(target, choice) }
+        } finally {
+            limit.setLimitWhileDriving(original)
+        }
     }
 
     @Test

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,7 +30,10 @@ import com.carlink.car.VehicleState
 import com.carlink.car.VehicleStatusValues
 import com.carlink.fuel.CarFuel
 import com.carlink.fuel.LowFuel
+import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
+import com.carlink.ui.components.CarlinkDialog
+import com.carlink.ui.components.DialogWeight
 import java.util.Locale
 
 /** The location permission Car GPS for the iPhone needs. */
@@ -43,6 +48,10 @@ private val VEHICLE_PANE_MAX_WIDTH = 1100.dp
 @Composable
 internal fun VehiclePane(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val view by remember { DriverProfiles.view(context) }.collectAsState()
+    val limitStore = remember(view.other, view.revision) { CarPlayLimitStore.of(context, view) }
+    // Per iPhone, like the Cluster settings (whose is picked there): say whose it is.
+    val forWhom = view.shown?.let { "For ${it.label}${if (view.other != null) ", not in use now" else ""}. " }.orEmpty()
     val store = remember { VehicleStore.get(context) }
     val gps by store.carGps.collectAsState()
     val shares by store.shares.collectAsState()
@@ -74,7 +83,10 @@ internal fun VehiclePane(modifier: Modifier = Modifier) {
     val askEnergyIfNeeded = { if (!energyAllowed) PermissionPrompt.askOrOpenSettings(context, askEnergy, VehicleData.ENERGY_PERMISSION) }
 
     Column(modifier = modifier.widthIn(max = VEHICLE_PANE_MAX_WIDTH), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        PaneHeader(title = "Vehicle", subtitle = "What the truck gives the iPhone. Changes apply the next time the iPhone connects.")
+        PaneHeader(title = "Vehicle", subtitle = "Driving limits apply immediately. Vehicle data changes apply on the next connection.")
+        SectionLabel("Driving")
+        LimitFeaturesGroup(limitStore, forWhom)
+        SectionLabel("Vehicle data")
         GpsGroup(store, gps, locationAllowed, onAsk = { PermissionPrompt.askOrOpenSettings(context, askLocation, LOCATION_PERMISSIONS) })
         EngineGroup(store, engine, readings)
         SectionLabel("Shared with the iPhone")
@@ -313,3 +325,59 @@ private fun granted(
     context: Context,
     permission: String,
 ): Boolean = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+/**
+ * Limit features while driving ([CarPlayLimitStore]): on at once, off only once the driver accepts a warning
+ * that they are responsible for using the features safely (owner, 10-29).
+ */
+@Composable
+private fun LimitFeaturesGroup(
+    limitStore: CarPlayLimitStore,
+    forWhom: String,
+) {
+    val limit by limitStore.flow.collectAsState()
+    var confirmOff by remember(limitStore) { mutableStateOf(false) }
+    SettingsGroup(modifier = Modifier.widthIn(max = VEHICLE_PANE_MAX_WIDTH)) {
+        SwitchRow(
+            title = "Limit features while driving",
+            subtitle =
+                forWhom +
+                    if (limit) {
+                        "While moving, CarPlay hides the keyboard and shortens lists. Lyrics are hidden and display adjustments, music buffer changes and HUD refresh require Park."
+                    } else {
+                        "Passengers can use the keyboard, full lists, lyrics, display settings, music buffer controls and HUD refresh while moving."
+                    },
+            checked = limit,
+            icon = Icons.Default.DirectionsCar,
+            onCheckedChange = {
+                if (it) {
+                    logWarn("[UI_ACTION] Limit features while driving -> true", tag = "UI")
+                    limitStore.setLimitWhileDriving(true)
+                } else {
+                    confirmOff = true
+                }
+            },
+        )
+        if (confirmOff) {
+            CarlinkDialog(
+                title = "Turn off Limit features while driving?",
+                text =
+                    "Passengers can use the CarPlay keyboard, full lists, lyrics, display settings, music buffer controls and HUD refresh while the " +
+                        "vehicle moves. You are responsible for using these features safely while driving. They are meant " +
+                        "for a passenger; the driver should keep their eyes on the road.",
+                confirmLabel = "Accept",
+                onConfirm = {
+                    confirmOff = false
+                    logWarn("[UI_ACTION] Limit features while driving -> false (warning accepted)", tag = "UI")
+                    limitStore.setLimitWhileDriving(false)
+                },
+                onDismiss = {
+                    confirmOff = false
+                    logInfo("[UI_ACTION] Limit features while driving: warning dismissed, stays on", tag = "UI")
+                },
+                icon = Icons.Default.Warning,
+                weight = DialogWeight.CAUTION,
+            )
+        }
+    }
+}

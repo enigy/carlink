@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +50,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
 import com.carlink.ui.components.CarlinkDialog
-import com.carlink.ui.components.DialogWeight
 import com.carlink.ui.components.OnSettingsHidden
 import com.carlink.ui.theme.LocalCarlinkColors
 
@@ -116,6 +113,7 @@ internal fun DisplayPane(
         manager?.displayProfile?.let { ProjectionControls(it.geometry, onApplyProjection) }
         manager?.let { AppearanceControls(it.appearance) }
         LayoutChoice(onApply = onApplyLayout)
+        VideoColorControls()
         DriveSideChoice()
         SectionLabel("Loading screen", modifier = Modifier.padding(top = 8.dp))
         LoadingScreenChoice()
@@ -251,25 +249,13 @@ private fun ModeCard(
     }
 }
 
-/**
- * Driver's seat (Carlink2's Drive Side): CarPlay puts its dock on this side. Next connection. Also Limit
- * features while driving ([CarPlayLimitStore]): whether CarPlay is told the truck is moving, and whether
- * the music card holds its lyrics back then; that one applies at once. Turning it off takes accepting a
- * warning first (owner, 10-29): the driver is responsible for using those features safely.
- */
 @Composable
 private fun DriveSideChoice() {
     val context = LocalContext.current
     val store = remember { DriveSideStore.get(context) }
     val side by store.flow.collectAsState()
-    val view by remember { DriverProfiles.view(context) }.collectAsState()
-    val limitStore = remember(view.other, view.revision) { CarPlayLimitStore.of(context, view) }
-    // Per iPhone, like the Cluster settings (whose is picked there): say whose it is.
-    val forWhom = view.shown?.let { "For ${it.label}${if (view.other != null) ", not in use now" else ""}. " }.orEmpty()
     // One Column, spaced like DisplayPane's, so this emits a single node (ComposeMultipleContentEmitters).
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        SectionLabel("Driving", modifier = Modifier.padding(top = 8.dp))
-        LimitFeaturesGroup(limitStore, forWhom)
         SectionLabel("Driver's seat", modifier = Modifier.padding(top = 8.dp))
         ChoiceRow(
             options = DriveSide.entries,
@@ -285,62 +271,6 @@ private fun DriveSideChoice() {
             style = SettingsStyle.RowSubtitle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-/**
- * Limit features while driving ([CarPlayLimitStore]): on at once, off only once the driver accepts a warning
- * that they are responsible for using the features safely (owner, 10-29).
- */
-@Composable
-private fun LimitFeaturesGroup(
-    limitStore: CarPlayLimitStore,
-    forWhom: String,
-) {
-    val limit by limitStore.flow.collectAsState()
-    var confirmOff by remember { mutableStateOf(false) }
-    SettingsGroup(modifier = Modifier.widthIn(max = 760.dp)) {
-        SwitchRow(
-            title = "Limit features while driving",
-            subtitle =
-                forWhom +
-                    if (limit) {
-                        "While moving, CarPlay hides the keyboard and shortens lists. Lyrics are hidden and some display settings require Park."
-                    } else {
-                        "Passengers can use the keyboard, full lists, lyrics and display settings while moving."
-                    },
-            checked = limit,
-            icon = Icons.Default.DirectionsCar,
-            onCheckedChange = {
-                if (it) {
-                    logWarn("[UI_ACTION] Limit features while driving -> true", tag = "UI")
-                    limitStore.setLimitWhileDriving(true)
-                } else {
-                    confirmOff = true
-                }
-            },
-        )
-        if (confirmOff) {
-            CarlinkDialog(
-                title = "Turn off Limit features while driving?",
-                text =
-                    "Passengers can use the CarPlay keyboard, full lists, lyrics and display settings while the " +
-                        "vehicle moves. You are responsible for using these features safely while driving. They are meant " +
-                        "for a passenger; the driver should keep their eyes on the road.",
-                confirmLabel = "Accept",
-                onConfirm = {
-                    confirmOff = false
-                    logWarn("[UI_ACTION] Limit features while driving -> false (warning accepted)", tag = "UI")
-                    limitStore.setLimitWhileDriving(false)
-                },
-                onDismiss = {
-                    confirmOff = false
-                    logInfo("[UI_ACTION] Limit features while driving: warning dismissed, stays on", tag = "UI")
-                },
-                icon = Icons.Default.Warning,
-                weight = DialogWeight.CAUTION,
-            )
-        }
     }
 }
 

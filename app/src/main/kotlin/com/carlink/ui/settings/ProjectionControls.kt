@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.carlink.av.VideoCodecs
-import com.carlink.car.DrivingState
 import com.carlink.ui.components.OnSettingsHidden
 import com.carlink.util.PanelGeometry
 import kotlinx.coroutines.Dispatchers
@@ -109,9 +108,11 @@ private fun projectionStatus(
 }
 
 @Composable
-internal fun PlaybackControls(onApply: (LayoutConfig) -> Unit) {
+internal fun PlaybackControls(
+    editable: Boolean,
+    onApply: (LayoutConfig) -> Unit,
+) {
     val saved by LayoutStore.get(LocalContext.current).flow.collectAsState()
-    val parked by DrivingState.parked.collectAsState()
     var draft by remember(saved) { mutableStateOf(saved.music) }
     OnSettingsHidden { draft = saved.music }
     SectionLabel("Playback")
@@ -119,12 +120,12 @@ internal fun PlaybackControls(onApply: (LayoutConfig) -> Unit) {
         SettingRow(title = "Music buffer", subtitle = "Default 80 ms. Higher targets can add delay. Adaptive varies from 40 to 160 ms.")
         Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicBuffer.entries.chunked(3).forEach { group ->
-                ChoiceRow(options = group, selected = draft, onSelect = { draft = it }, available = { parked })
+                ChoiceRow(options = group, selected = draft, onSelect = { draft = it }, available = { editable })
             }
         }
         DisplayActions(Modifier.padding(top = 20.dp)) {
-            ApplyAndRestartButton(enabled = parked && draft != saved.music) {
-                if (DrivingState.parked.value) onApply(saved.copy(music = draft))
+            ApplyAndRestartButton(enabled = editable && draft != saved.music) {
+                if (editable) onApply(saved.copy(music = draft))
             }
         }
     }

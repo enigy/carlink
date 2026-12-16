@@ -5,15 +5,19 @@ import android.view.Surface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
+import com.carlink.ui.settings.VideoColorStore
 
 /**
  * Compose wrapper for VideoSurfaceView. Uses HWC overlay for low-latency rendering.
@@ -59,19 +63,14 @@ fun VideoSurface(
         }
     }
 
-    AndroidView(
-        // NOTE: fillMaxSize() is appended AFTER the caller's modifier, so any caller
-        // size constraints (e.g. MainScreen's requiredHeight surfaceModifier) apply
-        // first and fillMaxSize() fills within that bounded region. Surprising but
-        // intentional — do not reorder.
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            logInfo("[VIDEO_SURFACE] Creating VideoSurfaceView", tag = "UI")
-            VideoSurfaceView(context).apply {
-                // STALE-LAMBDA HAZARD: this Callback closes over the lambdas captured at
-                // first composition. There is no update={} block, so later recompositions
-                // with different lambda instances have no effect. See class KDoc contract.
-                callback =
+    val color by VideoColorStore.get(LocalContext.current).flow.collectAsState()
+    var failed by remember(color) { mutableStateOf(false) }
+    val adjusted = !color.neutral && !failed
+    key(adjusted) {
+        AndroidView(
+            modifier = modifier.fillMaxSize(),
+            factory = { context ->
+                val listener =
                     object : VideoSurfaceView.Callback {
                         override fun onSurfaceCreated(
                             surface: Surface,
@@ -107,9 +106,15 @@ fun VideoSurface(
                         // skips super.onTouchEvent, swallowing the touch. See param KDoc.
                         override fun onTouchEvent(event: MotionEvent): Boolean = onTouchEvent?.invoke(event) ?: false
                     }
-            }
-        },
-    )
+                if (adjusted) {
+                    AdjustedVideoView(context, listener) { failed = true }
+                } else {
+                    VideoSurfaceView(context).apply { callback = listener }
+                }
+            },
+            update = { (it as? AdjustedVideoView)?.adjust(color) },
+        )
+    }
 }
 
 /**

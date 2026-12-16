@@ -25,6 +25,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import com.carlink.BuildConfig
 import com.carlink.MainActivity
+import com.carlink.ui.settings.CarPlayLimitStore
+import com.carlink.ui.settings.drivingLimitAllowsEdits
 import com.carlink.util.LogCallback
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -1566,10 +1568,11 @@ class MediaSessionManager(
         hud.checkPublication(scope, session, activePlayer, reason)
     }
 
-    /** Same live focus, call and projection checks as wheel diagnostics, plus positive park confirmation. */
+    /** Same live focus, call and projection checks as wheel diagnostics, plus the active phone’s driving limit. */
     internal fun refreshHud(): Boolean {
         val callback = sharedControlCallback ?: return false
-        if (!callback.knownParked() || !callback.countsWheelPress() || currentInstance !== this) return false
+        val limited = CarPlayLimitStore.get(context).limitWhileDriving
+        if (!drivingLimitAllowsEdits(callback.knownParked(), limited) || !callback.countsWheelPress() || currentInstance !== this) return false
         val requested = runCatching { mediaSession != null && player?.refreshSongInfo() == true }.getOrDefault(false)
         if (requested) WheelRoutingThread.onMain { checkHud("manual") }
         return requested

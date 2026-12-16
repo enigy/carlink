@@ -3390,7 +3390,7 @@ class CarlinkManager(
      * WHICH elements get limited is the pushed config's `limitedUIConfig`; this is only the
      * on/off. We push no `limitedUIConfig` today, so iOS applies its own defaults.
      *
-     * Settings › Display › Limit features while driving off ([CarPlayLimitStore]): never limited, so
+     * Settings › Vehicle › Limit features while driving off ([CarPlayLimitStore]): never limited, so
      * CarPlay stays as it is when parked.
      */
     fun setLimitedUI(driving: Boolean) {

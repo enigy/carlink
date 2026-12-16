@@ -104,9 +104,9 @@ The connected phone, with **Settings** and **Forget**; your other known phones a
 
 ### Display
 
-**Limit features while driving** is on by default for each iPhone. While the truck moves, CarPlay hides its keyboard and shortens lists, and the music card hides lyrics. Changing projection settings, CarPlay appearance or imported artwork requires Park. Turning the limit off for the active phone lets a passenger use those features while moving. Other parked-only actions keep their existing requirements.
+Open **CarPlay color → Calibrate** to compare a 19-step grayscale reference with a preview. Gamma affects midtones. Contrast adjusts the separation between dark and light values. Brightness shifts all levels. **Apply colors** changes CarPlay video only and may briefly interrupt the picture. **Reset** immediately restores original colors and the direct video surface.
 
-> <img src="docs/readme/settings-display-1.png" alt="Settings › Display" width="49%"> <img src="docs/readme/settings-display-2.png" alt="Display mode" width="49%"> <img src="docs/readme/settings-display-3.png" alt="Loading screen" width="49%"> <img src="docs/readme/settings-display-4.png" alt="Driver's seat and driving limits" width="49%">
+> <img src="docs/readme/settings-display-1.png" alt="Settings › Display" width="49%"> <img src="docs/readme/settings-display-2.png" alt="Display mode" width="49%"> <img src="docs/readme/settings-display-3.png" alt="Loading screen" width="49%"> <img src="docs/readme/settings-display-4.png" alt="Driver's seat" width="49%">
 
 ### Cluster & HUD
 
@@ -121,6 +121,10 @@ The connected phone, with **Settings** and **Forget**; your other known phones a
 Choose the music buffer under **Playback**, then scroll down for the call microphone, call audio buffer, and echo and voice tests.
 
 > ![Settings › Media and Calls](docs/readme/settings-calls.png)
+
+### Vehicle
+
+**Limit features while driving** is on by default for each iPhone. While moving, CarPlay hides the keyboard and shortens lists, and the music card hides lyrics. Park to change projection, appearance, artwork, color or music buffer settings or to refresh HUD song information. Turning the limit off lets a passenger use these controls. Calls and media focus can still prevent a HUD refresh.
 
 ### Adapter Config
 
@@ -364,11 +368,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.10** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.11** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 Open **Settings → About → System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.11 Color calibration and driving limits
+
+Under **About → System performance**, check decoder color, surface format and display gamut. Transfer code 2 appears as sRGB. The texture color space is available on supported devices with custom colors active. These values cannot measure the truck panel’s gamma. The neutral settings use the direct video path. Custom adjustments add a GPU pass.
+
+The per-phone driving limit moved to **Vehicle** and also controls music buffer changes and manual HUD refresh.
 
 ### 4.10 Music startup and projection scaling
 

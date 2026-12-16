@@ -28,6 +28,7 @@ internal data class DecoderOutput(
         }
     private val transferName =
         when (transfer) {
+            2 -> "sRGB"
             MediaFormat.COLOR_TRANSFER_LINEAR -> "Linear"
             MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR video"
             MediaFormat.COLOR_TRANSFER_ST2084 -> "ST 2084 (PQ)"

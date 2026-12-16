@@ -51,26 +51,9 @@ internal fun ProjectionScalePicker(
     )
     if (custom != null) {
         val scales = ProjectionScale.entries
-        val interactions = remember { MutableInteractionSource() }
-        Slider(
-            value = custom.percent.toFloat(),
-            onValueChange = { onChange(ProjectionScale.fromPercent(it.roundToInt())) },
-            valueRange = scales.first().percent.toFloat()..scales.last().percent.toFloat(),
-            steps = scales.size - 2,
-            enabled = editable,
-            interactionSource = interactions,
-            thumb = {
-                SliderDefaults.Thumb(interactionSource = interactions, enabled = editable, thumbSize = DpSize(8.dp, 44.dp))
-            },
-            track = { state ->
-                SliderDefaults.Track(sliderState = state, enabled = editable, modifier = Modifier.height(36.dp))
-            },
-            modifier =
-                Modifier.fillMaxWidth().padding(horizontal = 32.dp).heightIn(min = 72.dp).semantics {
-                    contentDescription = "Projection scale"
-                    stateDescription = "${custom.percent}%"
-                },
-        )
+        SettingsSlider(SliderLabel("Projection scale", "${custom.percent}%"), custom.percent, scales.first().percent..scales.last().percent step 5, editable) {
+            onChange(ProjectionScale.fromPercent(it))
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(scales.first().label, style = SettingsStyle.RowSubtitle)
             Text("100%", style = SettingsStyle.RowSubtitle)
@@ -78,3 +61,39 @@ internal fun ProjectionScalePicker(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsSlider(
+    label: SliderLabel,
+    value: Int,
+    range: IntProgression,
+    editable: Boolean,
+    onChange: (Int) -> Unit,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    Slider(
+        value = value.toFloat(),
+        onValueChange = { onChange(it.roundToInt()) },
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        steps = (range.last - range.first) / range.step - 1,
+        enabled = editable,
+        interactionSource = interactions,
+        thumb = {
+            SliderDefaults.Thumb(interactionSource = interactions, enabled = editable, thumbSize = DpSize(8.dp, 44.dp))
+        },
+        track = { state ->
+            SliderDefaults.Track(sliderState = state, enabled = editable, modifier = Modifier.height(36.dp))
+        },
+        modifier =
+            Modifier.fillMaxWidth().padding(horizontal = 32.dp).heightIn(min = 72.dp).semantics {
+                contentDescription = label.title
+                stateDescription = label.value
+            },
+    )
+}
+
+internal data class SliderLabel(
+    val title: String,
+    val value: String,
+)

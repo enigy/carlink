@@ -138,7 +138,7 @@ internal fun rememberLyrics(info: NowPlayingInfo): CardLyrics {
 }
 
 /**
- * Whether the lyrics are held back now: Settings › Display › Limit features while driving is on (the
+ * Whether the lyrics are held back now: Settings › Vehicle › Limit features while driving is on (the
  * active iPhone's choice, [CarPlayLimitStore]) and the vehicle moves ([DrivingState]). Parked, they show
  * (owner, 10-29).
  */
