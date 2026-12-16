@@ -368,11 +368,15 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.11** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.12** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 Open **Settings → About → System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.12 Connection and display
+
+After **Reset connection** or **Apply and restart CarPlay**, Carlink can retry the previously connected wireless phone once after 30 seconds without progress. This requires a single matching adapter bond. About stops sampling when hidden. Closing Settings keeps the decoder on a static screen. A notice explains automatic fallback to Native. ZR2 Storm Trail by jrs04d is available as an optional background.
 
 ### 4.11 Color calibration and driving limits
 

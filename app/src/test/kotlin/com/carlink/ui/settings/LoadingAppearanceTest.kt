@@ -55,8 +55,8 @@ class LoadingAppearanceTest {
         assertEquals(LoadingAppearance(), store.state)
         assertFalse(BackgroundLogoConfig.IMPORTED.available(store.has(false)))
         assertNull(store.load(true, 128))
-        assertFalse(BackgroundLogoConfig.ZR2_STORM_TRAIL.available(false))
-        assertNull(trailArtwork)
+        assertTrue(BackgroundLogoConfig.ZR2_STORM_TRAIL.available(false))
+        assertEquals(com.carlink.R.drawable.loading_bg_zr2_storm_trail, BackgroundLogoConfig.ZR2_STORM_TRAIL.drawableRes)
     }
 
     @Test fun existingPrivateImagesDecodeAndBadImagesAreSafe() {

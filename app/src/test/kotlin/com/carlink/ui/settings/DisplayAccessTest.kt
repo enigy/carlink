@@ -3,7 +3,10 @@ package com.carlink.ui.settings
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.carlink.car.DrivingState
+import com.carlink.ui.components.LocalSettingsVisible
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -34,6 +38,29 @@ class DisplayAccessTest {
         LoadingAppearanceStore.resetForTest()
         CarPlayLimitStore.resetForTest()
         DriverProfiles.resetForTest()
+    }
+
+    @Test
+    fun hiddenAboutDisposesDiagnosticsAndRestartsOnReopen() {
+        val visible = mutableStateOf(false)
+        val events = mutableListOf<Boolean>()
+        compose.setContent {
+            CompositionLocalProvider(LocalSettingsVisible provides visible.value) {
+                if (diagnosticsActive()) {
+                    DisposableEffect(Unit) {
+                        events.add(true)
+                        onDispose { events.add(false) }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(emptyList<Boolean>(), events)
+            visible.value = true
+        }
+        compose.runOnIdle { visible.value = false }
+        compose.runOnIdle { visible.value = true }
+        compose.runOnIdle { assertEquals(listOf(true, false, true), events) }
     }
 
     @Test

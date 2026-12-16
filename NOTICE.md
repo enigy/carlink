@@ -9,6 +9,10 @@ history** via `git subtree split`, so every line can be traced to where it came 
 | `bridge/` | **enigy/Carlink-legacy (formerly Carlink2)** `bridge/` — the sideloaded USB bridge (`android.car.usb.handler`) that holds the adapter's USB permission and hosts the cluster icon `ContentProvider` | `https://github.com/enigy/Carlink-legacy` at `v237` |
 | `bridge-api/` | **enigy/Carlink-legacy (formerly Carlink2)** `bridge-api/` — the AIDL contract between the display app and the bridge | same |
 
+## ZR2 Storm Trail
+
+The loading background `loading_bg_zr2_storm_trail.png` was contributed by jrs04d and included with the author's permission.
+
 ## What this repo is
 
 A fork of OCBM's `CarlinkAndroid` app, restructured the way Carlink-legacy (formerly Carlink2) is: a Play-shippable **display

@@ -2720,6 +2720,7 @@ class CarlinkManager(
     }
 
     private suspend fun startImpl(helloMs: Long = OcbmClient.HELLO_TIMEOUT_MS) {
+        val previous = resetRetry.firstStart()
         if (released) {
             logWarn("[LIFECYCLE] start() on a released manager — ignoring", tag = Logger.Tags.ADAPTR)
             return
@@ -2797,6 +2798,7 @@ class CarlinkManager(
         phoneSetup.onSubscribed()
 
         showWaitingForPhone()
+        previous?.let { watchResetPhone(it.mac, it.ticket) }
     }
 
     /** After SUBSCRIBE: "Waiting for phone...", unless (M2, over Wi-Fi) the box's held state is still to say whether one is there. */
@@ -3179,6 +3181,7 @@ class CarlinkManager(
      * ~30 s holding the lifecycle mutex, and Close app waited behind it with its dialog up (owner, 5 Nov).
      */
     suspend fun disconnect() {
+        resetRetry.cancel()
         connectTimer.closing(SystemClock.elapsedRealtime()) // ledger: a connect in flight ended early
         // Off on purpose until the next trigger: Disconnect adapter "stays off until you reset the connection or replug", and
         // the connect watch leaves it so (a display wake connects, as it always did).
@@ -3522,6 +3525,7 @@ class CarlinkManager(
      * radios for nothing.
      */
     fun forgetDevice(btMac: String) {
+        resetRetry.cancel()
         val mac = btMac.lowercase()
         val bonded = mac in bondedMacs
         logInfo("[DEVICE_MGMT] Forget device: $btMac (bonded=$bonded${if (bonded) "" else " — local history delete, nothing sent"})", tag = Logger.Tags.ADAPTR)
@@ -3559,6 +3563,44 @@ class CarlinkManager(
         }
     }
 
+    private val resetRetry = ResetPhoneRetry()
+
+    internal fun resetPhone(): String? =
+        bondedMacs.singleOrNull()?.takeIf {
+            bondsRead && projectionMode == Ocbm.PM_WIRELESS_CP && it.equals(connectedBtMac, ignoreCase = true)
+        }
+
+    // Apply and restart builds a new manager. Only its first start may use the previous phone.
+    internal fun resumeAfterSettings(mac: String) {
+        resetRetry.armFirstStart(mac)
+    }
+
+    private fun canRetrySession(session: OcbmClient): Boolean {
+        if (released || resetInFlight || heldOff != null) return false
+        return client === session && session.subscribed
+    }
+
+    private fun watchResetPhone(
+        mac: String,
+        ticket: Long,
+    ) {
+        val session = client ?: return
+        if (!session.subscribed) return
+        scope.launch {
+            logInfo("[RECONNECT] Watching for phone progress after reset")
+            delay(ResetPhoneRetry.WAIT_MS)
+            if (!canRetrySession(session)) return@launch
+            val idle = state == State.CONNECTING && !phoneInCarPlay && connectAttempt.value == null
+            val ready = boxHealthKnown && !pairWindowOpen && pairingCode == null && phonePolicySupported && bondsRead
+            if (!resetRetry.take(ticket, mac, bondedMacs, idle, ready)) {
+                logInfo("[RECONNECT] No reset retry needed or phone unavailable")
+                return@launch
+            }
+            logInfo("[RECONNECT] Still idle after reset, requesting one non-switching phone connection")
+            connectPhone(mac)
+        }
+    }
+
     /**
      * The clean-slate reset behind BOTH Settings ▸ Reset Connection and the overlay's Reset Device.
      *
@@ -3571,14 +3613,17 @@ class CarlinkManager(
      * Ending the phone session is intended: the box tears projection down on the GONE edge
      * (`tools/session_supervisor.sh` `teardown`), and the new session re-arms it.
      */
-    suspend fun cleanSlateReset(): Boolean {
+    suspend fun cleanSlateReset(retryPhone: Boolean = true): Boolean {
         // One at a time, claimed as it is asked: a second one asked while the first waits for the lifecycle lock or runs is
         // refused at once, rather than running again after it (Reset connection tapped during the automatic one, say).
         if (released || !cleanSlate.claim()) return false
         // On the manager's scope, the caller only awaiting it: a Troubleshoot pane left mid-reset cancelled the reset's
         // own coroutine, so the session it ended never came back (the 13 Nov lifecycle review). release() still stops it.
         return detached("Reset connection") {
+            val mac = if (retryPhone) resetPhone() else null
+            val ticket = resetRetry.begin()
             runClaimedReset()
+            if (mac != null) watchResetPhone(mac, ticket)
             true
         }
     }
@@ -4508,6 +4553,7 @@ class CarlinkManager(
      * audio and control traffic too. A closed pipe returns false immediately and counts.
      */
     fun pauseVideo() {
+        cancelOverlayWatch()
         logInfo("[LIFECYCLE] Pausing video for background", tag = Logger.Tags.VIDEO)
         cancelDelayedKeyframe()
         retireVideoEpoch("app backgrounded")
@@ -4610,6 +4656,18 @@ class CarlinkManager(
         frame: PictureWatch.FirstFrame,
     ) = connectTimer.picture(atMs, SystemClock.elapsedRealtime(), frame.videoInAtMs, frame.decoderReadyAtMs)
 
+    private var overlayWatch: Job? = null
+
+    internal fun onSettingsOpened() {
+        logInfo("[UI_NAV] Opening SettingsScreen overlay (state=$state, frames=${videoFramesRendered()})", tag = "UI")
+        cancelOverlayWatch()
+    }
+
+    private fun cancelOverlayWatch() {
+        overlayWatch?.cancel()
+        overlayWatch = null
+    }
+
     /**
      * Recover video after the settings overlay closes.
      *
@@ -4626,29 +4684,38 @@ class CarlinkManager(
      * 29 Nov, 19:11:41: a rebuild at CONNECTING with no frame drawn).
      */
     fun recoverVideoFromOverlay() {
+        cancelOverlayWatch()
         val e = videoEpoch ?: return
         logInfo("[LIFECYCLE] Recovering video after overlay close (state=$state)", tag = Logger.Tags.VIDEO)
         val before = e.renderer.framesRendered.get()
+        val inputs = e.renderer.pictureInputs.get()
         client?.requestKeyframe()
         if (!OverlayRecovery.watches(before)) {
             logInfo("[LIFECYCLE] No video yet in this epoch (state=$state): nothing stale for the overlay watchdog to rebuild", tag = Logger.Tags.VIDEO)
             return
         }
 
-        scope.launch {
-            delay(OVERLAY_RECOVERY_WATCHDOG_MS)
-            val still = videoEpoch ?: return@launch
-            if (still.seq != e.seq) return@launch // already replaced
-            if (OverlayRecovery.rebuild(before, still.renderer.framesRendered.get())) {
-                logWarn(
-                    "[LIFECYCLE] No frames ${OVERLAY_RECOVERY_WATCHDOG_MS}ms after overlay keyframe — rebuilding decoder",
-                    tag = Logger.Tags.VIDEO,
-                )
-                val surface = videoSurface ?: return@launch
-                retireVideoEpoch("overlay recovery watchdog")
-                openVideoEpoch(surface)
+        overlayWatch =
+            scope.launch {
+                delay(OVERLAY_RECOVERY_WATCHDOG_MS)
+                if (videoEpoch !== e || e.renderer.framesRendered.get() != before) return@launch
+                val pictures = e.renderer.pictureInputs.get() - inputs
+                if (pictures == 0L) {
+                    logInfo("[LIFECYCLE] Overlay closed without new picture input, keeping decoder", tag = Logger.Tags.VIDEO)
+                    return@launch
+                }
+                // Even a picture received just before the deadline gets a full decode window.
+                delay(OVERLAY_RECOVERY_WATCHDOG_MS)
+                if (videoEpoch === e && OverlayRecovery.rebuild(before, e.renderer.framesRendered.get(), pictures)) {
+                    logWarn(
+                        "[LIFECYCLE] No output after overlay despite $pictures incoming pictures — rebuilding decoder",
+                        tag = Logger.Tags.VIDEO,
+                    )
+                    val surface = videoSurface ?: return@launch
+                    retireVideoEpoch("overlay recovery watchdog")
+                    openVideoEpoch(surface)
+                }
             }
-        }
     }
 
     // ==================== OCBM session callbacks ====================
@@ -4680,6 +4747,7 @@ class CarlinkManager(
     /** CT_PAIRING_CODE -> the Pair / Cancel prompt ([pairingCode], [answerPairing]). */
     private fun wirePairingCode(c: OcbmClient) {
         c.onPairingCode = { code ->
+            if (client === c) resetRetry.cancel()
             // The one value that MUST reach a human: it is matched against a prompt on the
             // iPhone, and until it is on screen the only place it exists is a logcat line nobody
             // is watching from the driver's seat. SSP Numeric Comparison needs a real yes/no on
@@ -4724,6 +4792,7 @@ class CarlinkManager(
         }
 
         c.onBtPhase = { phase ->
+            if (client === c) resetRetry.cancel()
             phoneSetup.onBtPhase(phase)
             val text = btPhaseText(phase)
             scope.launch {
@@ -4770,6 +4839,7 @@ class CarlinkManager(
      */
     private fun wireSessionKeyed(c: OcbmClient) {
         c.onSessionKeyed = {
+            if (client === c) resetRetry.cancel()
             // Here on the read thread, before any of this phone's video is decoded: only a frame drawn from now on lifts
             // the loading screen, never the last phone's or the last host's still on the surface (or drawn just now).
             if (client === c) pictureGate.expect()
@@ -4792,6 +4862,8 @@ class CarlinkManager(
     private fun wirePhonePresence(c: OcbmClient) {
         c.onPhonePresence = { present ->
             scope.launch {
+                if (client !== c) return@launch
+                if (present) resetRetry.cancel()
                 if (!present) {
                     // The loading screen is back, as the screen's onPhoneLeft always brought it, until a phone draws again.
                     if (client === c) pictureGate.expect()
@@ -5542,7 +5614,7 @@ class CarlinkManager(
                 "turned 'Ask iPhone for lanes' off, resetting the connection",
             tag = Logger.Tags.NAVI,
         )
-        scope.launch { cleanSlateReset() }
+        scope.launch { cleanSlateReset(retryPhone = false) }
     }
     // ---- Pairing window (security plan 2026-10-21 §3: MGMT_PAIR_WINDOW, CAP_PAIR_WINDOW) ----------
 
@@ -5557,6 +5629,7 @@ class CarlinkManager(
      * phone". The connecting screen's "Pair iPhone" makes the same call ([PhoneSetup.window]).
      */
     fun setPairWindow(seconds: Int) {
+        resetRetry.cancel()
         scope.launch(Dispatchers.IO) { phoneSetup.window(seconds) }
     }
 
@@ -5602,6 +5675,7 @@ class CarlinkManager(
         btMac: String,
         switching: Boolean = false,
     ) {
+        resetRetry.cancel()
         if (!phonePolicySupported) return
         val verb = if (switching && phoneSwitchSupported) Ocbm.MGMT_SWITCH_DEVICE else Ocbm.MGMT_CONNECT_DEVICE
         val what = if (verb == Ocbm.MGMT_SWITCH_DEVICE) "SWITCH_DEVICE" else "CONNECT_DEVICE"
@@ -5614,8 +5688,9 @@ class CarlinkManager(
             connectTracker.refused(btMac)
             return
         }
+        val target = client
         scope.launch(Dispatchers.IO) {
-            val status = client?.mgmtAction(verb, btMac.uppercase().toByteArray(Charsets.US_ASCII))
+            val status = target?.takeIf { it === client }?.mgmtAction(verb, btMac.uppercase().toByteArray(Charsets.US_ASCII))
             logInfo("[DEVICE_MGMT] $what($btMac) status=$status", tag = Logger.Tags.ADAPTR)
             if (status != 0) connectTracker.refused(btMac)
         }

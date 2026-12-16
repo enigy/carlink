@@ -32,7 +32,11 @@ internal object SurfaceColors {
                 ?.let { " · $it" }
                 .orEmpty()
         val input =
-            if (Build.VERSION.SDK_INT >= 33 && space != null && space != 0) {
+            if (space == 0x201) {
+                "sRGB (0x201)"
+            } else if (path.startsWith("Direct")) {
+                "No GPU adjustment"
+            } else if (Build.VERSION.SDK_INT >= 33 && space != null && space != 0) {
                 runCatching { ColorSpace.getFromDataSpace(space)?.name }.getOrNull() ?: "0x${space.toString(16)}"
             } else {
                 "Not reported"
