@@ -133,6 +133,11 @@ internal class LoadingAppearanceStore(
 
         @Volatile private var instance: LoadingAppearanceStore? = null
 
+        @androidx.annotation.VisibleForTesting
+        internal fun resetForTest() {
+            instance = null
+        }
+
         fun get(context: Context) =
             instance ?: synchronized(this) {
                 instance ?: LoadingAppearanceStore(context.applicationContext).also { instance = it }

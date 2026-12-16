@@ -96,7 +96,7 @@ class ProjectionTest {
 
     @Test fun splitMinimumAndPanelCeiling() {
         val narrow = native.copy(width = 1600, safe = PixelRect(0, 0, 1600, 960))
-        val small = LayoutConfig(scale = ProjectionScale.SIXTY)
+        val small = LayoutConfig(scale = ProjectionScale.MIN)
         assertNull(ProjectionResolver.resolve(narrow, small, yes).reason)
         assertEquals("split_area_is_too_small", ProjectionResolver.resolve(narrow, small.copy(layout = PaneLayout.MEDIA_LEFT), yes).reason)
         val wide = native.copy(width = 3840, safe = PixelRect(0, 0, 3840, 960))

@@ -305,9 +305,9 @@ private fun LimitFeaturesGroup(
             subtitle =
                 forWhom +
                     if (limit) {
-                        "While the vehicle moves, CarPlay hides its keyboard and shortens lists, and the music card hides its lyrics."
+                        "While moving, CarPlay hides the keyboard and shortens lists. Lyrics are hidden and some display settings require Park."
                     } else {
-                        "Off: CarPlay keeps its keyboard and full lists, and lyrics show, on the move, for a passenger. The driver should not use them."
+                        "Passengers can use the keyboard, full lists, lyrics and display settings while moving."
                     },
             checked = limit,
             icon = Icons.Default.DirectionsCar,
@@ -324,7 +324,7 @@ private fun LimitFeaturesGroup(
             CarlinkDialog(
                 title = "Turn off Limit features while driving?",
                 text =
-                    "With it off, CarPlay keeps its keyboard and full lists, and the music card shows lyrics, while the " +
+                    "Passengers can use the CarPlay keyboard, full lists, lyrics and display settings while the " +
                         "vehicle moves. You are responsible for using these features safely while driving. They are meant " +
                         "for a passenger; the driver should keep their eyes on the road.",
                 confirmLabel = "Accept",

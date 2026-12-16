@@ -166,6 +166,8 @@ class SeamPipe(
     /** Bytes currently queued — surfaced so a lane can report backpressure rather than hide it. */
     fun residentBytes(): Long = resident.get()
 
+    internal val queuedMessages: Int get() = q.size
+
     override fun read(): Int {
         val b = ByteArray(1)
         return if (read(b, 0, 1) == 1) b[0].toInt() and 0xFF else -1

@@ -1,6 +1,7 @@
 // Author: jrs04d (Carlink 4.05 contribution)
 package com.carlink.av
 
+import com.carlink.media.PlayStatus
 import com.carlink.ui.settings.MusicBuffer
 
 /** Single writer on the OCBM read thread. Gaps include intentional pauses and local backpressure. */
@@ -46,7 +47,52 @@ class MusicRecovery(
 
     @Volatile var refills = 0L
         private set
-    val report get() = "musicBuffer=$mode targetMs=$targetMs appliedMs=$appliedMs refills=$refills"
+
+    @Volatile private var phonePlaying: Boolean? = null
+
+    @Volatile private var startupUnderruns = 0L
+
+    @Volatile private var pausedUnderruns = 0L
+
+    @Volatile private var playingUnderruns = 0L
+
+    @Volatile var firstFillMs = 0
+        private set
+
+    // Use spare space in the existing track once. Never enlarge the steady-state queue.
+    val fillTargetMs get() = if (firstFillMs == 0 && mode == MusicBuffer.DEFAULT) 150 else targetMs
+
+    fun filled(ms: Int) {
+        if (firstFillMs == 0) firstFillMs = ms
+        appliedMs = ms
+    }
+
+    fun phoneStatus(status: Int) {
+        when {
+            status == PlayStatus.PLAY -> phonePlaying = true
+            PlayStatus.stopped(status) -> phonePlaying = false
+        }
+    }
+
+    fun classify(delta: Int): String =
+        when (phonePlaying) {
+            null -> {
+                startupUnderruns += delta
+                "startup"
+            }
+            false -> {
+                pausedUnderruns += delta
+                "paused"
+            }
+            true -> {
+                playingUnderruns += delta
+                "playing"
+            }
+        }
+
+    val report get() =
+        "musicBuffer=$mode targetMs=$targetMs appliedMs=$appliedMs refills=$refills firstFillMs=$firstFillMs " +
+            "startupUnderruns=$startupUnderruns pausedUnderruns=$pausedUnderruns playingUnderruns=$playingUnderruns"
     val description get() = "Music buffer · $targetMs ms target · $appliedMs ms filled · $refills refills"
 
     private var stableSince = -1L
@@ -104,3 +150,12 @@ data class PerformanceSample(
     val gaps: String,
     val epoch: Long,
 )
+
+/** AAC-LC carries 1024 samples per access unit. Cover a 400 ms gap once, with a hard timeout. */
+internal object MusicStartup {
+    fun waitForBurst(
+        rate: Int,
+        queued: Int,
+        elapsedMs: Long,
+    ): Boolean = elapsedMs < 420 && queued * 1024L * 1000 < rate * 400L
+}

@@ -7,7 +7,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.carlink.car.DrivingState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -36,7 +35,8 @@ internal data class CarPlayAppearance(
 internal class AppearanceStore(
     context: Context,
 ) {
-    private val prefs = context.applicationContext.getSharedPreferences("carlink_projection_appearance", Context.MODE_PRIVATE)
+    private val context = context.applicationContext
+    private val prefs = this.context.getSharedPreferences("carlink_projection_appearance", Context.MODE_PRIVATE)
     private val state =
         MutableStateFlow(
             CarPlayAppearance(
@@ -47,7 +47,7 @@ internal class AppearanceStore(
     val flow = state.asStateFlow()
 
     fun set(value: CarPlayAppearance) {
-        if (!DrivingState.parked.value) return
+        if (!canEditDisplayNow(context)) return
         prefs
             .edit()
             .putString("theme", value.theme.name)
@@ -59,20 +59,20 @@ internal class AppearanceStore(
 
 @Composable
 internal fun AppearanceControls(store: AppearanceStore) {
-    val parked by DrivingState.parked.collectAsState()
+    val editable = displayEditingEnabled()
     val appearance by store.flow.collectAsState()
     SectionLabel("CarPlay appearance")
     SettingsGroup {
-        SettingRow(title = "Interface", subtitle = if (parked) "CarPlay receives changes immediately. Carlink keeps the vehicle theme." else "Park to change appearance.")
+        SettingRow(title = "Interface", subtitle = if (editable) "CarPlay receives changes immediately. Carlink keeps the vehicle theme." else "Park to change appearance.")
         ChoiceRow(
             options = CarPlayTheme.entries,
             selected = appearance.theme,
             onSelect = { store.set(appearance.copy(theme = it)) },
             modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 24.dp),
-            available = { parked },
+            available = { editable },
         )
         GroupDivider()
-        SwitchRow(title = "Always Dark Maps", subtitle = "Request dark maps. Some apps override this.", checked = appearance.darkMaps, enabled = parked, onCheckedChange = {
+        SwitchRow(title = "Always Dark Maps", subtitle = "Request dark maps. Some apps override this.", checked = appearance.darkMaps, enabled = editable, onCheckedChange = {
             store.set(appearance.copy(darkMaps = it))
         })
     }

@@ -43,7 +43,7 @@ class SettingsExitTest {
         compose.setContent {
             MaterialTheme {
                 ApplyAndRestartButton(enabled = true) {
-                    saved = built.copy(layout = built.layout.copy(scale = ProjectionScale.EXTRA))
+                    saved = built.copy(layout = built.layout.copy(scale = ProjectionScale.fromPercent(125)))
                     exit.projectionSaved(DisplayModeOutcome.DEFERRED)
                 }
                 SettingsExitPrompt(exit, onReset = { resets++ }, onLater = { closes++ })
@@ -54,7 +54,7 @@ class SettingsExitTest {
         compose.onNodeWithText("Later").performClick()
         compose.runOnIdle {
             assertEquals(0 to 0, resets to closes)
-            assertEquals(ProjectionScale.EXTRA, saved.layout.scale)
+            assertEquals(ProjectionScale.fromPercent(125), saved.layout.scale)
             assertFalse(exit.holdForAnswer())
             saved = saved.copy(layout = saved.layout.copy(frameLimit = FrameLimit.THIRTY))
             exit.projectionSaved(DisplayModeOutcome.DEFERRED)

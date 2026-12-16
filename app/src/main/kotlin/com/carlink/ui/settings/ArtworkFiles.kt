@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,7 +18,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.carlink.car.DrivingState
 import com.carlink.ui.components.CarlinkDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,13 +66,13 @@ internal object ArtworkFiles {
     fun write(
         target: File,
         bitmap: Bitmap?,
-        parked: () -> Boolean,
+        editable: () -> Boolean,
     ): Boolean {
-        if (bitmap == null) return parked() && (target.delete() || !target.exists())
+        if (bitmap == null) return editable() && (target.delete() || !target.exists())
         val temp = File.createTempFile("artwork", ".tmp", target.parentFile)
         return try {
             val encoded = temp.outputStream().buffered().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            encoded && parked() && temp.renameTo(target)
+            encoded && editable() && temp.renameTo(target)
         } finally {
             temp.delete()
         }
@@ -113,7 +111,7 @@ private class ImportState(
     var confirm by mutableStateOf(false)
 
     fun read() {
-        if (busy || !DrivingState.parked.value) return
+        if (busy || !canEditDisplayNow(context)) return
         busy = true
         scope.launch {
             val result =
@@ -132,19 +130,19 @@ private class ImportState(
     }
 
     fun save(bitmap: Bitmap?) {
-        if (busy || !DrivingState.parked.value) return
+        if (busy || !canEditDisplayNow(context)) return
         busy = true
         scope.launch {
             withContext(kotlinx.coroutines.NonCancellable) {
                 val ok =
                     withContext(Dispatchers.IO) {
-                        runCatching { ArtworkFiles.write(store.file(logo), bitmap) { DrivingState.parked.value } }.getOrDefault(false)
+                        runCatching { ArtworkFiles.write(store.file(logo), bitmap) { canEditDisplayNow(context) } }.getOrDefault(false)
                     }
                 if (ok) applyArtwork(context, logo, bitmap != null)
                 preview = null
                 message =
                     when {
-                        !ok -> "Could not update $name. Park and try again."
+                        !ok -> "Could not update $name. Try again."
                         bitmap == null -> "Custom $name removed."
                         else -> "Custom $name saved on this device."
                     }
@@ -157,32 +155,32 @@ private class ImportState(
 @Composable
 internal fun ArtworkImport(logo: Boolean) {
     val context = LocalContext.current.applicationContext
-    val parked by DrivingState.parked.collectAsState()
+    val editable = displayEditingEnabled()
     val scope = rememberCoroutineScope()
-    val state = remember(logo, parked) { ImportState(context, logo, scope) }
-    state.Controls(parked)
+    val state = remember(logo, editable) { ImportState(context, logo, scope) }
+    state.Controls(editable)
 }
 
 @Composable
-private fun ImportState.Controls(parked: Boolean) {
+private fun ImportState.Controls(editable: Boolean) {
     val exists = store.has(logo)
     val hint = "Copy $name.png or $name.jpg to Android/media/${context.packageName}/ on your USB drive."
     SettingRow(
         title = if (logo) "Custom logo" else "Custom background",
         subtitle =
             when {
-                !parked -> "Park to manage your $name."
+                !editable -> "Park to manage your $name."
                 busy -> "Updating $name…"
                 message.isEmpty() -> hint
                 else -> "$message\n$hint"
             },
     )
-    ImportActions(parked, exists)
+    ImportActions(editable, exists)
 }
 
 @Composable
 private fun ImportState.ImportActions(
-    parked: Boolean,
+    editable: Boolean,
     exists: Boolean,
 ) {
     val candidate = preview
@@ -197,10 +195,10 @@ private fun ImportState.ImportActions(
     }
     DisplayActions {
         if (candidate == null) {
-            RowAction(if (exists) "Replace $name" else "Import $name", ::read, enabled = parked && !busy)
-            if (exists) RowAction("Remove $name", { confirm = true }, enabled = parked && !busy)
+            RowAction(if (exists) "Replace $name" else "Import $name", ::read, enabled = editable && !busy)
+            if (exists) RowAction("Remove $name", { confirm = true }, enabled = editable && !busy)
         } else {
-            RowAction("Save $name", { save(candidate) }, enabled = parked && !busy)
+            RowAction("Save $name", { save(candidate) }, enabled = editable && !busy)
             RowAction("Cancel", {
                 preview = null
                 message = ""
@@ -217,7 +215,7 @@ private fun ImportState.ImportActions(
                 save(null)
             },
             onDismiss = { confirm = false },
-            confirmEnabled = parked,
+            confirmEnabled = editable,
         )
     }
 }

@@ -104,7 +104,7 @@ The connected phone, with **Settings** and **Forget**; your other known phones a
 
 ### Display
 
-Display mode, the loading screen photo, the driver's seat, and **Limit features while driving**: when it's on, CarPlay hides its keyboard and shortens lists, and the music card hides its lyrics, while the truck moves. Turning it off asks you to accept that you are responsible for using those features safely.
+**Limit features while driving** is on by default for each iPhone. While the truck moves, CarPlay hides its keyboard and shortens lists, and the music card hides lyrics. Changing projection settings, CarPlay appearance or imported artwork requires Park. Turning the limit off for the active phone lets a passenger use those features while moving. Other parked-only actions keep their existing requirements.
 
 > <img src="docs/readme/settings-display-1.png" alt="Settings › Display" width="49%"> <img src="docs/readme/settings-display-2.png" alt="Display mode" width="49%"> <img src="docs/readme/settings-display-3.png" alt="Loading screen" width="49%"> <img src="docs/readme/settings-display-4.png" alt="Driver's seat and driving limits" width="49%">
 
@@ -364,11 +364,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.09** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.10** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 Open **Settings → About → System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.10 Music startup and projection scaling
+
+With the default 80 ms setting, Carlink briefly queues wireless AAC music before starting the track. The first fill targets 150 ms, subject to track capacity and a timeout. Later fills use 80 ms. Performance logs group underruns by the phone’s reported state when detected (awaiting status, paused or stopped, playing).
+
+**Resume music** is now at the top of **Media and Calls**. Under **Display → CarPlay projection**, choose **Native** or **Other** for a slider with 5% steps. Projection, appearance and artwork controls follow the active phone’s **Limit features while driving** setting.
 
 ### 4.09 HUD song information test
 
@@ -378,7 +384,7 @@ Check whether the title returns immediately and whether the next steering-wheel 
 
 ### CarPlay display controls
 
-While parked, open **Settings → Display → CarPlay projection**. Choose 60%, 80%, Native, 105%, 110%, 115%, 120%, 125% or 140% and a maximum frame rate of Automatic, 30 or 60 FPS. Tap **Apply and restart CarPlay**. If CarPlay is connected, choose **Reset now** to reconnect with the saved settings (about 20 seconds) or **Later** to keep the current session until the next connection. Higher scales request more pixels, so controls may appear smaller. Automatic follows the display. The phone controls the actual frame rate. The 4.03 controls build on jrs04d’s projection work.
+While parked, open **Settings → Display → CarPlay projection**. Choose **Native** (100%) or **Other** to adjust projection scale from 60% to 140% in 5% steps. Choose a maximum frame rate of Automatic, 30 or 60 FPS. Tap **Apply and restart CarPlay**. If CarPlay is connected, choose **Reset now** to reconnect with the saved settings (about 20 seconds) or **Later** to keep the current session until the next connection. Higher scales request more pixels, so controls may appear smaller. Automatic follows the display. The phone controls the actual frame rate. The 4.03 controls build on jrs04d’s projection work.
 
 - Unavailable choices depend on the display, safe area, split layout and decoder. Try 30 FPS before selecting a high scale. **Restore defaults** returns projection to Native and Automatic without changing your pane layout.
 - If a saved combination becomes unavailable, the session uses Native and Automatic. Two failed decoder configurations before the first frame trigger one reset to defaults. Waiting for the phone does not trigger recovery.

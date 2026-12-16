@@ -213,6 +213,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -3676,6 +3677,7 @@ class CarlinkManager(
 
     private fun sendMediaButton(index: Byte) {
         val c = client ?: return
+        mediaControlGeneration.incrementAndGet()
         if (index == Ocbm.MEDIA_BTN_NEXT || index == Ocbm.MEDIA_BTN_PREV) skipAftermath.skipSent(SystemClock.elapsedRealtime())
         scope.launch(Dispatchers.IO) { c.sendMediaButton(index) }
     }
@@ -3730,6 +3732,7 @@ class CarlinkManager(
             pausePhone = { sendMediaButton(Ocbm.MEDIA_BTN_PAUSE) },
             viaPhone = { phoneProxy != null },
         )
+    private val mediaControlGeneration = AtomicLong()
     private var connectPlayJob: Job? = null
 
     /**
@@ -3740,11 +3743,25 @@ class CarlinkManager(
      */
     private fun connectPlayFor(playStatus: Int?): Boolean {
         val reason = playStatus?.let { connectPlay.onStatus(it) } ?: return false
-        logInfo("[MEDIA] $reason: pressing Play for the phone, which reports its music stopped", tag = Logger.Tags.MEDIA_SESSION)
-        sendMediaButton(Ocbm.MEDIA_BTN_PLAY)
+        val generation = mediaControlGeneration.get()
+        val checkAgain = mediaPlayer?.isAudible == true
         connectPlayJob?.cancel()
         connectPlayJob =
             scope.launch {
+                // During reconnect the first STOP can trail the first audible PCM burst.
+                // Allow a following phone status or an explicit control to supersede auto-resume.
+                if (checkAgain) {
+                    delay(120L)
+                    if (generation != mediaControlGeneration.get() || lastPlayStatus != playStatus) {
+                        if (PlayStatus.stopped(lastPlayStatus)) {
+                            lastIsPlaying = false
+                            pushPlaybackState()
+                        }
+                        return@launch
+                    }
+                }
+                logInfo("[MEDIA] $reason: pressing Play for the stopped phone, rechecked=$checkAgain", tag = Logger.Tags.MEDIA_SESSION)
+                sendMediaButton(Ocbm.MEDIA_BTN_PLAY)
                 delay(CONNECT_PLAY_GRACE_MS)
                 if (PlayStatus.stopped(lastPlayStatus)) {
                     logInfo("[MEDIA] the phone did not start within ${CONNECT_PLAY_GRACE_MS}ms of Play — reporting it paused", tag = Logger.Tags.MEDIA_SESSION)
@@ -4876,6 +4893,7 @@ class CarlinkManager(
         player.performance = { lanes.performance }
         player.underrunTiming = { link.musicUnderrunTiming(lanes) }
         mediaPlayer = player
+        lastPlayStatus?.let(player.recovery::phoneStatus)
         val router =
             VoiceRouter(
                 context,
@@ -5789,6 +5807,7 @@ class CarlinkManager(
             }
         logInfo("[MEDIA] phone playbackStatus ${lastPlayStatus ?: "-"} -> $status ($name)", tag = Logger.Tags.MEDIA_SESSION)
         lastPlayStatus = status
+        mediaPlayer?.recovery?.phoneStatus(status)
     }
 
     /**
