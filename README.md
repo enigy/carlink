@@ -368,11 +368,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.12** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.13** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
-Open **Settings → About → System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
+In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.13 Playback and connection diagnostics
+
+When a decoder input buffer is missing or too small, Carlink discards dependent pictures until a fresh keyframe arrives. **About → Show Performance Data → System performance → Current stream** shows elapsed time, video input drops, audio underruns and quiet periods. Pauses, calls and still screens can all cause gaps.
+
+On USB Bridge, the average and maximum wait describe completed reads from the bridge socket. This includes idle time. The log records waits of at least 120 ms, the longest consecutive run and time between reads. Bridge values accumulate across the stream. Only USB Direct reports `usbReadIssues`. The reconnect log measures the time from Reset connection or a settings restart to streaming and records whether Carlink requested a retry.
 
 ### 4.12 Connection and display
 
@@ -380,7 +386,7 @@ After **Reset connection** or **Apply and restart CarPlay**, Carlink can retry t
 
 ### 4.11 Color calibration and driving limits
 
-Under **About → System performance**, check decoder color, surface format and display gamut. Transfer code 2 appears as sRGB. The texture color space is available on supported devices with custom colors active. These values cannot measure the truck panel’s gamma. The neutral settings use the direct video path. Custom adjustments add a GPU pass.
+Under **About → Show Performance Data → System performance**, check decoder color, surface format and display gamut. Transfer code 2 appears as sRGB. The texture color space is available on supported devices with custom colors active. These values cannot measure the truck panel’s gamma. The neutral settings use the direct video path. Custom adjustments add a GPU pass.
 
 The per-phone driving limit moved to **Vehicle** and also controls music buffer changes and manual HUD refresh.
 
@@ -411,7 +417,7 @@ While parked, open **Settings → Display → CarPlay projection**. Choose **Nat
 2. With the vehicle parked and the drive mounted by Android, open **Settings → Display → Loading screen**. Tap **Import background** or **Import logo**, review the preview and tap **Save**. Carlink checks secondary media folders before primary storage and prefers PNG if several files match. USB adapter access alone does not mount a flash drive.
 3. The selected image is resized to fit and stored privately. You can unplug the drive. Choose Small, Medium (default) or Large for the logo. **Replace** previews a new image and **Remove** deletes the app copy after confirmation. To switch back without deleting, choose another background or logo.
 
-The Display mode group and Playback actions now use the same spacing as CarPlay projection. **About → System performance** also shows how many frames were skipped waiting for a keyframe.
+The Display mode group and Playback actions now use the same spacing as CarPlay projection. **About → Show Performance Data → System performance** also shows how many frames were skipped waiting for a keyframe.
 
 ### 4.06 loading screen customization
 
@@ -429,7 +435,7 @@ Adapted from jrs04d's contribution. The video path avoids copying the encrypted 
 
 ### 4.04 display diagnostics
 
-Open **Settings → About → System performance** during CarPlay. **Decoder color** shows the range, standard and transfer function Android reports. Unrecognized values appear as numeric codes. These describe decoder output only. They cannot establish the original phone signal or the dashboard's contrast. This build keeps the current rendering path and makes no color adjustments.
+Open **Settings → About → Show Performance Data → System performance** during CarPlay. **Decoder color** shows the range, standard and transfer function Android reports. Unrecognized values appear as numeric codes. These describe decoder output only. They cannot establish the original phone signal or the dashboard's contrast. This build keeps the current rendering path and makes no color adjustments.
 
 After changing scale, compare the requested and decoded sizes on the new stream. The performance log records `sizeCheck` as `match`, `mismatch` or `unknown`, plus Android's numeric `colorRange`, `colorStandard` and `colorTransfer` values. Missing values are `unknown`. A mismatch is informational and does not restart CarPlay.
 

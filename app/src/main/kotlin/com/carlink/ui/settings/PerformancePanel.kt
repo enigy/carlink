@@ -1,6 +1,7 @@
 // Author: jrs04d (Carlink 4.05 contribution)
 package com.carlink.ui.settings
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -21,6 +23,25 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.carlink.CarlinkManager
 import com.carlink.ui.components.LocalSettingsVisible
 import kotlinx.coroutines.delay
+
+@Composable
+internal fun PerformanceDisclosure(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("carlink_about", Context.MODE_PRIVATE) }
+    var show by remember(prefs) { mutableStateOf(prefs.getBoolean("show_performance", false)) }
+    SettingsGroup {
+        SwitchRow(
+            title = "Show Performance Data",
+            subtitle = "Show live video, audio and connection details below. Logging is unchanged.",
+            checked = show,
+            onCheckedChange = {
+                show = it
+                prefs.edit().putBoolean("show_performance", it).apply()
+            },
+        )
+    }
+    if (show) content()
+}
 
 @Composable
 internal fun diagnosticsActive(): Boolean {
@@ -78,11 +99,16 @@ internal fun PerformancePanel(
         }
         Column(Modifier.weight(1f)) {
             SettingsGroup {
+                SettingRow(title = "Current stream", subtitle = data.session)
+                GroupDivider()
                 SettingRow(title = "Music playback", subtitle = data.audio)
                 GroupDivider()
                 SettingRow(title = "Incoming data gaps", subtitle = data.gaps)
                 GroupDivider()
-                SettingRow(title = "Reading these numbers", subtitle = "Counts reset with each stream. Pauses can cause gaps and underruns. Processing time includes queue waits.")
+                SettingRow(
+                    title = "Reading these numbers",
+                    subtitle = "Pauses and still images can cause gaps. Bridge waits include idle time.",
+                )
             }
         }
     }

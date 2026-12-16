@@ -16,6 +16,11 @@ internal class StreamPerformance(
         val ids = AtomicLong()
     }
 
+    val bridge = if (route == "USB bridge") BridgeDelivery() else null
+    private val direct = route == "USB direct"
+    var playbackContext: () -> String = { "unknown" }
+    private var lastQuiet = "No gaps detected"
+    private var quietReason = ""
     private val start = clock()
     private val prefix = "session=${ids.incrementAndGet()} route=${route.replace(' ', '_')}"
     private val monitor = ProjectionMonitor()
@@ -43,6 +48,7 @@ internal class StreamPerformance(
     }
 
     private var previous = LongArray(counts.size)
+    private var priorPictures = 0L
     private var lastReport = start
     private var totalQuiet = 0L
     private var longestQuiet = 0L
@@ -69,7 +75,13 @@ internal class StreamPerformance(
         val stamp = lastEvent[index]
         val prior = stamp.get()
         if (prior != Long.MIN_VALUE && now - prior < 2000) return
-        if (stamp.compareAndSet(prior, now)) emit("$prefix event=${metric.key} total=$total $detail".trimEnd())
+        if (!stamp.compareAndSet(prior, now)) return
+        val timing =
+            when (metric) {
+                Metric.UNDERRUN, Metric.VIDEO_ERROR, Metric.AUDIO_ERROR -> bridge?.context(now).orEmpty()
+                else -> ""
+            }
+        emit("$prefix event=${metric.key} total=$total $detail $timing".trimEnd())
     }
 
     /** A codec rebuild by itself does not prove a frame reached the output. */
@@ -101,20 +113,52 @@ internal class StreamPerformance(
         val now = clock()
         val frames = counts[Metric.VIDEO.ordinal].get()
         rates.sample(now, frames)
-        val event = monitor.sample(now, this, videoAge, musicAge, frames)
+        // A fresh transport packet on the video lane need not carry a new picture.
+        val inputs = counts[Metric.PICTURE.ordinal].get()
+        val renderSample = if (inputs > priorPictures) frames else -1L
+        priorPictures = inputs
+        val event = monitor.sample(now, this, videoAge, musicAge, renderSample)
         if (event != null) {
             if (monitor.since >= 0L) {
                 counts[Metric.QUIET.ordinal].incrementAndGet()
                 quietSince = maxOf(start, monitor.since)
+                quietReason = describeQuiet(event, playbackContext(), bridge?.ageMs(now))
             } else {
                 val elapsed = now - (quietSince ?: now)
+                lastQuiet = "$quietReason · $elapsed ms"
                 totalQuiet += elapsed
                 longestQuiet = maxOf(longestQuiet, elapsed)
                 quietSince = null
             }
-            emit("$prefix $event videoAgeMs=$videoAge musicAgeMs=$musicAge rendered=$frames ${context()}")
+            val detail = "reason=${quietReason.replace(' ', '_')} playback=${playbackContext()} ${bridge?.context(now).orEmpty()}"
+            emit("$prefix $event videoAgeMs=$videoAge musicAgeMs=$musicAge rendered=$frames pictureInputs=$inputs $detail ${context()}")
         }
         if (now - lastReport >= 10_000) report(now, false)
+    }
+
+    private fun describeQuiet(
+        event: String,
+        playback: String,
+        bridgeAge: Long?,
+    ): String =
+        when {
+            playback == "call" -> "Call active"
+            playback == "background" -> "App in background"
+            event.startsWith("render") -> "Video arriving without output"
+            playback == "paused" -> "Playback paused"
+            bridgeAge != null && bridgeAge >= 750 -> "Audio and video quiet, bridge idle"
+            else -> "Audio and video quiet"
+        }
+
+    @Synchronized
+    fun description(): String {
+        val now = clock()
+        val quiet = quietSince?.let { "$quietReason · ongoing ${now - it} ms" } ?: lastQuiet
+
+        fun total(metric: Metric) = counts[metric.ordinal].get()
+        return "${(now - start) / 1000} s · ${total(Metric.DROP)} video drops · ${total(Metric.UNDERRUN)} underruns" +
+            "\n${total(Metric.QUIET)} quiet periods · $quiet" +
+            (bridge?.let { "\n${it.description()}" } ?: "")
     }
 
     @Synchronized
@@ -135,14 +179,14 @@ internal class StreamPerformance(
         val rendered = values[Metric.VIDEO.ordinal] - if (summary) 0 else previous[Metric.VIDEO.ordinal]
         val fps = if (duration > 0) decimal(rendered * 1000.0 / duration) else "na"
         val kind = if (summary) "summary durationMs" else "snapshot intervalMs"
-        val totals = Metric.entries.joinToString(" ") { "${it.key}=${values[it.ordinal] - if (summary) 0 else previous[it.ordinal]}" }
+        val totals = Metric.entries.filter { direct || it != Metric.USB }.joinToString(" ") { "${it.key}=${values[it.ordinal] - if (summary) 0 else previous[it.ordinal]}" }
         val maxima = Peak.entries.joinToString(" ") { "${it.key}MaxMs=${peaks[it.ordinal].read(summary)}" }
         val ongoing = quietSince?.let { now - it } ?: 0L
         emit(
             "$prefix $kind=$duration ${format()} fps=$fps ${rates.text()} $totals $maxima longestQuietMs=${maxOf(
                 ongoing,
                 longestQuiet,
-            )} ongoingQuietMs=$ongoing totalQuietMs=${totalQuiet + ongoing}",
+            )} ongoingQuietMs=$ongoing totalQuietMs=${totalQuiet + ongoing} ${bridge?.report().orEmpty()}",
         )
         previous = values
         lastReport = now
@@ -154,6 +198,7 @@ internal enum class Metric(
     val event: Boolean = true,
 ) {
     VIDEO("rendered", false),
+    PICTURE("pictureInputs", false),
     AUDIO("audioDecoded", false),
     QUIET("quietEpisodes", false),
     DROP("videoDrops"),

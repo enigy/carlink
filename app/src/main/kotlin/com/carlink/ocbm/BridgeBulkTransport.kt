@@ -135,12 +135,19 @@ class BridgeBulkTransport private constructor(
         t.start()
     }
 
+    internal var streamMetrics: () -> com.carlink.av.StreamPerformance? = { null }
+
     private fun readLoop() {
         val buf = ByteArray(READ_BUF)
         var reason = "stopped"
         try {
             while (running.get()) {
+                val stream = streamMetrics()
+                val startedNs = System.nanoTime()
                 val n = input.read(buf, 0, buf.size)
+                if (stream != null && stream === streamMetrics() && n > 0) {
+                    stream.bridge?.delivered(startedNs, System.nanoTime())
+                }
                 if (n < 0) {
                     reason = eofReason(session)
                     break

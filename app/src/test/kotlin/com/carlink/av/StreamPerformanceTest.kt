@@ -22,6 +22,62 @@ class StreamPerformanceTest {
 
     private fun begin() = StreamPerformance("USB bridge", { "codec=HEVC" }, { now }, lines::add)
 
+    @Test fun bridgeSeparatesReadWaitFromDispatchAndDoesNotReportDirectUsbErrors() {
+        val p = begin()
+        val b = checkNotNull(p.bridge)
+        b.delivered(0, 120_000_000)
+        b.delivered(200_000_000, 440_000_000)
+        b.delivered(440_000_000, 443_000_000)
+        now = 500
+        assertEquals(57L, b.ageMs(now))
+        p.add(Metric.UNDERRUN)
+        assertTrue("bridgeAgeMs=57 bridgeWaitMs=240 bridgeWaitEndedAgoMs=60" in lines.last())
+        assertFalse("bridgeWaitMs" in b.context(5500))
+        assertTrue("2 consecutive" in p.description())
+        p.finish()
+        val summary = lines.last()
+        assertTrue("bridgeWaitAvgUs=121000" in summary)
+        assertTrue("bridgeBetweenReadsMaxMs=80" in summary)
+        assertTrue("bridgeWaitMaxMs=240" in summary)
+        assertFalse("usbReadIssues" in summary)
+        val direct = StreamPerformance("USB direct", { "" }, { now }, lines::add)
+        direct.add(Metric.USB)
+        direct.finish()
+        assertTrue("usbReadIssues=1" in lines.last())
+        assertFalse("bridgeReadsTotal" in lines.last())
+    }
+
+    @Test fun freshVideoPacketsWithoutPicturesDoNotImplyDecoderFailure() {
+        val p = begin()
+        p.tick(0, 5) { "" }
+        now = 2000
+        p.tick(0, 5) { "" }
+        assertEquals(1, lines.size)
+        repeat(3) {
+            now += 1000
+            p.add(Metric.PICTURE)
+            p.tick(0, 5) { "" }
+        }
+        assertTrue("render quiet observed" in lines.last())
+        now += 1000
+        p.output(Metric.VIDEO)
+        p.tick(0, 5) { "" }
+        assertTrue("render quiet ended" in lines.last())
+    }
+
+    @Test fun combinedQuietIncludesCallContextAndRecoveryTime() {
+        val p = begin()
+        p.playbackContext = { "call" }
+        p.tick(0, 0) { "" }
+        now = 2000
+        p.tick(1500, 1500) { "" }
+        assertTrue("Call active · ongoing" in p.description())
+        now = 3000
+        p.tick(0, 0) { "" }
+        assertTrue("Call active · 2500 ms" in p.description())
+        assertTrue("playback=call" in lines.last())
+    }
+
     @Test fun intervalsResetAndSummaryIncludesPartialWindow() {
         val p = begin()
         p.observe(Peak.VIDEO, 42)

@@ -41,6 +41,31 @@ class DisplayAccessTest {
     }
 
     @Test
+    fun performanceIsHiddenByDefaultAndOnlyComposedWhenEnabled() {
+        val mounted = mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    if (mounted.value) {
+                        PerformanceDisclosure { androidx.compose.material3.Text("System performance") }
+                    }
+                }
+            }
+        }
+        val toggle = compose.onNodeWithText("Show Performance Data")
+        val section = compose.onNodeWithText("System performance")
+        section.assertDoesNotExist()
+        toggle.performClick()
+        section.assertExists()
+        compose.runOnIdle { mounted.value = false }
+        section.assertDoesNotExist()
+        compose.runOnIdle { mounted.value = true }
+        section.assertExists()
+        toggle.performClick()
+        section.assertDoesNotExist()
+    }
+
+    @Test
     fun hiddenAboutDisposesDiagnosticsAndRestartsOnReopen() {
         val visible = mutableStateOf(false)
         val events = mutableListOf<Boolean>()

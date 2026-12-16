@@ -524,7 +524,7 @@ class MainActivity : ComponentActivity() {
         resetToApplySettings()
     }
 
-    private fun initializeCarlinkManager(previousPhone: String? = null) {
+    private fun initializeCarlinkManager(previousPhone: SettingsRestart? = null) {
         // The surface stays native. Freeze the negotiated panel and layout for this manager.
         val profile = DisplayProfile.detect(this, appliedDisplayMode.visibleBarTypes)
         activeProfile = profile
@@ -712,7 +712,7 @@ class MainActivity : ComponentActivity() {
         val m = carlinkManager ?: return
         logWarn("[SETTINGS] reset to apply ${m.builtSettings?.differences(SessionSettings.saved(this))}", tag = "MAIN")
         lifecycleScope.launch {
-            val previousPhone = m.resetPhone()
+            val previousPhone = m.settingsRestart()
             m.endForRebuild()
             if (carlinkManager === m && !isDestroyed && !isFinishing) reinitialize(previousPhone)
         }
@@ -819,7 +819,7 @@ class MainActivity : ComponentActivity() {
      * the system-UI transition settles. End state equals kill+relaunch: new SurfaceView, fresh HWC
      * plane, renegotiated Open().
      */
-    private fun reinitialize(previousPhone: String? = null) {
+    private fun reinitialize(previousPhone: SettingsRestart? = null) {
         // Cancel any pending reinit from a rapid double-tap.
         pendingReinitRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReinitRunnable = null
