@@ -15,14 +15,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.carlink.CarlinkManager
+import com.carlink.ui.components.LocalSettingsVisible
 import kotlinx.coroutines.delay
+
+@Composable
+internal fun diagnosticsActive(): Boolean {
+    if (!LocalSettingsVisible.current) return false
+    val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    return state.isAtLeast(Lifecycle.State.STARTED)
+}
 
 @Composable
 internal fun PerformancePanel(
     manager: CarlinkManager,
     route: String?,
 ) {
+    // Two-pane settings stay composed offscreen. Dispose polling and restart with a fresh baseline.
+    if (!diagnosticsActive()) return
     androidx.compose.runtime.DisposableEffect(manager) {
         manager.panelVisible(true)
         onDispose { manager.panelVisible(false) }

@@ -517,16 +517,24 @@ class MainActivity : ComponentActivity() {
     private fun restoreNative(manager: CarlinkManager) {
         if (carlinkManager !== manager || layoutStore.current != appliedLayout || manager.resetInFlight) return
         logWarn("[PERF] fallback=decoder_startup restoring Native and Automatic", tag = "MAIN")
+        android.widget.Toast
+            .makeText(this, "CarPlay video failed to start. Restoring Native and Automatic.", android.widget.Toast.LENGTH_LONG)
+            .show()
         layoutStore.set(appliedLayout.defaults())
         resetToApplySettings()
     }
 
-    private fun initializeCarlinkManager() {
+    private fun initializeCarlinkManager(previousPhone: String? = null) {
         // The surface stays native. Freeze the negotiated panel and layout for this manager.
         val profile = DisplayProfile.detect(this, appliedDisplayMode.visibleBarTypes)
         activeProfile = profile
         appliedLayout = layoutStore.current
         val projection = ProjectionResolver.resolve(profile.geometry, appliedLayout)
+        projection.reason?.let {
+            android.widget.Toast
+                .makeText(this, "CarPlay is using Native because ${it.replace('_', ' ')}.", android.widget.Toast.LENGTH_LONG)
+                .show()
+        }
         val g = projection.panel
         logInfo("[DISPLAY] ${projection.report} ${projection.description}", tag = "MAIN")
         val cutout = profile.cutout
@@ -568,6 +576,7 @@ class MainActivity : ComponentActivity() {
         // or registers (the car service, the call notification's receiver) may hang on the activity.
         val manager =
             CarlinkManager(applicationContext, config, mediaSessionManager, profile, appliedDisplayMode, projection).also {
+                previousPhone?.let(it::resumeAfterSettings)
                 it.addBoxStatusListener(displayModeApplier)
             }
         carlinkManager = manager
@@ -703,8 +712,9 @@ class MainActivity : ComponentActivity() {
         val m = carlinkManager ?: return
         logWarn("[SETTINGS] reset to apply ${m.builtSettings?.differences(SessionSettings.saved(this))}", tag = "MAIN")
         lifecycleScope.launch {
+            val previousPhone = m.resetPhone()
             m.endForRebuild()
-            if (carlinkManager === m && !isDestroyed && !isFinishing) reinitialize()
+            if (carlinkManager === m && !isDestroyed && !isFinishing) reinitialize(previousPhone)
         }
     }
 
@@ -809,7 +819,7 @@ class MainActivity : ComponentActivity() {
      * the system-UI transition settles. End state equals kill+relaunch: new SurfaceView, fresh HWC
      * plane, renegotiated Open().
      */
-    fun reinitialize() {
+    private fun reinitialize(previousPhone: String? = null) {
         // Cancel any pending reinit from a rapid double-tap.
         pendingReinitRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReinitRunnable = null
@@ -836,7 +846,7 @@ class MainActivity : ComponentActivity() {
             Runnable {
                 if (!isDestroyed && !isFinishing) {
                     logInfo("[REINIT] Rebuilding CarlinkManager with fresh metrics", tag = "MAIN")
-                    initializeCarlinkManager()
+                    initializeCarlinkManager(previousPhone)
                     logInfo("[REINIT] Complete", tag = "MAIN")
                 }
                 pendingReinitRunnable = null
@@ -1194,10 +1204,7 @@ fun CarlinkApp(
         MainScreen(
             carlinkManager = carlinkManager,
             onNavigateToSettings = {
-                logInfo(
-                    "[UI_NAV] Opening SettingsScreen overlay (state=${carlinkManager.state}, frames=${carlinkManager.videoFramesRendered()})",
-                    tag = "UI",
-                )
+                carlinkManager.onSettingsOpened()
                 exit.opened()
                 showSettings = true
             },

@@ -23,7 +23,7 @@ enum class BackgroundLogoConfig(
 
     /** res/drawable-nodpi/loading_bg_chevrolet.jpg — same scene with the Chevrolet bowtie. */
     CHEVROLET("chevrolet", "CHEVROLET", R.drawable.loading_bg_chevrolet),
-    ZR2_STORM_TRAIL("zr2_storm_trail", "ZR2 Storm Trail", trailArtwork),
+    ZR2_STORM_TRAIL("zr2_storm_trail", "ZR2 Storm Trail", R.drawable.loading_bg_zr2_storm_trail),
 
     // Brand-free scenes for either truck: CC0 photos (Unsplash, pre-2017, via Wikimedia Commons),
     // credited in NOTICE.md. 2400 px wide in res/drawable-nodpi; ContentScale.Crop fits the panel.

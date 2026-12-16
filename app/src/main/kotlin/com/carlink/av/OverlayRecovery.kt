@@ -12,9 +12,10 @@ object OverlayRecovery {
     /** Whether to watch at all: the epoch had drawn frames ([framesAtClose] > 0) when the overlay closed. */
     fun watches(framesAtClose: Long): Boolean = framesAtClose > 0
 
-    /** Whether the watch rebuilds the epoch: it had drawn frames before the close, and has drawn none since ([framesNow]). */
+    /** Whether the watch rebuilds the epoch: it had drawn frames before the close, and has received pictures without drawing. */
     fun rebuild(
         framesAtClose: Long,
         framesNow: Long,
-    ): Boolean = watches(framesAtClose) && framesNow == framesAtClose
+        newPictures: Long,
+    ): Boolean = newPictures > 0 && watches(framesAtClose) && framesNow == framesAtClose
 }

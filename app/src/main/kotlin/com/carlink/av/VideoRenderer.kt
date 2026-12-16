@@ -76,6 +76,7 @@ class VideoRenderer(
 
     @Volatile internal var output: DecoderOutput? = null
         private set
+    val pictureInputs = AtomicLong(0)
     val framesRendered = AtomicLong(0)
     val bytesIn = AtomicLong(0)
     val ausDropped = AtomicLong(0)
@@ -249,6 +250,7 @@ class VideoRenderer(
             sawKeyframe = true
             log.i("keyframe — decoding starts")
         }
+        if (scan.sawVcl) pictureInputs.incrementAndGet()
         feed(msg, scan.keyframe, wait)
     }
 
