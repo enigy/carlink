@@ -273,7 +273,7 @@ private fun CategoryPane(
                 onApplyLayout = onApplyLayout,
                 onApplyProjection = panes.actions.onApplyProjection,
             )
-        SettingsCategory.CALLS -> CallsPane(panes.carlinkManager, panes.actions.onApplyProjection)
+        SettingsCategory.CALLS -> CallsPane(panes.carlinkManager, panes.actions.onApplyProjection, panes.live.parked)
         SettingsCategory.CLUSTER -> ClusterPane(panes.live, onResetCluster = panes.actions.onResetCluster)
         SettingsCategory.VEHICLE -> VehiclePane()
         SettingsCategory.TROUBLESHOOT -> TroubleshootPane(panes.carlinkManager, panes.live, connected = panes.connected)

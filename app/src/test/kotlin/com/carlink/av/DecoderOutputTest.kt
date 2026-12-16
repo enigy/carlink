@@ -7,10 +7,10 @@ import org.junit.Test
 
 class DecoderOutputTest {
     @Test
-    fun `emulator range and standard keep unrecognized transfer code`() {
+    fun `emulator and truck transfer code identifies sRGB`() {
         val fields = mapOf("width" to 3360, "height" to 1344, "color-range" to 1, "color-standard" to 1, "color-transfer" to 2)
         val output = DecoderOutput.read(fields::get)
-        assertEquals("Range · Full\nStandard · BT.709\nTransfer · Code 2", output.colors)
+        assertEquals("Range · Full\nStandard · BT.709\nTransfer · sRGB", output.colors)
         assertEquals(
             "decoded=3360x1344 decoder=hevc sizeCheck=match colorRange=1 colorStandard=1 colorTransfer=2",
             output.report(3360, 1344, "hevc"),

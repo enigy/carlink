@@ -27,6 +27,8 @@ internal fun PerformancePanel(
         manager.panelVisible(true)
         onDispose { manager.panelVisible(false) }
     }
+    val surfaceColors by com.carlink.ui.components.SurfaceColors.report
+        .collectAsState()
     val install by manager.oneFileInstall.install.collectAsState()
     var data by remember(manager) { mutableStateOf(manager.performance()) }
     var fps by remember(manager) { mutableStateOf("Measuring") }
@@ -55,6 +57,8 @@ internal fun PerformancePanel(
                 SettingRow(title = "CarPlay video", subtitle = data.video + "\n" + fps + " · ${data.dropped} dropped video units\n" + data.decoder)
                 GroupDivider()
                 SettingRow(title = "Decoder color", subtitle = data.colors)
+                GroupDivider()
+                SettingRow(title = "Display and surface", subtitle = surfaceColors)
                 GroupDivider()
                 SettingRow(title = "Connection", subtitle = listOfNotNull(route, install?.version?.let { "OCBM $it" }).joinToString(" · ").ifBlank { "Waiting for adapter" })
             }

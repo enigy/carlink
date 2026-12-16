@@ -37,9 +37,12 @@ private val PANE_MAX_WIDTH = 1100.dp
 internal fun CallsPane(
     carlinkManager: CarlinkManager,
     onApplyPlayback: (LayoutConfig) -> Unit,
+    parked: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val limited by CarPlayLimitStore.get(context).flow.collectAsState()
+    val editable = drivingLimitAllowsEdits(parked, limited)
     val callAudio = remember { CallAudioStore.get(context) }
     val callMic by callAudio.callMicFlow.collectAsState()
     val callBuffer by callAudio.callBufferFlow.collectAsState()
@@ -52,8 +55,10 @@ internal fun CallsPane(
     Column(modifier = modifier.widthIn(max = PANE_MAX_WIDTH), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PaneHeader(title = SettingsCategory.CALLS.title)
         ResumeMusicRow()
-        PlaybackControls(onApplyPlayback)
-        HudSongRow()
+        PlaybackControls(editable) {
+            if (drivingLimitAllowsEdits(carlinkManager.isParked, CarPlayLimitStore.get(context).limitWhileDriving)) onApplyPlayback(it)
+        }
+        HudSongRow(editable)
         SectionLabel("Call microphone")
         CallChoiceGroup(
             options = CallMicChoices.options(inputKeys, callMic),
@@ -96,18 +101,19 @@ private fun ResumeMusicRow() {
 }
 
 @Composable
-private fun HudSongRow() {
-    var status by remember { mutableStateOf("While parked, resend the current song title to Android if the HUD stops updating.") }
+internal fun HudSongRow(editable: Boolean) {
+    var status by remember(editable) { mutableStateOf("Resend the current song title to Android if the HUD stops updating.") }
     SettingsGroup {
-        SettingRow(title = "HUD song info", subtitle = status, icon = Icons.Default.Refresh) {
+        SettingRow(title = "HUD song info", subtitle = if (editable) status else "Park to refresh song information.", icon = Icons.Default.Refresh) {
             RowAction(
                 label = "Refresh",
+                enabled = editable,
                 onClick = {
                     status =
                         if (MediaSessionManager.instance()?.refreshHud() == true) {
                             "Refresh requested. Try a steering-wheel skip and check the HUD."
                         } else {
-                            "Park, end any call and play music through CarPlay before refreshing."
+                            "End any call and play music through CarPlay before refreshing."
                         }
                 },
             )
