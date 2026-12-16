@@ -7,22 +7,18 @@ import com.carlink.ocbm.ViewAreaRule
 import com.carlink.util.PanelGeometry
 
 /** Adapted from jrs04d's projection scaling. The Android window and touch surface stay physical. */
-enum class ProjectionScale(
+@JvmInline
+value class ProjectionScale private constructor(
     val percent: Int,
-    override val label: String,
-) : Labelled {
-    SIXTY(60, "60%"),
-    EIGHTY(80, "80%"),
-    NATIVE(100, "Native"),
-    FINE(105, "105%"),
-    FINER(110, "110%"),
-    DETAIL(115, "115%"),
-    FINEST(120, "120%"),
-    EXTRA(125, "125%"),
-    MAX(140, "140%"),
-    ;
+) {
+    val label: String get() = if (this == NATIVE) "Native" else "$percent%"
 
     companion object {
+        val entries = (60..140 step 5).map { ProjectionScale(it) }
+        val NATIVE = ProjectionScale(100)
+        val MAX = entries.last()
+        val MIN = entries.first()
+
         fun fromPercent(value: Int) = entries.firstOrNull { it.percent == value } ?: NATIVE
     }
 }

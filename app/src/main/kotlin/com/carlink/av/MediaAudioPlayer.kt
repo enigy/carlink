@@ -100,6 +100,7 @@ class MediaAudioPlayer(
 ) {
     val recovery = MusicRecovery(musicBuffer)
     private val log = ProbeLog.sub("media")
+    private var startupPipe: SeamPipe? = null
     private val running = AtomicBoolean(false)
 
     @Volatile private var track: MediaTrack? = null
@@ -120,8 +121,9 @@ class MediaAudioPlayer(
     internal var underrunTiming: () -> String? = { null }
     private val reportUnderrun: (Int, Boolean) -> String? = { delta, logging ->
         underrunTotal.addAndGet(delta.toLong())
-        val timing = if (logging) underrunTiming() else null
-        performance()?.add(Metric.UNDERRUN, delta.toLong(), timing.orEmpty())
+        val phase = recovery.classify(delta)
+        val timing = "phase=$phase" + if (logging) " ${underrunTiming().orEmpty()}" else ""
+        performance()?.add(Metric.UNDERRUN, delta.toLong(), timing)
         timing
     }
     val holdsFocus: Boolean get() = focus.held
@@ -278,7 +280,7 @@ class MediaAudioPlayer(
         running.set(false)
         stopWatch?.shutdownNow()
         stopWatch = null
-        focus.abandon("the session ended")
+        focus.close()
         runCatching { track?.pauseAndFlush() } // unblocks a blocking write; drops queued PCM
         // If consume() never ran, nothing else will EVER release the primed track — releaseAv() is
         // reachable only from the consume thread. AudioTrack instances come from a small global
@@ -298,6 +300,7 @@ class MediaAudioPlayer(
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val hdr = ByteArray(VoiceTag.LEN)
         val pipe = ins as? SeamPipe
+        startupPipe = pipe
         if (pipe != null) pipe.beforeReadWait = { if (pipe.isClosed) null else serviceRefill() }
         try {
             while (running.get()) {
@@ -306,6 +309,7 @@ class MediaAudioPlayer(
                 if (au.isNotEmpty()) handle(fmt, au)
             }
         } finally {
+            startupPipe = null
             pipe?.beforeReadWait = null
             // No catch: OcbmAvLanes.runConsumer logs a dying consumer; this only has to release.
             releaseAv()
@@ -361,6 +365,18 @@ class MediaAudioPlayer(
         if (n % LOG_EVERY_FRAMES == 0L) log.i("$n media frames played")
     }
 
+    // Only the music consumer waits. The adapter reader can keep queuing AAC, voice and video.
+    private fun awaitStartupBurst(rate: Int) {
+        val pipe = startupPipe ?: return
+        startupPipe = null
+        if (AudioDecoders.pathFor(codec) != AudioDecoders.Path.AAC_LC || recovery.fillTargetMs == recovery.targetMs) return
+        val start = SystemClock.elapsedRealtime()
+        while (running.get() && !pipe.isClosed && MusicStartup.waitForBurst(rate, pipe.queuedMessages, SystemClock.elapsedRealtime() - start)) {
+            SystemClock.sleep(5)
+        }
+        log.i("startup waitMs=${SystemClock.elapsedRealtime() - start} queuedAac=${pipe.queuedMessages}")
+    }
+
     /**
      * One decoded S16LE buffer → the track. The resume ramp is applied to the samples first (on the
      * frame that re-primes the track after a gap, when armed); a dead track is rebuilt in place.
@@ -376,6 +392,11 @@ class MediaAudioPlayer(
         val now = SystemClock.elapsedRealtime()
         // Before the ramp, so a fade-in's first quiet frames do not hold back the request.
         val audible = PcmLevel.audible(pcm, off, len)
+        // A connected, stopped phone can send sparse digital silence before its first song.
+        // Keep quiet intros, including samples below the focus threshold.
+        if (recovery.firstFillMs == 0 && !audible && (off until off + len).all { pcm[it] == 0.toByte() }) return
+        if (startupPipe != null) awaitStartupBurst(trk.rate)
+        if (!running.get()) return
         focus.onDecoded(audible)
         if (trk.gapSinceLastWrite(now) && ramp.start(now)) log.i("resume ramp triggered by the first media frame after a ${now - trk.lastWriteAt} ms gap")
         ramp.apply(pcm, off, len, ResumeRamp.Format(trk.channels, trk.rate), now)
@@ -498,8 +519,18 @@ private class MediaFocus(
         const val SUPPRESSED_NOTIFY_MS = 500L
     }
 
+    @Volatile private var closed = false
+
+    // Serialize with request(): a final decoder callback can outlive stop().
+    @Synchronized
+    fun close() {
+        closed = true
+        abandon("the session ended")
+    }
+
     private val listener =
         AudioManager.OnAudioFocusChangeListener { change ->
+            if (closed || request == null) return@OnAudioFocusChangeListener
             gain =
                 when (change) {
                     AudioManager.AUDIOFOCUS_GAIN -> 1.0f
@@ -539,7 +570,7 @@ private class MediaFocus(
                 log.w("no AudioManager — media will not hold focus; the volume knob may stick on Phone/Siri")
                 return
             }
-        if (request != null) return
+        if (closed || request != null) return
         runCatching {
             val req =
                 AudioFocusRequest
@@ -635,7 +666,7 @@ private class MediaTrack(
     private val bytesPerSecond = rate * bytesPerFrame
     private val bufferBytes: Int
     private val prefillBytes: Int
-        get() = minOf(bytesPerSecond * recovery.targetMs / 1000, bufferBytes / 2)
+        get() = minOf(bytesPerSecond * recovery.fillTargetMs / 1000, bufferBytes)
     private val track: AudioTrack
 
     private val playStateLock = Any()
@@ -678,6 +709,7 @@ private class MediaTrack(
             runCatching { track.release() }
             error("AudioTrack failed to initialise (${rate}Hz ${channels}ch)")
         }
+        if (recovery.fillTargetMs > recovery.targetMs) refillDeadline.arm()
         log.i("AudioTrack ${rate}Hz ${channels}ch buffer=${bufferBytes}B (min $minBuf) prefill=${prefillBytes}B id=${track.audioSessionId}")
     }
 
@@ -790,7 +822,7 @@ private class MediaTrack(
         writtenBytes += w
         prefilled += w
         if (w > 0 && refillDeadline.needsFirstWrite) {
-            refillDeadline.queued(SystemClock.elapsedRealtime(), recovery.targetMs)
+            refillDeadline.queued(SystemClock.elapsedRealtime(), recovery.fillTargetMs)
         }
         // In recovery a zero write can be transient. Resume without a fresh write only if the
         // track already has PCM queued from before its pause. An empty track must wait for data.
@@ -833,7 +865,7 @@ private class MediaTrack(
 
     /** Called under [playStateLock]. An assistant pause defers play() until its matching resume. */
     private fun finishPrefill(reason: String) {
-        recovery.appliedMs = prefilled * 1000 / bytesPerSecond
+        recovery.filled(prefilled * 1000 / bytesPerSecond)
         if (!paused) track.play()
         started = true
         refillDeadline.reset()
@@ -841,7 +873,7 @@ private class MediaTrack(
         log.i("pre-fill complete ($reason): ${prefilled}B (~${prefilled * MS_PER_S / bytesPerSecond} ms) buffered")
     }
 
-    /** A starvation refill has a deadline once its first fresh PCM is queued. Initial startup does not. */
+    /** A starvation refill has a deadline once its first fresh PCM is queued. The extended startup fill uses the same bound. */
     private fun reprime(gapMs: Long) {
         recovery.refill()
         synchronized(playStateLock) {

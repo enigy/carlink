@@ -53,6 +53,11 @@ class CarPlayLimitStore private constructor(
 
         @Volatile private var instance: CarPlayLimitStore? = null
 
+        @androidx.annotation.VisibleForTesting
+        internal fun resetForTest() {
+            instance = null
+        }
+
         fun get(context: Context): CarPlayLimitStore =
             instance ?: synchronized(this) {
                 instance ?: CarPlayLimitStore(context).also { instance = it }

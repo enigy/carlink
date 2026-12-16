@@ -2,12 +2,47 @@
 package com.carlink.ui.settings
 
 import com.carlink.av.MusicRecovery
+import com.carlink.av.MusicStartup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicRecoveryTest {
+    @Test fun aacStartupStopsOnEnoughSamplesOrTimeout() {
+        assertTrue(MusicStartup.waitForBurst(48000, 18, 419))
+        assertFalse(MusicStartup.waitForBurst(48000, 19, 101))
+        assertFalse(MusicStartup.waitForBurst(44100, 18, 101))
+        assertFalse(MusicStartup.waitForBurst(48000, 0, 420))
+    }
+
+    @Test fun extraFillOnlyAppliesToFirstDefaultStart() {
+        for (mode in MusicBuffer.entries) {
+            val recovery = MusicRecovery(mode)
+            val first = if (mode == MusicBuffer.DEFAULT) 150 else mode.milliseconds
+            assertEquals(first, recovery.fillTargetMs)
+            recovery.filled(107)
+            assertEquals(mode.milliseconds, recovery.fillTargetMs)
+            recovery.refill()
+            recovery.filled(85)
+            assertEquals(107, recovery.firstFillMs)
+            assertEquals(85, recovery.appliedMs)
+        }
+    }
+
+    @Test fun underrunsFollowConfirmedPhoneStatusAcrossSeeks() {
+        val recovery = MusicRecovery(MusicBuffer.DEFAULT)
+        assertEquals("startup", recovery.classify(2))
+        recovery.phoneStatus(0)
+        assertEquals("paused", recovery.classify(1))
+        recovery.phoneStatus(1)
+        recovery.phoneStatus(3)
+        assertEquals("playing", recovery.classify(4))
+        recovery.phoneStatus(2)
+        assertEquals("paused", recovery.classify(2))
+        assertTrue(recovery.report.contains("startupUnderruns=2 pausedUnderruns=3 playingUnderruns=4"))
+    }
+
     @Test fun originalBufferRetainsOriginalCapacity() {
         val old = MusicRecovery(MusicBuffer.DEFAULT)
         assertEquals(16384, old.capacity(16384, 192000))

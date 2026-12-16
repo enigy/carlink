@@ -39,7 +39,7 @@ class ProjectionPreferenceTest {
             .commit()
         val store = LayoutStore.get(context)
         assertEquals(LayoutConfig(PaneLayout.MEDIA_RIGHT, PaneWidth.WIDE), store.current)
-        val changed = store.current.copy(scale = ProjectionScale.EXTRA, frameLimit = FrameLimit.THIRTY)
+        val changed = store.current.copy(scale = ProjectionScale.fromPercent(125), frameLimit = FrameLimit.THIRTY)
         store.set(changed)
         val prefs = context.getSharedPreferences("carlink_layout", Context.MODE_PRIVATE)
         assertEquals(125, prefs.getInt("projection_scale", 0))

@@ -28,43 +28,44 @@ internal fun ProjectionControls(
 ) {
     val context = LocalContext.current
     val saved by LayoutStore.get(context).flow.collectAsState()
-    val parked by DrivingState.parked.collectAsState()
+    val editable = displayEditingEnabled()
     var draft by remember(saved) { mutableStateOf(saved) }
-    OnSettingsHidden { draft = saved }
+    val savedCustom = saved.scale.takeUnless { it == ProjectionScale.NATIVE }
+    var custom by remember(saved) { mutableStateOf(savedCustom) }
+    OnSettingsHidden {
+        draft = saved
+        custom = savedCustom
+    }
     val layout = saved.defaults()
     val choices = projectionChoices(native, layout)
     SectionLabel("CarPlay projection")
     SettingsGroup {
-        SettingRow(title = "Projection scale", subtitle = "Higher percentages request more pixels. Controls may look smaller. Changes apply on reconnection.")
-        Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProjectionScale.entries.chunked(3).forEach { group ->
-                ChoiceRow(options = group, selected = draft.scale, onSelect = { draft = draft.copy(scale = it) }, available = {
-                    parked &&
-                        choices[draft.copy(scale = it)]?.let { p -> p.reason == null } == true
-                })
-            }
+        ProjectionScalePicker(custom, editable) {
+            custom = it
+            draft = draft.copy(scale = it ?: ProjectionScale.NATIVE)
         }
         SettingRow(title = "Maximum frame rate", subtitle = "Automatic follows the display. The phone chooses the delivered frame rate.")
         ChoiceRow(options = FrameLimit.entries, selected = draft.frameLimit, onSelect = {
             draft = draft.copy(frameLimit = it)
         }, modifier = Modifier.padding(horizontal = 32.dp), available = {
-            parked &&
+            editable &&
                 choices[draft.copy(frameLimit = it)]?.let { p -> p.reason == null } == true
         })
-        CodecControls(draft, choices, parked) { draft = draft.copy(codec = it) }
+        CodecControls(draft, choices, editable) { draft = draft.copy(codec = it) }
         val selection = choices[draft]
-        val status = projectionStatus(choices, draft, parked)
+        val status = projectionStatus(choices, draft, editable)
         SettingRow(title = "Requested video", subtitle = status)
         DisplayActions {
-            ApplyAndRestartButton(enabled = parked && draft != saved && selection != null && selection.reason == null) {
-                if (DrivingState.parked.value) onApply(draft)
+            ApplyAndRestartButton(enabled = editable && draft != saved && selection != null && selection.reason == null) {
+                if (canEditDisplayNow(context)) onApply(draft)
             }
             RowAction("Restore defaults", onClick = {
-                if (DrivingState.parked.value) {
+                if (canEditDisplayNow(context)) {
+                    custom = null
                     draft = layout
                     if (saved != layout) onApply(layout)
                 }
-            }, enabled = parked && (draft != layout || saved != layout))
+            }, enabled = editable && (draft != layout || saved != layout))
         }
     }
 }
@@ -99,20 +100,12 @@ private fun projectionChoices(
 private fun projectionStatus(
     choices: Map<LayoutConfig, Projection>,
     draft: LayoutConfig,
-    parked: Boolean,
+    editable: Boolean,
 ): String {
-    if (!parked) return "Park to change projection settings."
+    if (!editable) return "Park to change projection settings."
     val selected = choices[draft] ?: return "Checking display support…"
-    val unavailable =
-        choices.values
-            .filter { it.reason != null && it.layout.codec == draft.codec }
-            .filter { it.layout.frameLimit == draft.frameLimit || it.layout.scale == draft.scale }
-    val messages =
-        unavailable.groupBy { it.reason }.map { (reason, items) ->
-            val labels = items.joinToString { if (it.layout.frameLimit == draft.frameLimit) it.layout.scale.label else it.layout.frameLimit.label }
-            "$labels unavailable because ${reason.orEmpty().replace('_',' ')}."
-        }
-    return (listOf(selected.description) + messages).joinToString("\n")
+    if (selected.reason != null) return "${draft.scale.label} unavailable with these settings. ${selected.reason.replace('_', ' ')}."
+    return selected.description
 }
 
 @Composable
@@ -141,7 +134,7 @@ internal fun PlaybackControls(onApply: (LayoutConfig) -> Unit) {
 private fun CodecControls(
     draft: LayoutConfig,
     choices: Map<LayoutConfig, Projection>,
-    parked: Boolean,
+    editable: Boolean,
     select: (CodecChoice) -> Unit,
 ) {
     SettingRow(title = "Video codec", subtitle = "The phone chooses the stream. Prefer HEVC can lower Automatic to 30 FPS. H.264 turns off HEVC.")
@@ -150,7 +143,7 @@ private fun CodecControls(
         selected = draft.codec,
         onSelect = select,
         modifier = Modifier.padding(horizontal = 32.dp),
-        available = { parked && choices[draft.copy(codec = it)]?.let { p -> p.reason == null } == true },
+        available = { editable && choices[draft.copy(codec = it)]?.let { p -> p.reason == null } == true },
     )
 }
 

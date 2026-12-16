@@ -11,8 +11,9 @@ import org.junit.Test
 class Display408Test {
     private val panel = DisplayProfile(2400, 960, 59.94f, 160, 200f, 200f)
 
-    @Test fun nineChoicesInGridOrder() {
-        assertEquals(listOf(60, 80, 100, 105, 110, 115, 120, 125, 140), ProjectionScale.entries.map { it.percent })
+    @Test fun sliderStepsPreserveSavedPercentages() {
+        assertEquals((60..140 step 5).toList(), ProjectionScale.entries.map { it.percent })
+        for (invalid in listOf(55, 97, 141)) assertEquals(ProjectionScale.NATIVE, ProjectionScale.fromPercent(invalid))
         ProjectionScale.entries.forEach { assertEquals(it, ProjectionScale.fromPercent(it.percent)) }
     }
 

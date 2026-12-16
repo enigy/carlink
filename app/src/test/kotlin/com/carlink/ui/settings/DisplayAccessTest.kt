@@ -1,0 +1,78 @@
+package com.carlink.ui.settings
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.carlink.car.DrivingState
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], qualifiers = "w1920dp-h960dp-land")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DisplayAccessTest {
+    @get:Rule val compose = createComposeRule()
+
+    // Robolectric replaces the application between tests. Drop stores holding its preferences.
+    @Before
+    @After
+    fun resetStores() {
+        LoadingAppearanceStore.resetForTest()
+        CarPlayLimitStore.resetForTest()
+        DriverProfiles.resetForTest()
+    }
+
+    @Test
+    fun displayControlsFollowActiveLimitAndRecheckBeforeSaving() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val limit = CarPlayLimitStore.get(context)
+        val appearance = AppearanceStore(context)
+        val original = limit.limitWhileDriving
+        try {
+            DrivingState.setParked(false)
+            limit.setLimitWhileDriving(true)
+            compose.setContent {
+                MaterialTheme {
+                    Column {
+                        AppearanceControls(appearance)
+                        ArtworkImport(logo = true)
+                    }
+                }
+            }
+            val maps = compose.onNodeWithText("Always Dark Maps")
+            val logo = compose.onNodeWithText("Import logo")
+            maps.assertIsNotEnabled()
+            logo.assertIsNotEnabled()
+            compose.runOnIdle { limit.setLimitWhileDriving(false) }
+            logo.assertIsEnabled()
+            maps.assertIsEnabled().performClick()
+            compose.runOnIdle {
+                assertEquals(true, AppearanceStore(context).flow.value.darkMaps)
+                limit.setLimitWhileDriving(true)
+                appearance.set(CarPlayAppearance())
+                assertEquals(true, AppearanceStore(context).flow.value.darkMaps)
+            }
+            maps.assertIsNotEnabled()
+            logo.assertIsNotEnabled()
+            compose.runOnIdle { DrivingState.setParked(true) }
+            maps.assertIsEnabled()
+            logo.assertIsEnabled()
+        } finally {
+            limit.setLimitWhileDriving(original)
+            DrivingState.setParked(false)
+        }
+    }
+}

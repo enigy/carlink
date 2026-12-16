@@ -51,6 +51,7 @@ internal fun CallsPane(
 
     Column(modifier = modifier.widthIn(max = PANE_MAX_WIDTH), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PaneHeader(title = SettingsCategory.CALLS.title)
+        ResumeMusicRow()
         PlaybackControls(onApplyPlayback)
         HudSongRow()
         SectionLabel("Call microphone")
@@ -72,6 +73,25 @@ internal fun CallsPane(
             callAudio.setCallBuffer(it)
         }
         CallAudioTests(carlinkManager)
+    }
+}
+
+/** Settings › Media and Calls › Resume music when the phone connects ([MusicStore]). */
+@Composable
+private fun ResumeMusicRow() {
+    val context = LocalContext.current
+    val music = remember { MusicStore.get(context) }
+    val resume by music.resumeOnConnectFlow.collectAsState()
+    SettingsGroup {
+        SwitchRow(
+            title = "Resume music when the phone connects",
+            subtitle = "Press Play for the phone when it connects with its music stopped, as the car's own CarPlay does",
+            checked = resume,
+            onCheckedChange = {
+                logWarn("[UI_ACTION] Resume music on connect -> $it", tag = "UI")
+                music.setResumeOnConnect(it)
+            },
+        )
     }
 }
 
