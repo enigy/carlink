@@ -15,7 +15,7 @@ object TrackChangeHold {
     const val NEAR_START_MS = 3_000L
 
     /** Longest wait for the title before a held length is published under the current title. */
-    const val TITLE_WAIT_MS = 1_500L
+    const val TITLE_WAIT_MS = 1_000L
 
     /** Lengths within this of each other are the same song (some sources refine it by a millisecond). */
     private const val SAME_LENGTH_MS = 1_000L

@@ -117,6 +117,7 @@ class HudPublicationTest {
     @Test
     fun manualRequestChecksParkAndLiveMusicAndReadsBackAndroidTitle() {
         val reports = LinkedBlockingQueue<String>()
+        val skips = LinkedBlockingQueue<String>()
         val manager = MediaSessionManager(context) { if ("reason=manual" in it && " title=" in it) reports.add(it) }
         var parked = false
         var eligible = true
@@ -128,7 +129,9 @@ class HudPublicationTest {
 
                 override fun onStop() = error("unexpected stop")
 
-                override fun onSkipToNext() = error("unexpected next")
+                override fun onSkipToNext() {
+                    skips.add("next")
+                }
 
                 override fun onSkipToPrevious() = error("unexpected previous")
 
@@ -146,10 +149,16 @@ class HudPublicationTest {
                 parked = false
                 manager.updateMetadata(NowPlayingInfo("First", "Artist", "Album", "Music", durationMs = 180000L))
                 manager.updatePlaybackState(true, 32000L)
-                assertFalse(manager.refreshHud())
+                val limited =
+                    com.carlink.ui.settings.CarPlayLimitStore
+                        .get(context)
+                        .limitWhileDriving
+                assertEquals(!limited, manager.refreshHud())
+                if (limited) assertFalse(manager.reconnectHud())
                 parked = true
                 eligible = false
                 assertFalse(manager.refreshHud())
+                assertFalse(manager.reconnectHud())
                 eligible = true
                 assertTrue(manager.refreshHud())
             }
@@ -157,6 +166,28 @@ class HudPublicationTest {
             assertTrue(report, "title=match display=match" in report)
             assertTrue(report, "playing=true" in report)
             assertFalse(report, "First" in report)
+            lateinit var fresh: MediaController
+            instrumentation.runOnMainSync {
+                val old = requireNotNull(MediaSessionManager.getMediaLibrarySession()).platformToken
+                assertTrue(manager.reconnectHud())
+                val next = requireNotNull(MediaSessionManager.getMediaLibrarySession()).platformToken
+                assertFalse(old == next)
+                assertFalse(manager.reconnectHud())
+                fresh = MediaController(context, next)
+            }
+            instrumentation.waitForIdleSync()
+            assertTrue(skips.isEmpty())
+            assertEquals("First", requireNotNull(fresh.metadata).getString(PlatformMetadata.METADATA_KEY_TITLE))
+            assertEquals("First", requireNotNull(fresh.metadata).getString(PlatformMetadata.METADATA_KEY_DISPLAY_TITLE))
+            assertEquals(PlaybackState.STATE_PLAYING, requireNotNull(fresh.playbackState).state)
+            assertTrue(requireNotNull(fresh.playbackState).position >= 32000L)
+            fresh.transportControls.skipToNext()
+            assertEquals("next", skips.poll(3, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                manager.updateMetadata(NowPlayingInfo("Second", "Artist", "Album", "Music", durationMs = 210000L))
+            }
+            instrumentation.waitForIdleSync()
+            assertEquals("Second", requireNotNull(fresh.metadata).getString(PlatformMetadata.METADATA_KEY_TITLE))
             instrumentation.runOnMainSync {
                 manager.setInactive()
                 assertFalse(manager.refreshHud())

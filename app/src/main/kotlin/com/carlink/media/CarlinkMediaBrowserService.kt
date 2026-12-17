@@ -378,6 +378,16 @@ class CarlinkMediaBrowserService : MediaLibraryService() {
 
         @Volatile private var instance: CarlinkMediaBrowserService? = null
 
+        internal fun replaceRegisteredSession(
+            previous: MediaLibrarySession,
+            replacement: MediaLibrarySession,
+        ) {
+            val service = instance ?: return
+            if (!service.isSessionAdded(previous)) return
+            service.addSession(replacement)
+            service.removeSession(previous)
+        }
+
         @Volatile private var currentTitle: String? = null
 
         @Volatile private var currentArtist: String? = null
