@@ -253,7 +253,10 @@ class VideoRenderer(
         }
         if (scan.sawVcl) {
             pictureInputs.incrementAndGet()
-            performance()?.add(Metric.PICTURE)
+            performance()?.let {
+                it.add(Metric.PICTURE)
+                it.trace.picture(SystemClock.uptimeMillis())
+            }
         }
         feed(msg, scan.keyframe, wait)
     }
@@ -508,7 +511,12 @@ class VideoRenderer(
         val wait = picture?.now() ?: PictureGate.NONE
         val real = info.size != 0 && picture?.stale(info.presentationTimeUs, wait) != true
         c.releaseOutputBuffer(idx, real)
-        if (real) frameDrawn(wait)
+        if (real) {
+            // feed() stamps PTS in uptime milliseconds, just before queueInputBuffer.
+            val submitted = SystemClock.uptimeMillis()
+            performance()?.trace?.frame(submitted, submitted - info.presentationTimeUs / 1000)
+            frameDrawn(wait)
+        }
         return real
     }
 

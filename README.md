@@ -368,11 +368,19 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.14** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.15** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.15 Audio and video diagnostics
+
+Saved performance logs include one-second startup samples through the first ten seconds of music delivery. First packet, PCM write attempt and playback start times are relative to streaming start. Negative times indicate activity before streaming was declared. A value of `na` means the event has not been observed. Queue depth estimates the unplayed PCM immediately before writes during playback. The first fill and the 80 ms buffer target are separate measurements. Packet batches group music messages arriving less than 20 ms apart.
+
+Ten-second reports compare incoming compressed pictures with frames submitted to the surface. Codec timing runs from input queueing to output release, including time waiting for the app to drain the decoder. Frames queued before a picture input gap over 250 ms and released after it are reported separately under `acrossGap`. Jitter measures changes between successive frame intervals, excluding gaps over 250 ms. Neither measurement includes physical display latency.
+
+An audio underrun or decoder recovery saves about five seconds of samples on either side, where available. Overlapping windows share samples already logged. These diagnostics contain timing and counts without media payloads and work with Show Performance Data turned off.
 
 ### 4.14 HUD song titles
 
