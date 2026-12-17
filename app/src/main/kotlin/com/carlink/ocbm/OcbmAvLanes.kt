@@ -1,6 +1,7 @@
 // Modifications by jrs04d (Carlink 4.05 contribution)
 package com.carlink.ocbm
 
+import com.carlink.av.AudioStart
 import com.carlink.av.Metric
 import com.carlink.av.Peak
 import com.carlink.av.StreamPerformance
@@ -111,6 +112,8 @@ class OcbmAvLanes(
     @Volatile var longestMusicProcessingMs = 0L
         private set
 
+    @Volatile internal var earlyAudio = AudioStart()
+
     @Volatile internal var performance: StreamPerformance? = null
 
     @Volatile internal var videoNs = 0L
@@ -144,6 +147,8 @@ class OcbmAvLanes(
         mediaNs = started
         mediaArrivals.record(started / 1_000_000)
         val session = performance
+        if (session == null && earlyAudio.packet < 0) earlyAudio.packet = started / 1_000_000
+        session?.trace?.packet(started / 1_000_000, p.size)
         session?.arrival(Peak.MUSIC_GAP, Metric.MUSIC_GAP, started / 1_000_000, 250)
         audioSeam.feedMedia(p)
         val elapsed = (System.nanoTime() - started) / 1_000_000

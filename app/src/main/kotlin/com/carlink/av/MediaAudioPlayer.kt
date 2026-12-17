@@ -116,6 +116,7 @@ class MediaAudioPlayer(
     @Volatile private var pausedForAssistant = false
     private val assistantLock = Any()
 
+    internal var earlyAudio: () -> AudioStart? = { null }
     internal var performance: () -> StreamPerformance? = { null }
     internal val underrunTotal = AtomicLong(0)
     internal var underrunTiming: () -> String? = { null }
@@ -237,6 +238,8 @@ class MediaAudioPlayer(
     }
 
     private fun adoptTrack(next: MediaTrack) {
+        next.earlyAudio = { earlyAudio() }
+        next.performance = { performance() }
         synchronized(assistantLock) {
             if (pausedForAssistant) runCatching { next.setPaused(true) }
             track = next
@@ -662,6 +665,8 @@ private class MediaTrack(
         const val MS_PER_S = 1000L
     }
 
+    var earlyAudio: () -> AudioStart? = { null }
+    var performance: () -> StreamPerformance? = { null }
     private val bytesPerFrame = channels * 2
     private val bytesPerSecond = rate * bytesPerFrame
     private val bufferBytes: Int
@@ -731,6 +736,7 @@ private class MediaTrack(
                 track.pause()
             } else if (started) {
                 track.play()
+                recordPlay()
             }
         }
     }
@@ -771,6 +777,7 @@ private class MediaTrack(
         val now = SystemClock.elapsedRealtime()
         val gap = now - lastWriteAt
         checkStarvation(now, gap, audible)
+        sampleQueue()
         var o = off
         var remaining = len
         while (remaining > 0 && running.get()) {
@@ -794,6 +801,30 @@ private class MediaTrack(
         lastWriteAt = SystemClock.elapsedRealtime()
         if (started && ++writes % UNDERRUN_POLL_EVERY == 0) pollUnderruns(audible && !paused, gap)
         return true
+    }
+
+    private fun recordPlay() {
+        val now = System.nanoTime() / 1_000_000
+        val session = performance()
+        if (session != null) session.trace.play(now) else earlyAudio()?.let { if (it.play < 0) it.play = now }
+    }
+
+    private fun sampleQueue() {
+        val session = performance()
+        if (session == null) {
+            earlyAudio()?.let { if (it.write < 0) it.write = System.nanoTime() / 1_000_000 }
+            return
+        }
+        val playing = started && !paused
+        val queued =
+            if (playing) {
+                runCatching {
+                    queuedAudioMs(writtenBytes / bytesPerFrame, track.playbackHeadPosition, track.bufferCapacityInFrames, rate)
+                }.getOrNull()
+            } else {
+                null
+            }
+        session.trace.write(System.nanoTime() / 1_000_000, queued, playing)
     }
 
     private fun checkStarvation(
@@ -866,7 +897,10 @@ private class MediaTrack(
     /** Called under [playStateLock]. An assistant pause defers play() until its matching resume. */
     private fun finishPrefill(reason: String) {
         recovery.filled(prefilled * 1000 / bytesPerSecond)
-        if (!paused) track.play()
+        if (!paused) {
+            track.play()
+            recordPlay()
+        }
         started = true
         refillDeadline.reset()
         underruns = track.underrunCount

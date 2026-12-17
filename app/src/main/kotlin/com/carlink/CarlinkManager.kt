@@ -4984,6 +4984,7 @@ class CarlinkManager(
             ).also { it.start() }
         lanes.mediaPipe.onShed = { lanes.performance?.add(Metric.MUSIC_QUEUE) }
         if (client === link && state == State.STREAMING) startPerformance(link, lanes)
+        player.earlyAudio = { lanes.earlyAudio }
         player.performance = { lanes.performance }
         player.underrunTiming = { link.musicUnderrunTiming(lanes) }
         mediaPlayer = player
@@ -6170,6 +6171,7 @@ class CarlinkManager(
             session.playbackContext = ::playbackContext
             measuredLanes = lanes
             lanes.performance = session
+            session.trace.inherit(lanes.earlyAudio)
         }
 
     private fun playbackContext(): String =
@@ -6185,6 +6187,7 @@ class CarlinkManager(
             val lanes = measuredLanes ?: return
             measuredLanes = null
             val session = lanes.performance
+            lanes.earlyAudio = com.carlink.av.AudioStart()
             lanes.performance = null
             session?.finish()
         }

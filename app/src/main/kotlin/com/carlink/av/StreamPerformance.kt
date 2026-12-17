@@ -22,6 +22,7 @@ internal class StreamPerformance(
     private var lastQuiet = "No gaps detected"
     private var quietReason = ""
     private val start = clock()
+    val trace = StreamTrace(start)
     private val prefix = "session=${ids.incrementAndGet()} route=${route.replace(' ', '_')}"
     private val monitor = ProjectionMonitor()
     private val rates = RenderRates(start)
@@ -72,6 +73,10 @@ internal class StreamPerformance(
         if (!metric.event) return
         val now = clock()
         if (metric == Metric.VIDEO_ERROR || metric == Metric.AUDIO_ERROR) failures[index].compareAndSet(-1L, now)
+        when (metric) {
+            Metric.UNDERRUN, Metric.VIDEO_RECOVERY, Metric.AUDIO_RECOVERY -> trace.trigger(now)
+            else -> Unit
+        }
         val stamp = lastEvent[index]
         val prior = stamp.get()
         if (prior != Long.MIN_VALUE && now - prior < 2000) return
@@ -111,6 +116,7 @@ internal class StreamPerformance(
     ) {
         if (closed) return
         val now = clock()
+        trace.tick(now) { emit("$prefix $it") }
         val frames = counts[Metric.VIDEO.ordinal].get()
         rates.sample(now, frames)
         // A fresh transport packet on the video lane need not carry a new picture.
@@ -167,6 +173,7 @@ internal class StreamPerformance(
         closed = true
         val now = clock()
         rates.sample(now, counts[Metric.VIDEO.ordinal].get())
+        trace.tick(now) { emit("$prefix $it") }
         report(now, true)
     }
 
@@ -178,15 +185,17 @@ internal class StreamPerformance(
         val duration = now - if (summary) start else lastReport
         val rendered = values[Metric.VIDEO.ordinal] - if (summary) 0 else previous[Metric.VIDEO.ordinal]
         val fps = if (duration > 0) decimal(rendered * 1000.0 / duration) else "na"
+        val pictures = values[Metric.PICTURE.ordinal] - if (summary) 0 else previous[Metric.PICTURE.ordinal]
+        val inputFps = if (duration > 0) decimal(pictures * 1000.0 / duration) else "na"
         val kind = if (summary) "summary durationMs" else "snapshot intervalMs"
         val totals = Metric.entries.filter { direct || it != Metric.USB }.joinToString(" ") { "${it.key}=${values[it.ordinal] - if (summary) 0 else previous[it.ordinal]}" }
         val maxima = Peak.entries.joinToString(" ") { "${it.key}MaxMs=${peaks[it.ordinal].read(summary)}" }
         val ongoing = quietSince?.let { now - it } ?: 0L
         emit(
-            "$prefix $kind=$duration ${format()} fps=$fps ${rates.text()} $totals $maxima longestQuietMs=${maxOf(
+            "$prefix $kind=$duration ${format()} fps=$fps inputFps=$inputFps ${rates.text()} $totals $maxima longestQuietMs=${maxOf(
                 ongoing,
                 longestQuiet,
-            )} ongoingQuietMs=$ongoing totalQuietMs=${totalQuiet + ongoing} ${bridge?.report().orEmpty()}",
+            )} ongoingQuietMs=$ongoing totalQuietMs=${totalQuiet + ongoing} ${bridge?.report().orEmpty()} ${trace.report(summary)}",
         )
         previous = values
         lastReport = now
