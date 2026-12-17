@@ -926,6 +926,33 @@ class MediaSessionManager(
             }
         }
 
+    private var sessionStarted = 0L
+    private var generation = 0
+
+    private fun buildSession(
+        p: UsbAdapterPlayer,
+        id: String,
+    ): MediaLibrarySession =
+        MediaLibrarySession
+            .Builder(context, p, libraryCallback)
+            .setId(id)
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    Intent(context, MainActivity::class.java).apply {
+                        // NEW_TASK is required because PendingIntent.getActivity is
+                        // launched by the system (controller notification, now-playing
+                        // card) outside any existing Activity context — without it
+                        // Android throws AndroidRuntimeException. SINGLE_TOP avoids
+                        // stacking duplicate MainActivity instances when the app is
+                        // already visible.
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            ).build()
+
     /**
      * Create the UsbAdapterPlayer + MediaSession. Called once from
      * CarlinkManager.initialize() on the main thread during plugin attachment.
@@ -950,26 +977,8 @@ class MediaSessionManager(
             // this manager is created by CarlinkManager with an application Context, not by
             // the service itself. The service obtains the live session via the companion
             // accessor [getMediaLibrarySession] when AAOS calls [MediaLibraryService.onGetSession].
-            mediaSession =
-                MediaLibrarySession
-                    .Builder(context, p, libraryCallback)
-                    .setId(SESSION_ID)
-                    .setSessionActivity(
-                        PendingIntent.getActivity(
-                            context,
-                            0,
-                            Intent(context, MainActivity::class.java).apply {
-                                // NEW_TASK is required because PendingIntent.getActivity is
-                                // launched by the system (controller notification, now-playing
-                                // card) outside any existing Activity context — without it
-                                // Android throws AndroidRuntimeException. SINGLE_TOP avoids
-                                // stacking duplicate MainActivity instances when the app is
-                                // already visible.
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            },
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                        ),
-                    ).build()
+            mediaSession = buildSession(p, SESSION_ID)
+            sessionStarted = SystemClock.elapsedRealtime()
             synchronized(instanceLock) { currentInstance = this }
 
             if (BuildConfig.DEBUG) {
@@ -1568,11 +1577,52 @@ class MediaSessionManager(
         hud.checkPublication(scope, session, activePlayer, reason)
     }
 
-    /** Same live focus, call and projection checks as wheel diagnostics, plus the active phone’s driving limit. */
-    internal fun refreshHud(): Boolean {
+    private fun hudAllowed(): Boolean {
         val callback = sharedControlCallback ?: return false
         val limited = CarPlayLimitStore.get(context).limitWhileDriving
-        if (!drivingLimitAllowsEdits(callback.knownParked(), limited) || !callback.countsWheelPress() || currentInstance !== this) return false
+        return drivingLimitAllowsEdits(callback.knownParked(), limited) && callback.countsWheelPress() && currentInstance === this
+    }
+
+    /** Keep the player, its position, artwork, transport callback and audio focus intact. */
+    internal fun reconnectHud(): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        return synchronized(sessionLock) {
+            val old = mediaSession ?: return false
+            val live = player ?: return false
+            val now = SystemClock.elapsedRealtime()
+            val coolingDown = generation > 0 && now - sessionStarted < 3000L
+            if (!hudAllowed() || !live.hasLiveSong() || coolingDown) return false
+            val replacement = createReplacement(live, old) ?: return false
+            mediaSession = replacement
+            generation++
+            val age = now - sessionStarted
+            sessionStarted = now
+            runCatching { old.release() }.onFailure { log("[HUD] old session release failed: ${it.javaClass.simpleName}") }
+            log("[HUD] generation=$generation ageMs=$age old=${System.identityHashCode(old)} new=${System.identityHashCode(replacement)}")
+            checkHud("reconnect")
+            true
+        }
+    }
+
+    private fun createReplacement(
+        live: UsbAdapterPlayer,
+        old: MediaLibrarySession,
+    ): MediaLibrarySession? {
+        var candidate: MediaLibrarySession? = null
+        return runCatching {
+            val next = buildSession(live, "$SESSION_ID-${generation + 1}")
+            candidate = next
+            CarlinkMediaBrowserService.replaceRegisteredSession(old, next)
+            next
+        }.getOrElse { failure ->
+            runCatching { candidate?.release() }
+            log("[HUD] keeping current session: ${failure.javaClass.simpleName}")
+            null
+        }
+    }
+
+    internal fun refreshHud(): Boolean {
+        if (!hudAllowed()) return false
         val requested = runCatching { mediaSession != null && player?.refreshSongInfo() == true }.getOrDefault(false)
         if (requested) WheelRoutingThread.onMain { checkHud("manual") }
         return requested

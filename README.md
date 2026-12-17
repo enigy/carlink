@@ -368,11 +368,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.13** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.14** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.14 HUD song titles
+
+After a skip, Carlink holds early track details for up to one second from the first partial update. It publishes them with the new title as soon as it arrives. At the one-second deadline Carlink suppresses the previous title. A late title can still use the pending details for up to three seconds from the first partial update. A second skip discards them.
+
+If the HUD stops showing titles, try **Settings → Media and Calls → Refresh** while music is playing. If that fails, choose **Reconnect HUD**. This manually replaces the Android media session while keeping the player and CarPlay connection. The truck may briefly switch sources as it reconnects. Carlink can verify what Android publishes, but only the truck can confirm what appears on the HUD.
 
 ### 4.13 Playback and connection diagnostics
 

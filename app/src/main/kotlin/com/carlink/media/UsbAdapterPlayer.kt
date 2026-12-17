@@ -294,6 +294,15 @@ class UsbAdapterPlayer(
         return true
     }
 
+    internal fun hasLiveSong(): Boolean =
+        synchronized(stateLock) {
+            isSessionActive &&
+                isPlaying &&
+                playbackState == Player.STATE_READY &&
+                mediaMetadata.mediaType == MediaMetadata.MEDIA_TYPE_MUSIC &&
+                !mediaMetadata.title.isNullOrBlank()
+        }
+
     override fun getState(): State {
         val snapshot =
             synchronized(stateLock) {

@@ -108,6 +108,7 @@ import com.carlink.media.NowPlayingInfo
 import com.carlink.media.NowPlayingState
 import com.carlink.media.PlayStatus
 import com.carlink.media.TrackChangeHold
+import com.carlink.media.TrackSequence
 import com.carlink.media.TrackWords
 import com.carlink.media.WheelRoutingWatch
 import com.carlink.navigation.LaneActivity
@@ -1573,9 +1574,9 @@ class CarlinkManager(
     /** The phone's last `playbackStatus`, for [logPlayStatusChange]; null until the first record that carries one. */
     private var lastPlayStatus: Int? = null
 
-    /** A new song's length waiting for its title ([songLength]), and the timeout that publishes it anyway. */
-    private var heldLength: Long? = null
-    private var heldLengthJob: Job? = null
+    private val trackSequence = TrackSequence()
+    private var titleDeadline: Job? = null
+    private var skipAtMs: Long? = null
 
     /** `elapsedRealtime()` when a song length last arrived; a title change right after it keeps that length ([TrackChangeHold.lengthLedTitle]). */
     private var lastLengthAtMs: Long = 0L
@@ -1672,8 +1673,9 @@ class CarlinkManager(
         lastIsPlaying = true
         lastPlayStatus = null
         nowPlayingState.value = NowPlayingState.NONE
-        heldLengthJob?.cancel()
-        heldLength = null
+        titleDeadline?.cancel()
+        trackSequence.reset()
+        skipAtMs = null
         lastLengthAtMs = 0L
         synchronized(artworkById) { artworkById.clear() }
         pendingArtworkId = null
@@ -3731,7 +3733,17 @@ class CarlinkManager(
     private fun sendMediaButton(index: Byte) {
         val c = client ?: return
         mediaControlGeneration.incrementAndGet()
-        if (index == Ocbm.MEDIA_BTN_NEXT || index == Ocbm.MEDIA_BTN_PREV) skipAftermath.skipSent(SystemClock.elapsedRealtime())
+        if (index == Ocbm.MEDIA_BTN_NEXT || index == Ocbm.MEDIA_BTN_PREV) {
+            val now = SystemClock.elapsedRealtime()
+            skipAftermath.skipSent(now)
+            scope.launch(Dispatchers.Main.immediate) {
+                if (client !== c) return@launch
+                titleDeadline?.cancel()
+                trackSequence.skip(now)
+                lastLengthAtMs = 0L
+                skipAtMs = now
+            }
+        }
         scope.launch(Dispatchers.IO) { c.sendMediaButton(index) }
     }
 
@@ -5870,6 +5882,7 @@ class CarlinkManager(
     }
 
     private fun attachArtwork(id: Int) {
+        if (pendingArtworkId != id || trackSequence.waiting) return
         val jpeg = synchronized(artworkById) { artworkById[id] } ?: return
         lastAlbumCover = jpeg
         publishMetadata()
@@ -5895,49 +5908,29 @@ class CarlinkManager(
         mediaPlayer?.recovery?.phoneStatus(status)
     }
 
-    /**
-     * The song length to publish for this record ([TrackChangeHold]). A new song's length that arrives
-     * ahead of its title is held and the current length kept, so the car never gets the old title with
-     * the new length; the title then takes the held length instead of a cleared one. If no title comes
-     * within [TrackChangeHold.TITLE_WAIT_MS], the length is published under the current title.
-     */
-    private fun songLength(
-        titleChanged: Boolean,
-        reported: Long?,
-        elapsed: Long?,
-        current: Long,
-    ): Long {
+    private fun acceptTrackDelta(record: JSONObject) {
         val now = SystemClock.elapsedRealtime()
-        if (reported != null && reported > 0) lastLengthAtMs = now
-        if (titleChanged) {
-            heldLengthJob?.cancel()
-            val held = heldLength
-            heldLength = null
-            if (held != null && reported == null) logInfo("[MEDIA] title arrived after its length; both sent together", tag = Logger.Tags.MEDIA_SESSION)
-            // A length that came in its own record just before the title is this song's, not the last's.
-            val ledBy = if (TrackChangeHold.lengthLedTitle(lastLengthAtMs, now)) current else lastDuration
-            return reported ?: held ?: ledBy
-        }
-        if (!TrackChangeHold.startsHold(reported, current, elapsed)) return reported ?: lastDuration
-        if (heldLength == null) {
-            logInfo("[MEDIA] new song length ${reported}ms arrived before its title; holding it", tag = Logger.Tags.MEDIA_SESSION)
-            heldLengthJob =
+        val wasWaiting = trackSequence.waiting
+        val ready = trackSequence.accept(record, lastMediaSongName, lastDuration, now)
+        if (ready != null) {
+            titleDeadline?.cancel()
+            applyTrack(ready)
+        } else if (!wasWaiting) {
+            logInfo("[HUD] holding partial track data for up to ${TrackChangeHold.TITLE_WAIT_MS} ms", tag = Logger.Tags.MEDIA_SESSION)
+            titleDeadline =
                 scope.launch {
                     delay(TrackChangeHold.TITLE_WAIT_MS)
-                    releaseHeldLength()
+                    val latest = trackSequence.flush()
+                    if (latest == null) {
+                        logInfo("[HUD] title deadline reached; previous title suppressed", tag = Logger.Tags.MEDIA_SESSION)
+                        return@launch
+                    }
+                    logInfo("[HUD] title deadline reached", tag = Logger.Tags.MEDIA_SESSION)
+                    skipAtMs = null
+                    applyTrack(latest)
+                    pushPlaybackState()
                 }
         }
-        heldLength = reported
-        return current
-    }
-
-    /** No title came for a held length: publish it under the current title. Main thread. */
-    private fun releaseHeldLength() {
-        val held = heldLength ?: return
-        heldLength = null
-        lastDuration = held
-        logInfo("[MEDIA] no new title within ${TrackChangeHold.TITLE_WAIT_MS}ms; length ${held}ms sent under the current title", tag = Logger.Tags.MEDIA_SESSION)
-        publishMetadata()
     }
 
     /**
@@ -5982,25 +5975,7 @@ class CarlinkManager(
      * field names changed.
      */
     private fun processNowPlaying(obj: JSONObject) {
-        val newSongName = obj.optString("title").takeIf { it.isNotEmpty() }
         logFrameWords(obj)
-
-        val previousDuration = lastDuration
-        val titleChanged = newSongName != null && newSongName != lastMediaSongName
-        if (titleChanged) clearTrackForNewTitle()
-
-        newSongName?.let { lastMediaSongName = it }
-        val textChanged = mergeTextFields(obj) or mergeTrackFields(obj)
-        val albumCover = mergeArtwork(obj)
-        val elapsed = if (obj.has("elapsedMs")) obj.optLong("elapsedMs") else null
-        val duration =
-            songLength(
-                titleChanged = titleChanged,
-                reported = if (obj.has("durationMs")) obj.optLong("durationMs") else null,
-                elapsed = elapsed,
-                current = previousDuration,
-            )
-        val position = elapsed ?: lastPosition
         // playbackStatus: 0 stop, 1 play, 2 pause, 3/4 seek. 0 is the clear-snapshot signal. A seek is
         // not a pause ([PlayStatus]): treating it as one had the session reporting PAUSED for 17-24 s of
         // audible music after each track change (10-23), and AAOS routes the steering-wheel keys to
@@ -6010,14 +5985,35 @@ class CarlinkManager(
         logPlayStatusChange(playStatus)
         val pressedPlay = connectPlayFor(playStatus)
 
-        lastDuration = duration
-        lastPosition = position
-        if (elapsed != null) lastPositionAtMs = SystemClock.elapsedRealtime()
         lastIsPlaying = isPlaying || pressedPlay
-
-        publishIfChanged(titleChanged || textChanged || albumCover != null, duration, previousDuration)
+        acceptTrackDelta(obj)
         pushPlaybackState()
         markStreamingIfFirstMedia()
+    }
+
+    private fun applyTrack(obj: JSONObject) {
+        val now = SystemClock.elapsedRealtime()
+        val newSongName = obj.optString("title").takeIf { it.isNotEmpty() }
+        val previousDuration = lastDuration
+        val titleChanged = newSongName != null && newSongName != lastMediaSongName
+        if (titleChanged) {
+            clearTrackForNewTitle()
+            if (TrackChangeHold.lengthLedTitle(lastLengthAtMs, now)) lastDuration = previousDuration
+            skipAtMs?.let { logInfo("[HUD] new title after skip elapsedMs=${now - it}", tag = Logger.Tags.MEDIA_SESSION) }
+            skipAtMs = null
+        }
+        newSongName?.let { lastMediaSongName = it }
+        val textChanged = mergeTextFields(obj) or mergeTrackFields(obj)
+        val albumCover = mergeArtwork(obj)
+        if (obj.has("durationMs")) {
+            lastDuration = obj.optLong("durationMs")
+            if (lastDuration > 0) lastLengthAtMs = now
+        }
+        if (obj.has("elapsedMs")) {
+            lastPosition = obj.optLong("elapsedMs")
+            lastPositionAtMs = now
+        }
+        publishIfChanged(titleChanged || textChanged || albumCover != null, lastDuration, previousDuration)
     }
 
     /**
@@ -6040,6 +6036,7 @@ class CarlinkManager(
      * sends only the ones that changed, the new album just before the title.
      */
     private fun clearTrackForNewTitle() {
+        pendingArtworkId = null
         lastAlbumCover = null
         lastDuration = 0L
         lastPosition = 0L

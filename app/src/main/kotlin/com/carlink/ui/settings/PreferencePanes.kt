@@ -102,6 +102,7 @@ private fun ResumeMusicRow() {
 
 @Composable
 internal fun HudSongRow(editable: Boolean) {
+    var reconnectStatus by remember(editable) { mutableStateOf<String?>(null) }
     var status by remember(editable) { mutableStateOf("Resend the current song title to Android if the HUD stops updating.") }
     SettingsGroup {
         SettingRow(title = "HUD song info", subtitle = if (editable) status else "Park to refresh song information.", icon = Icons.Default.Refresh) {
@@ -109,11 +110,30 @@ internal fun HudSongRow(editable: Boolean) {
                 label = "Refresh",
                 enabled = editable,
                 onClick = {
+                    reconnectStatus = null
                     status =
                         if (MediaSessionManager.instance()?.refreshHud() == true) {
                             "Refresh requested. Try a steering-wheel skip and check the HUD."
                         } else {
                             "End any call and play music through CarPlay before refreshing."
+                        }
+                },
+            )
+        }
+        GroupDivider()
+        SettingRow(
+            title = "HUD connection",
+            subtitle = reconnectStatus ?: "If Refresh did not help, replace the Android media session. The truck may briefly switch audio sources.",
+        ) {
+            RowAction(
+                label = "Reconnect HUD",
+                enabled = editable,
+                onClick = {
+                    reconnectStatus =
+                        if (MediaSessionManager.instance()?.reconnectHud() == true) {
+                            "New media session created. Skip a song and check the HUD."
+                        } else {
+                            "Could not reconnect. Play music outside a call and wait a few seconds before retrying."
                         }
                 },
             )

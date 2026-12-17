@@ -142,9 +142,12 @@ class DisplayAccessTest {
             val refresh = compose.onNodeWithText("Refresh")
             val option = compose.onNodeWithText(target.label)
             val apply = compose.onNodeWithText("Apply and restart CarPlay")
+            val reconnect = compose.onNodeWithText("Reconnect HUD")
+            reconnect.assertIsNotEnabled()
             refresh.assertIsNotEnabled()
             option.assertIsNotEnabled()
             compose.runOnIdle { limit.setLimitWhileDriving(false) }
+            reconnect.assertIsEnabled()
             refresh.assertIsEnabled()
             option.assertIsEnabled().performClick()
             apply.assertIsEnabled()
