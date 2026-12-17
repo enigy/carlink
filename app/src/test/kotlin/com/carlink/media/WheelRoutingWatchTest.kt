@@ -18,7 +18,7 @@ class WheelRoutingWatchTest {
     private val due = mutableListOf<Pair<Long, () -> Unit>>()
     private val host = FakeHost()
     private val verdicts = mutableListOf<Boolean>()
-    private val watch = WheelRoutingWatch(WINDOW_MS, { now }, { delayMs, action -> due += (now + delayMs) to action }, host) { verdicts.add(it) }
+    private val watch = WheelRoutingWatch(WINDOW_MS, { now }, { delayMs, action -> due += (now + delayMs) to action }, host) { routed, _ -> verdicts.add(routed) }
 
     @Test
     fun `publication checks run once for each counted press after pairing`() {

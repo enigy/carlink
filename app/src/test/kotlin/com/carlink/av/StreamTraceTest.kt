@@ -76,6 +76,19 @@ class StreamTraceTest {
         assertTrue("codecMaxMs=402" in summary)
     }
 
+    @Test fun videoDelayAndLowQueueShareTheSameIncidentSample() {
+        val trace = StreamTrace(0)
+        val rows = mutableListOf<String>()
+        trace.write(10, 0, true)
+        trace.videoDelay(150)
+        trace.trigger(900)
+        trace.tick(1000, rows::add)
+        assertTrue("queuedMinMs=0" in rows.single())
+        assertTrue("slowVideoMaxMs=150" in rows.single())
+        assertTrue("slowVideoSamples=1" in trace.report(false))
+        assertTrue("slowVideoSamples=0" in trace.report(false))
+    }
+
     @Test fun rollingContextIncludesStartupAndRecovery() {
         for (metric in listOf(Metric.UNDERRUN, Metric.AUDIO_RECOVERY, Metric.VIDEO_RECOVERY)) {
             val rows = mutableListOf<String>()

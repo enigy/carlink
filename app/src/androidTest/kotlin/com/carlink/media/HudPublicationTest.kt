@@ -82,6 +82,8 @@ class HudPublicationTest {
             instrumentation.waitForIdleSync()
             assertEquals("First", requireNotNull(controller.metadata).getString(PlatformMetadata.METADATA_KEY_TITLE))
             val id = requireNotNull(controller.metadata).getString(PlatformMetadata.METADATA_KEY_MEDIA_ID)
+            // With no more phone ticks the player keeps advancing. A refresh must not rewind it.
+            Thread.sleep(1200)
             repeat(10) {
                 updates.clear()
                 instrumentation.runOnMainSync { assertTrue(player.refreshSongInfo()) }
@@ -89,7 +91,7 @@ class HudPublicationTest {
                 assertEquals(id, requireNotNull(controller.metadata).getString(PlatformMetadata.METADATA_KEY_MEDIA_ID))
                 assertEquals("First", requireNotNull(controller.metadata).getString(PlatformMetadata.METADATA_KEY_DISPLAY_TITLE))
                 assertEquals(PlaybackState.STATE_PLAYING, requireNotNull(controller.playbackState).state)
-                assertTrue(requireNotNull(controller.playbackState).position >= 32000L)
+                assertTrue(requireNotNull(controller.playbackState).position >= 33000L)
             }
             instrumentation.runOnMainSync {
                 player.updateMediaMetadata(
@@ -154,11 +156,11 @@ class HudPublicationTest {
                         .get(context)
                         .limitWhileDriving
                 assertEquals(!limited, manager.refreshHud())
-                if (limited) assertFalse(manager.reconnectHud())
+                if (limited) assertFalse(manager.verifyHud())
                 parked = true
                 eligible = false
                 assertFalse(manager.refreshHud())
-                assertFalse(manager.reconnectHud())
+                assertFalse(manager.verifyHud())
                 eligible = true
                 assertTrue(manager.refreshHud())
             }
@@ -169,11 +171,12 @@ class HudPublicationTest {
             lateinit var fresh: MediaController
             instrumentation.runOnMainSync {
                 val old = requireNotNull(MediaSessionManager.getMediaLibrarySession()).platformToken
-                assertTrue(manager.reconnectHud())
+                assertTrue(manager.verifyHud())
                 val next = requireNotNull(MediaSessionManager.getMediaLibrarySession()).platformToken
-                assertFalse(old == next)
-                assertFalse(manager.reconnectHud())
-                fresh = MediaController(context, next)
+                assertEquals(old, next)
+                assertTrue(manager.refreshHud())
+                assertEquals(old, requireNotNull(MediaSessionManager.getMediaLibrarySession()).platformToken)
+                fresh = MediaController(context, old)
             }
             instrumentation.waitForIdleSync()
             assertTrue(skips.isEmpty())

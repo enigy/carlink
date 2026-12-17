@@ -368,11 +368,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.15** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.16** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.16 HUD routing and music resume
+
+In **Settings → Media and Calls**, **Refresh** resends the current song and **Check HUD** checks routing without replacing the Android media session. Play music, tap Check HUD, then skip a track with the steering wheel. The panel reports whether GM’s HUD service is attached and whether it routed the skip. A raw key can change tracks even when the HUD does not receive a title. If needed, while parked, reselect Carlink in the truck’s audio sources and try another skip. Confirm the title on the HUD itself.
+
+The default 80 ms music setting uses the initial fill target again after a PCM gap longer than one second. For AAC-LC, the music consumer first waits for 400 ms of queued packets or a 420 ms timeout, whichever comes first. The track then requests up to 150 ms once, limited by track capacity and the existing refill deadline. Other buffer choices are unchanged. Timing logs now include slow video dispatches alongside audio queue samples.
 
 ### 4.15 Audio and video diagnostics
 
@@ -386,7 +392,7 @@ An audio underrun or decoder recovery saves about five seconds of samples on eit
 
 After a skip, Carlink holds early track details for up to one second from the first partial update. It publishes them with the new title as soon as it arrives. At the one-second deadline Carlink suppresses the previous title. A late title can still use the pending details for up to three seconds from the first partial update. A second skip discards them.
 
-If the HUD stops showing titles, try **Settings → Media and Calls → Refresh** while music is playing. If that fails, choose **Reconnect HUD**. This manually replaces the Android media session while keeping the player and CarPlay connection. The truck may briefly switch sources as it reconnects. Carlink can verify what Android publishes, but only the truck can confirm what appears on the HUD.
+Versions 4.14 and 4.15 included Reconnect HUD. Version 4.16 removes session replacement because the GM HUD service could remain bound to the old session or fail to attach to the new one.
 
 ### 4.13 Playback and connection diagnostics
 
@@ -406,7 +412,7 @@ The per-phone driving limit moved to **Vehicle** and also controls music buffer 
 
 ### 4.10 Music startup and projection scaling
 
-With the default 80 ms setting, Carlink briefly queues wireless AAC music before starting the track. The first fill targets 150 ms, subject to track capacity and a timeout. Later fills use 80 ms. Performance logs group underruns by the phone’s reported state when detected (awaiting status, paused or stopped, playing).
+With the default 80 ms setting, Carlink briefly queues wireless AAC music before starting the track. The first fill targets 150 ms, subject to track capacity and a timeout. Short-gap refills use 80 ms. Performance logs group underruns by the phone’s reported state when detected (awaiting status, paused or stopped, playing).
 
 **Resume music** is now at the top of **Media and Calls**. Under **Display → CarPlay projection**, choose **Native** or **Other** for a slider with 5% steps. Projection, appearance and artwork controls follow the active phone’s **Limit features while driving** setting.
 

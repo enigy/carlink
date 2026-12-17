@@ -48,6 +48,10 @@ internal class StreamPerformance(
         if (gap >= threshold) add(metric, detail = "gapMs=$gap")
     }
 
+    fun musicTiming(detail: String) {
+        if (!closed) emit("$prefix $detail")
+    }
+
     private var previous = LongArray(counts.size)
     private var priorPictures = 0L
     private var lastReport = start

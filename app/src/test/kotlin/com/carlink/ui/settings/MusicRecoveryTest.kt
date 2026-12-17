@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicRecoveryTest {
+    @Test fun queueOnlyForDefaultStartupOrLongResume() {
+        for (mode in MusicBuffer.entries) {
+            assertEquals(mode == MusicBuffer.DEFAULT, MusicStartup.shouldQueue(mode, true, false))
+            assertEquals(mode == MusicBuffer.DEFAULT, MusicStartup.shouldQueue(mode, false, true))
+            assertFalse(MusicStartup.shouldQueue(mode, false, false))
+        }
+    }
+
     @Test fun aacStartupStopsOnEnoughSamplesOrTimeout() {
         assertTrue(MusicStartup.waitForBurst(48000, 18, 419))
         assertFalse(MusicStartup.waitForBurst(48000, 19, 101))
@@ -27,6 +35,22 @@ class MusicRecoveryTest {
             recovery.filled(85)
             assertEquals(107, recovery.firstFillMs)
             assertEquals(85, recovery.appliedMs)
+        }
+    }
+
+    @Test fun resumeBorrowsCapacityOnceWithoutChangingSteadyTarget() {
+        for (mode in MusicBuffer.entries) {
+            val recovery = MusicRecovery(mode)
+            recovery.filled(128)
+            val steady = mode.milliseconds
+            recovery.refill(afterPause = true)
+            assertEquals(if (mode == MusicBuffer.DEFAULT) 150 else steady, recovery.fillTargetMs)
+            assertEquals(steady, recovery.targetMs)
+            recovery.filled(128)
+            assertEquals(steady, recovery.fillTargetMs)
+            recovery.refill()
+            assertEquals(steady, recovery.fillTargetMs)
+            assertEquals(2L, recovery.refills)
         }
     }
 

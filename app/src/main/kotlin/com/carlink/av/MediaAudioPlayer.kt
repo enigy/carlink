@@ -101,6 +101,7 @@ class MediaAudioPlayer(
     val recovery = MusicRecovery(musicBuffer)
     private val log = ProbeLog.sub("media")
     private var startupPipe: SeamPipe? = null
+    private var firstPacket = true
     private val running = AtomicBoolean(false)
 
     @Volatile private var track: MediaTrack? = null
@@ -304,6 +305,7 @@ class MediaAudioPlayer(
         val hdr = ByteArray(VoiceTag.LEN)
         val pipe = ins as? SeamPipe
         startupPipe = pipe
+        firstPacket = true
         if (pipe != null) pipe.beforeReadWait = { if (pipe.isClosed) null else serviceRefill() }
         try {
             while (running.get()) {
@@ -369,15 +371,23 @@ class MediaAudioPlayer(
     }
 
     // Only the music consumer waits. The adapter reader can keep queuing AAC, voice and video.
-    private fun awaitStartupBurst(rate: Int) {
+    private fun awaitStartupBurst(
+        trk: MediaTrack,
+        now: Long,
+    ) {
+        val queue = MusicStartup.shouldQueue(recovery.mode, firstPacket, trk.gapSinceLastWrite(now) && !pausedForAssistant)
+        firstPacket = false
+        if (!queue) return
+        val rate = trk.rate
         val pipe = startupPipe ?: return
-        startupPipe = null
-        if (AudioDecoders.pathFor(codec) != AudioDecoders.Path.AAC_LC || recovery.fillTargetMs == recovery.targetMs) return
+        if (AudioDecoders.pathFor(codec) != AudioDecoders.Path.AAC_LC) return
         val start = SystemClock.elapsedRealtime()
         while (running.get() && !pipe.isClosed && MusicStartup.waitForBurst(rate, pipe.queuedMessages, SystemClock.elapsedRealtime() - start)) {
             SystemClock.sleep(5)
         }
-        log.i("startup waitMs=${SystemClock.elapsedRealtime() - start} queuedAac=${pipe.queuedMessages}")
+        val waited = SystemClock.elapsedRealtime() - start
+        log.i("startup waitMs=$waited queuedAac=${pipe.queuedMessages}")
+        performance()?.musicTiming("musicBurst waitMs=$waited queuedAac=${pipe.queuedMessages}")
     }
 
     /**
@@ -398,7 +408,7 @@ class MediaAudioPlayer(
         // A connected, stopped phone can send sparse digital silence before its first song.
         // Keep quiet intros, including samples below the focus threshold.
         if (recovery.firstFillMs == 0 && !audible && (off until off + len).all { pcm[it] == 0.toByte() }) return
-        if (startupPipe != null) awaitStartupBurst(trk.rate)
+        awaitStartupBurst(trk, now)
         if (!running.get()) return
         focus.onDecoded(audible)
         if (trk.gapSinceLastWrite(now) && ramp.start(now)) log.i("resume ramp triggered by the first media frame after a ${now - trk.lastWriteAt} ms gap")
@@ -640,7 +650,7 @@ private class MediaFocus(
  * pre-filled, then started; blocking writes after that; underruns counted; dead objects reported.
  */
 @Suppress("TooManyFunctions") // Keep track lifecycle, pause coordination and refill work on the same owner.
-private class MediaTrack(
+internal class MediaTrack(
     val rate: Int,
     val channels: Int,
     attrs: AudioAttributes,
@@ -909,7 +919,7 @@ private class MediaTrack(
 
     /** A starvation refill has a deadline once its first fresh PCM is queued. The extended startup fill uses the same bound. */
     private fun reprime(gapMs: Long) {
-        recovery.refill()
+        recovery.refill(afterPause = gapMs > REPRIME_GAP_MS)
         synchronized(playStateLock) {
             if (closed) return
             runCatching { track.pause() }
@@ -917,6 +927,8 @@ private class MediaTrack(
             prefilled = 0
             refillDeadline.arm()
         }
+        val capacityMs = bufferBytes * 1000 / bytesPerSecond
+        performance()?.musicTiming("resume gapMs=$gapMs fillTargetMs=${recovery.fillTargetMs} capacityMs=$capacityMs")
         log.i("stream resumed after a $gapMs ms gap — re-arming pre-fill")
     }
 

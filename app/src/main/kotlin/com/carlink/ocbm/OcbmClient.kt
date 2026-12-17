@@ -455,7 +455,10 @@ class OcbmClient(
                 } finally {
                     val ended = System.nanoTime()
                     if (ended - began >= SLOW_DISPATCH_NS) {
-                        lanes?.performance?.add(Metric.DISPATCH, detail = "channel=${f.channel} elapsedMs=${(ended - began) / NANOS_PER_MS}")
+                        val elapsed = (ended - began) / NANOS_PER_MS
+                        val perf = lanes?.performance
+                        if (f.channel == Ocbm.CH_VIDEO) perf?.trace?.videoDelay(elapsed)
+                        perf?.add(Metric.DISPATCH, detail = "channel=${f.channel} elapsedMs=$elapsed")
                         slowDispatch = SlowDispatch(f.channel, ended, ended - began)
                     }
                     dispatchSinceNs = 0L
