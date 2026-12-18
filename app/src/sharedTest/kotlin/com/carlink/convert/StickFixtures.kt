@@ -361,3 +361,16 @@ internal object Reports {
         self-test: FAILED
         """.trimIndent()
 }
+
+internal val flashRefusal =
+    """
+    OCBM install: REFUSED
+    installer: 3.0.0 ocbm 3ec9858
+
+    Not enough flash: 1528 KB free and about 2068 KB more after making room,
+    but OCBM needs 3280 KB plus 384 KB spare.
+
+    Nothing on the adapter was changed.
+
+    --- log
+    """.trimIndent()

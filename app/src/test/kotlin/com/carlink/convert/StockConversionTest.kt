@@ -1,51 +1,47 @@
 package com.carlink.convert
 
 import com.carlink.ocbm.FakeTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import me.jahnen.libaums.core.fs.FileSystem
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.random.Random
 
 /** Converting a stock adapter, against a fake adapter and sticks in memory: what is offered, what goes on the stick, and each way it ends. */
 @RunWith(RobolectricTestRunner::class)
-class StockConversionTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val images = FakeImages(Random(11).nextBytes(120_000))
-    private val usb = FakeUsb()
-    private val timing = StockConversion.Timing(readMs = 400, heartbeatMs = 50, deadlineMs = 700, searchMs = 200, pollMs = 20, openDelayMs = 30, stockMs = 300)
-    private val conversion = StockConversion(images, conversionOn = true, scope = scope, usb = usb, timing = timing, benchStick = false)
-    private val adapter = FakeTransport()
-
-    // The sticks on USB by device name, and the bridge sessions the manager opened for them.
-    private val sticks = ConcurrentHashMap<String, MemoryStick>()
-    private val bridges = ConcurrentHashMap<String, FakeStickTransport>()
-
-    init {
-        usb.onOpen = ::openForTest
-    }
-
-    @After
-    fun tearDown() {
-        conversion.reset()
-        scope.cancel()
+internal class StockConversionTest : ConversionHarness() {
+    @Test
+    fun flashFallbackRequiresFreshReportAndMatchingStickAndImage() {
+        val bytes = requireNotNull(images.image)
+        val pin = requireNotNull(InstallerImage.PINNED).copy(sizeBytes = bytes.size.toLong(), sha256 = InstallerImage.sha256Hex(bytes))
+        val attempt = FlashFallback.Attempt(pin)
+        val fs = fat32(MemoryStick.superfloppy(64))
+        val other = fat32(MemoryStick.superfloppy(64))
+        for (volume in listOf(fs, other)) {
+            put(volume, StickFiles.RESULT, flashRefusal.toByteArray())
+            put(volume, StickFiles.IMAGE + ".refused", bytes)
+        }
+        attempt.begin(fs)
+        val report = StickFiles.readReport(fs)
+        assertEquals(null, attempt.check(fs, report))
+        for (volume in listOf(fs, other)) {
+            requireNotNull(volume.rootDirectory.search(StickFiles.RESULT)).delete()
+            put(volume, StickFiles.RESULT, (flashRefusal + "fresh").toByteArray())
+        }
+        assertEquals(null, attempt.check(other, report))
+        assertEquals(68, attempt.check(fs, report))
+        for (flag in listOf("OCBM_RESTORE", StickFiles.RETRY, StickFiles.IMAGE)) {
+            put(fs, flag, byteArrayOf(1))
+            assertEquals(null, attempt.check(fs, report))
+            requireNotNull(fs.rootDirectory.search(flag)).delete()
+        }
+        val name = StickFiles.IMAGE + ".refused"
+        requireNotNull(fs.rootDirectory.search(name)).delete()
+        put(fs, name, ByteArray(bytes.size))
+        assertEquals(null, attempt.check(fs, report))
     }
 
     @Test
@@ -357,7 +353,7 @@ class StockConversionTest {
         plugStick(MemoryStick(16_384), STICK)
         val problem = awaitPhase<ConversionPhase.StickProblem>(timeoutMs = 5_000)
         assertEquals("The stick isn't FAT32", problem.title)
-        assertTrue(problem.body, problem.body.contains("Format it as FAT32 on a computer"))
+        assertTrue(problem.body, problem.body.contains("Back up the drive") && problem.body.contains("FAT32 partition"))
         assertFalse("the same stick is not read again", conversion.wantsStick(0x1d6b, 0xa4a5, STICK))
         plugStick(MemoryStick.superfloppy(64), AGAIN)
         awaitPhase<ConversionPhase.ReplugAdapter>(timeoutMs = 10_000)
@@ -489,200 +485,5 @@ class StockConversionTest {
         assertEquals(before + 1, usb.searches.get())
         assertFalse(conversion.wantsStick(0x1d6b, 0xa4a5, STICK))
         assertTrue("its stick out, it is offered again", conversion.claim("1314:1520"))
-    }
-
-    private fun attach() {
-        assertTrue(conversion.claim("1314:1520"))
-        conversion.attach(adapter, "1314:1520")
-        assertEquals(ConversionPhase.Reading("1314:1520"), conversion.phase.value)
-    }
-
-    private fun attachAndAnswer(version: String = "2025.10.15.1127CAY") {
-        attach()
-        adapter.feed(frame(0xCC, version + "\u0000"))
-        adapter.feed(frame(0x19, """{"uuid":"651e","productType":"A15W"}"""))
-    }
-
-    private fun toWaitingForStick() {
-        attachAndAnswer()
-        awaitPhase<ConversionPhase.Offered>()
-        conversion.convert()
-        awaitPhase<ConversionPhase.WaitingForStick>()
-    }
-
-    /** Through the write and the replug: the adapter is away installing. Returns the stick it took. */
-    private fun toInstalling(): MemoryStick {
-        toWaitingForStick()
-        adapter.killLink()
-        val stick = MemoryStick.superfloppy(64)
-        plugStick(stick, STICK)
-        awaitPhase<ConversionPhase.ReplugAdapter>(timeoutMs = 10_000)
-        usb.devices.remove(STICK)
-        awaitPhase<ConversionPhase.AdapterUnplugged>()
-        seenGone()
-        usb.devices[ADAPTER] = 0x1314 to 0x1520 // plugged back in
-        awaitPhase<ConversionPhase.InstallingFromStick>()
-        usb.devices.remove(ADAPTER)
-        return stick
-    }
-
-    /** The stick shows up on USB as [name], with its attach broadcast: the conversion takes it and the manager opens it. */
-    private fun plugStick(
-        stick: MemoryStick,
-        name: String,
-    ) {
-        sticks[name] = stick
-        // Asked before the stick is on USB: once it is, the conversion's own look-out (every pollMs) may take it
-        // ahead of the broadcast, and the question would race it. Either way it is taken once.
-        assertTrue("wanted: $name in ${conversion.phase.value}", conversion.wantsStick(0x1d6b, 0xa4a5, name))
-        usb.devices[name] = ADAPTER_STICK
-        conversion.stickAttached(0x1d6b, 0xa4a5, name)
-    }
-
-    /** The manager's side of [ConversionUsb.openStick]: the stick's bridge session, handed back. */
-    private fun openForTest(name: String) {
-        val bridge = sticks[name]?.let(::FakeStickTransport)
-        bridge?.let { bridges[name] = it }
-        conversion.stickOpened(bridge)
-    }
-
-    /** True once nothing more is written to [t]: its heartbeat stopped, so the link was let go. */
-    private fun quietAfter(t: FakeTransport): Boolean {
-        Thread.sleep(150) // the close runs on another thread
-        t.written.clear()
-        Thread.sleep(250) // five heartbeats' time
-        return t.written.isEmpty()
-    }
-
-    /** Off USB until the look-out has looked twice more: the second look began after now, so it saw the adapter gone. */
-    private fun seenGone() {
-        val looks = usb.adapterLooks.get()
-        waitUntil(PHASE_WAIT_MS) { usb.adapterLooks.get() >= looks + 2 }
-    }
-
-    private inline fun <reified T : ConversionPhase> awaitPhase(
-        timeoutMs: Long = PHASE_WAIT_MS,
-        crossinline where: (T) -> Boolean = { true },
-    ): T {
-        waitUntil(timeoutMs) { (conversion.phase.value as? T)?.let(where) == true }
-        return conversion.phase.value as T
-    }
-
-    private fun waitUntil(
-        timeoutMs: Long,
-        done: () -> Boolean,
-    ) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!done()) {
-            if (System.currentTimeMillis() > deadline) fail("timed out; phase ${conversion.phase.value}")
-            Thread.sleep(10)
-        }
-    }
-
-    /** Everything written so far (after [waitMs] more), parsed back into frames as the adapter would. */
-    private fun writtenFrames(waitMs: Long): List<Pair<Int, ByteArray>> {
-        Thread.sleep(waitMs)
-        val out = mutableListOf<Pair<Int, ByteArray>>()
-        val parser = StockFrames({ type, payload -> out += type to payload }, maxPayload = Int.MAX_VALUE)
-        while (true) parser.push(adapter.written.poll() ?: break)
-        return out
-    }
-
-    private fun frame(
-        type: Int,
-        payload: String,
-    ): ByteArray {
-        val body = payload.toByteArray(Charsets.US_ASCII)
-        val head =
-            ByteBuffer
-                .allocate(16)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(0x55AA55AA)
-                .putInt(body.size)
-                .putInt(type)
-                .putInt(type.inv())
-                .array()
-        return head + body
-    }
-
-    private fun fat32(stick: MemoryStick): FileSystem = (StickVolume.open(stick) as StickVolume.Fat32).fs
-
-    private fun names(fs: FileSystem): List<String> = fs.rootDirectory.listFiles().map { it.name }
-
-    private fun read(
-        fs: FileSystem,
-        name: String,
-    ): ByteArray {
-        val file = fs.rootDirectory.search(name)
-        assertNotNull("$name is on the stick", file)
-        val out = ByteArray(file!!.length.toInt())
-        file.read(0, ByteBuffer.wrap(out))
-        return out
-    }
-
-    private fun put(
-        fs: FileSystem,
-        name: String,
-        bytes: ByteArray,
-    ) {
-        val file = fs.rootDirectory.createFile(name)
-        file.write(0, ByteBuffer.wrap(bytes))
-        file.close()
-    }
-
-    private class FakeImages(
-        @Volatile var image: ByteArray?,
-    ) : ImageSupplier {
-        @Volatile var broken = false
-
-        override val benchFolder: String = "/bench/ocbm"
-
-        override fun available(): Boolean = image != null
-
-        override fun obtain(progress: (done: Long, total: Long) -> Unit): Result<ByteArray> {
-            val bytes = image
-            if (broken || bytes == null) return Result.failure(IOException("The installer's SHA-256 does not match. Nothing was written."))
-            progress(bytes.size.toLong(), bytes.size.toLong())
-            return Result.success(bytes)
-        }
-    }
-
-    /** USB as the manager sees it: device names and their ids, and the searches asked of it. */
-    private class FakeUsb : ConversionUsb {
-        val devices = ConcurrentHashMap<String, Pair<Int, Int>>()
-        val searches = AtomicInteger()
-        val opened = CopyOnWriteArrayList<String>()
-
-        // Looks that would see a stock adapter: only the replug look-out's, as the stick look-out takes sticks.
-        val adapterLooks = AtomicInteger()
-
-        @Volatile var onOpen: ((String) -> Unit)? = null
-
-        override fun attached(accepts: (vendorId: Int, productId: Int) -> Boolean): Set<String> {
-            val seen = devices.filterValues { (vendor, product) -> accepts(vendor, product) }.keys.toSet()
-            if (accepts(0x1314, 0x1520)) adapterLooks.incrementAndGet()
-            return seen
-        }
-
-        override fun searchAgain() {
-            searches.incrementAndGet()
-        }
-
-        override fun openStick(deviceName: String) {
-            opened += deviceName
-            onOpen?.invoke(deviceName)
-        }
-    }
-
-    private companion object {
-        // How long a wait for a phase (or a condition) gives it before failing: margin only, as it returns as soon
-        // as the phase arrives. The 6 Nov builder failure was a race, not slowness ([seenGone]).
-        const val PHASE_WAIT_MS = 5_000L
-
-        const val EARLIER = "/dev/bus/usb/001/004"
-        const val STICK = "/dev/bus/usb/001/007"
-        const val AGAIN = "/dev/bus/usb/001/009"
-        const val ADAPTER = "/dev/bus/usb/001/011"
-        val ADAPTER_STICK = 0x1d6b to 0xa4a5
     }
 }

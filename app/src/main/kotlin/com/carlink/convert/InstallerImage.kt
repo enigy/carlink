@@ -47,6 +47,14 @@ object InstallerImage {
             sha256 = "8560ddbe62751b45f78833394a042d080c1e06eb477a82fcb2a18683ea26a8fa",
         )
 
+    val FALLBACK =
+        PinnedImage(
+            tag = "installer-2.7.1",
+            url = "https://github.com/enigy/ocbm/releases/download/installer-2.7.1/A15W_Update.img",
+            sizeBytes = 2_259_337L,
+            sha256 = "1a785314935505ae3d19f0b5eb565196d0384418214a3602f194250442c89d52",
+        )
+
     /** Where the stick guide is: the installer image's release page (M7). A build with the switch off points at it. */
     const val STICK_GUIDE = "github.com/enigy/ocbm/releases/tag/installer-3.0.0"
 
@@ -78,6 +86,8 @@ object InstallerImage {
 
 /** Where [StockConversion] gets the installer: [available] says whether it can, [obtain] gets it, checked. */
 interface ImageSupplier {
+    val fallback: ImageSupplier? get() = null
+
     /** The folder a bench copy is read from (debug builds), for the screen that asks for one; null otherwise. */
     val benchFolder: String?
 
@@ -97,6 +107,10 @@ class InstallerImageStore(
     private val bench: Boolean = BuildConfig.DEBUG,
     private val packed: (path: String) -> InputStream? = { path -> runCatching { context.assets.open(path) }.getOrNull() },
 ) : ImageSupplier {
+    override val fallback: ImageSupplier? by lazy {
+        if (pinned == InstallerImage.PINNED) InstallerImageStore(context, InstallerImage.FALLBACK, bench = false) else null
+    }
+
     // Created on first use, so `adb push` has a folder to land in.
     private val benchDir: File? by lazy {
         if (bench) context.getExternalFilesDir(null)?.let { File(it, "ocbm").apply { mkdirs() } } else null

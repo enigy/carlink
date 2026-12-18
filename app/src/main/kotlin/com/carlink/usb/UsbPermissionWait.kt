@@ -64,6 +64,9 @@ class UsbPermissionWait(
     enum class Outcome {
         GRANTED,
 
+        /** Caller lacks authorization to query or request permission. No replug can grant that. */
+        BLOCKED,
+
         /** Refused: the prompt denied or dismissed, or a denial for this device instance that stands. */
         CLOSED,
 
@@ -108,12 +111,17 @@ class UsbPermissionWait(
         label: String = BRIDGE,
         onPrompt: () -> Unit = {},
     ): Outcome {
-        repeat(timing.gracePolls) {
-            if (port.hasPermission()) return Outcome.GRANTED
-            delay(timing.pollMs)
-        }
-        if (port.hasPermission()) return Outcome.GRANTED
-        val prompt = runCatching { port.requestPermission() }.getOrDefault(BridgeContract.PERMISSION_DENIED)
+        val prompt =
+            try {
+                if (alreadyGranted(port)) return Outcome.GRANTED
+                request(port)
+            } catch (_: SecurityException) {
+                logWarn("$label USB permission check blocked by caller authorization", tag = Logger.Tags.USB)
+                return Outcome.BLOCKED
+            } catch (_: android.os.RemoteException) {
+                logWarn("$label USB permission service disconnected", tag = Logger.Tags.USB)
+                return Outcome.GONE
+            }
         if (prompt == BridgeContract.PERMISSION_NO_DEVICE) {
             // Gone before it could be asked for: no prompt shows, so no flag and no "allow" line, and nothing was denied.
             logWarn("$label $name left before its USB permission could be asked for: no prompt, nothing denied", tag = Logger.Tags.USB)
@@ -137,7 +145,7 @@ class UsbPermissionWait(
         events(
             when (outcome) {
                 Outcome.GRANTED -> Event.ALLOWED
-                Outcome.CLOSED -> Event.REFUSED
+                Outcome.CLOSED, Outcome.BLOCKED -> Event.REFUSED
                 Outcome.GONE -> Event.GONE
                 Outcome.PENDING -> Event.NO_ANSWER
             },
@@ -190,7 +198,7 @@ class UsbPermissionWait(
                     events(
                         when (outcome) {
                             Outcome.GRANTED -> Event.LATE_ALLOWED
-                            Outcome.CLOSED -> Event.LATE_REFUSED
+                            Outcome.CLOSED, Outcome.BLOCKED -> Event.LATE_REFUSED
                             else -> Event.GONE
                         },
                         endedAt,
@@ -204,15 +212,42 @@ class UsbPermissionWait(
     /** The caller won't watch a [Outcome.PENDING] prompt: let the flag go. */
     fun abandon() = clearUnlessWatching()
 
-    private fun answer(port: Port): Outcome {
-        if (runCatching { port.hasPermission() }.getOrDefault(false)) return Outcome.GRANTED
-        return when (runCatching { port.requestPermission() }.getOrDefault(BridgeContract.PERMISSION_DENIED)) {
-            BridgeContract.PERMISSION_DENIED -> Outcome.CLOSED
-            // The device isn't listed any more: it left, which is no answer to the prompt and no refusal.
-            BridgeContract.PERMISSION_NO_DEVICE -> Outcome.GONE
-            else -> Outcome.PENDING
+    private suspend fun alreadyGranted(port: Port): Boolean {
+        repeat(timing.gracePolls) {
+            if (port.hasPermission()) return true
+            delay(timing.pollMs)
         }
+        return port.hasPermission()
     }
+
+    // A failed request cannot grant access. Authorization and binder loss have distinct outcomes.
+    private fun request(port: Port): Int =
+        try {
+            port.requestPermission()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: IllegalStateException) {
+            BridgeContract.PERMISSION_DENIED
+        } catch (_: IllegalArgumentException) {
+            BridgeContract.PERMISSION_DENIED
+        }
+
+    private fun answer(port: Port): Outcome =
+        try {
+            if (port.hasPermission()) {
+                Outcome.GRANTED
+            } else {
+                when (request(port)) {
+                    BridgeContract.PERMISSION_DENIED -> Outcome.CLOSED
+                    BridgeContract.PERMISSION_NO_DEVICE -> Outcome.GONE
+                    else -> Outcome.PENDING
+                }
+            }
+        } catch (_: SecurityException) {
+            Outcome.BLOCKED
+        } catch (_: android.os.RemoteException) {
+            Outcome.GONE
+        }
 
     /** How a prompt ended, for the log: allowed or refused so long after the ask, no answer in the wait, or the device gone. */
     private fun endLine(
@@ -225,6 +260,7 @@ class UsbPermissionWait(
         val answered = if (late) "answered late" else "answered"
         return when (outcome) {
             Outcome.GRANTED -> "$label USB prompt for $name $answered: allowed after $afterMs ms${if (late) ", connecting" else ""}"
+            Outcome.BLOCKED -> "$label USB access authorization lost after $afterMs ms"
             Outcome.CLOSED -> "$label USB prompt for $name $answered: refused after $afterMs ms"
             Outcome.GONE -> "$label $name left while its USB prompt was up, after $afterMs ms: nothing denied"
             Outcome.PENDING -> "$label no answer to the USB prompt for $name within ${timing.promptWaitMs / MS_PER_S} s"

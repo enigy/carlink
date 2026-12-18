@@ -62,8 +62,8 @@ internal fun InstallPanelOr(
                 finishSeen = true
             }
             InstallPanel(
-                title = "Conversion finished",
-                body = "The Carlinkit files were removed after your last drive. The adapter runs OCBM only.",
+                title = "Stock removal finished",
+                body = "The backup on your USB stick is now the way back to stock. " + nextInstallStep(current),
                 primary = "OK" to acknowledge,
             )
         }
@@ -80,7 +80,7 @@ private fun TrialPanel(
 ) {
     var asking by remember { mutableStateOf(false) }
     InstallPanel(
-        title = "Welcome to Carlink",
+        title = "Step 2 · Verify CarPlay",
         body = trialText(install),
         primary = "Continue" to onContinue,
         wayBack = { asking = true },
@@ -127,7 +127,7 @@ internal fun RemoveStockDialog(
     CarlinkDialog(
         title = "Remove stock firmware?",
         text =
-            "OCBM passed its self-test, but still has the stock firmware in memory. Removing stock firmware deletes the copy " +
+            "Save OCBM_BACKUP privately and test CarPlay before continuing. Removing stock firmware deletes the copy " +
                 "of the Carlinkit firmware on the adapter, which frees up room for future OCBM firmware updates. After that, " +
                 "the backup on your USB stick is the way back to stock. Pressing \u201cRemove\u201d will allow for the adapter to " +
                 "remove the stock firmware at the end of this Carlink session (when streaming stops) and receive future " +
@@ -146,10 +146,16 @@ internal fun RemoveStockDialog(
  */
 internal fun trialText(install: OneFileInstall): String =
     "OCBM${install.version?.let { " $it" }.orEmpty()} has been installed, and your adapter passed its self-test. " +
-        "Stock firmware continues to reside on the adapter as a failsafe. To make OCBM firmware permanent and allow for " +
-        "future firmware updates, remove the factory firmware from the adapter by going to Carlink Settings > Adapter Config. " +
-        "You may now proceed to take the USB stick out of the adapter and keep it secure. It holds the backup and " +
-        "restore to factory image should you need it."
+        "Remove the stick and save its OCBM_BACKUP folder privately. Keep stock as a fallback while you pair your phone and test audio, video and reconnection. " +
+        nextInstallStep(install)
+
+private fun nextInstallStep(install: OneFileInstall): String =
+    when {
+        install.version == null -> "Check Adapter firmware in Settings → Adapter Config."
+        com.carlink.ocbm.OcbmVersion
+            .newer("3.0.0", install.version) -> "Continue in Settings → Adapter Config for the upgrade to 3.0.0."
+        else -> "Your adapter already has the target firmware. No further update is needed."
+    }
 
 /** "OCBM 1.0.0 · trial": the install's version (when read) and mode, as the panels and Settings show it. */
 internal fun installLabel(install: OneFileInstall): String = "OCBM${install.version?.let { " $it" }.orEmpty()} · ${install.mode.wire}"

@@ -17,6 +17,9 @@ val keystoreProperties =
     }
 
 android {
+    sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
+    sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
+
     namespace = "com.carlink"
     compileSdk = 37
 
@@ -34,7 +37,7 @@ android {
         targetSdk = 36
         // versionCode is the single source of truth (Play requires a monotonic integer; it is also
         // the release tag vNNN). versionName is DERIVED so the two can never drift: 1 -> "0.01".
-        val appVersionCode = 417
+        val appVersionCode = 418
         versionCode = appVersionCode
         versionName = "%d.%02d".format(appVersionCode / 100, appVersionCode % 100)
 

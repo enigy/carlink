@@ -213,46 +213,8 @@ internal fun ClusterPane(
                 ReconnectRow(live.clusterOn, onResetCluster)
             }
         }
-        RouteShieldGroup(view)
         TurnAlertGroup()
         LaneGuidanceGroup()
-    }
-}
-
-@Composable
-private fun RouteShieldGroup(view: DriverProfiles.View) {
-    val context = LocalContext.current
-    val other = view.other
-    SettingsGroup {
-        var shields by remember(view) { mutableStateOf(ClusterNavigation.shieldsEnabled(context, other?.mac)) }
-        SwitchRow(
-            title = "Show route shields",
-            subtitle = "Show numbered highway signs in directions, such as I-75 and US 66.",
-            checked = shields,
-            enabled = displayEditingEnabled(),
-            onCheckedChange = { on ->
-                if (canEditDisplayNow(context)) {
-                    ClusterNavigation.setShields(context, on, other?.mac)
-                    shields = on
-                    logWarn("[UI_ACTION] Route shields enabled=$on", tag = "UI")
-                }
-            },
-        )
-        GroupDivider()
-        var exitSigns by remember(view) { mutableStateOf(ClusterNavigation.exitSignsEnabled(context, other?.mac)) }
-        SwitchRow(
-            title = "Show exit signs",
-            subtitle = "Show green signs for numbered exits sent by your iPhone, such as Exit 123.",
-            checked = exitSigns,
-            enabled = displayEditingEnabled(),
-            onCheckedChange = { on ->
-                if (canEditDisplayNow(context)) {
-                    ClusterNavigation.setExitSigns(context, on, other?.mac)
-                    exitSigns = on
-                    logWarn("[UI_ACTION] Exit signs enabled=$on", tag = "UI")
-                }
-            },
-        )
     }
 }
 

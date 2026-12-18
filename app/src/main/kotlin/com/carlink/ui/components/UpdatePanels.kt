@@ -94,7 +94,7 @@ private fun offerLine(offer: UpdateOffer): String? {
     val line =
         when (offer) {
             is UpdateOffer.InPlace -> offer.pkg.notes.ifEmpty { null }
-            is UpdateOffer.FinishFirst -> "${offer.why} Finishing the install makes the room."
+            is UpdateOffer.FinishFirst -> "${offer.why} Save OCBM_BACKUP and test CarPlay before freeing space on the adapter."
             is UpdateOffer.AfterThisDrive -> "Update it after this drive: the adapter finishes its install when the drive ends."
             is UpdateOffer.CannotTake -> offer.why
             UpdateOffer.None -> null
@@ -139,9 +139,9 @@ internal fun FinishFirstDialog(
     CarlinkDialog(
         title = "Finish the install to make room?",
         text =
-            "${offer.why} Finishing the install makes the room: it deletes the copy of stock CarPlay firmware on the adapter, " +
+            "${offer.why} Continue only if you saved OCBM_BACKUP and tested CarPlay. This removes automatic stock fallback, " +
                 "and after that the backup on your USB stick is the way back to stock. The install finishes when this drive " +
-                "ends, and OCBM ${offer.pkg.version} can go in on the next one.",
+                "ends. Next time, open Adapter Config and confirm Update for ${offer.pkg.version}.",
         confirmLabel = "Finish the install",
         onConfirm = onFinish,
         onDismiss = onDecline,

@@ -15,7 +15,6 @@ import com.carlink.convert.Offer
 import com.carlink.convert.REQUIRED_FIRMWARE
 import com.carlink.convert.StickReport
 import com.carlink.convert.StockConversion
-import java.util.Locale
 
 // Converting a stock adapter from the app (OCBM one-file install M5 part 3): the plan page's detect and
 // confirm cards, a download step because the installer comes from a GitHub release (decisions of 10-28),
@@ -47,7 +46,7 @@ internal fun ConversionPanelOr(
 }
 
 /** The panel for [phase]; null when there is nothing to say. */
-private fun conversionPanel(
+internal fun conversionPanel(
     phase: ConversionPhase,
     conversion: StockConversion,
     onConvert: () -> Unit,
@@ -90,15 +89,11 @@ private fun stickPanel(
     val cancel = PanelAction("Cancel", PanelActionLook.QUIET, conversion::dismiss)
     return when (phase) {
         is ConversionPhase.Downloading ->
-            if (phase.total > 0) {
-                PanelContent("Downloading the installer", megabytes(phase.done, phase.total), progress = fraction(phase.done, phase.total))
-            } else {
-                PanelContent("Getting the installer", "Checking it before anything is written.", busy = true)
-            }
+            downloadPanel(phase)
         ConversionPhase.WaitingForStick ->
             PanelContent(
                 title = "Put a USB stick into the adapter",
-                body = "A FAT32 stick of 16 GB or less, in the adapter's own USB port. Leave the adapter plugged in.",
+                body = "Use a FAT32 stick up to 16 GB with 64 MB free. Insert it into the adapter, which stays connected to the truck’s USB data port.",
                 note = "$FIRST_STICK $KEEP_STICK",
                 busy = true,
                 actions = listOf(cancel),
@@ -123,14 +118,14 @@ private fun stickPanel(
         ConversionPhase.ReplugAdapter ->
             PanelContent(
                 title = "Unplug the adapter and plug it back in",
-                body = "Unplug the adapter and plug it back in, with the stick still in it. It installs OCBM from the stick as it starts.",
+                body = "Leave the stick in the adapter. Reconnect the adapter to the truck’s USB data port with Carlink open. Avoid charger power during OCBM setup.",
                 note = KEEP_STICK,
                 actions = listOf(PanelAction("Close", PanelActionLook.QUIET, conversion::dismiss)),
             )
         ConversionPhase.AdapterUnplugged ->
             PanelContent(
                 title = "Plug the adapter back in",
-                body = "With the stick still in it. It installs OCBM from the stick as it starts.",
+                body = "Keep the stick in the adapter and Carlink open. Use the truck’s USB data port for installation and the startup test.",
                 note = KEEP_STICK,
                 actions = listOf(PanelAction("Close", PanelActionLook.QUIET, conversion::dismiss)),
             )
@@ -146,6 +141,21 @@ private fun stickPanel(
     }
 }
 
+private fun fallbackPanel(
+    ready: ConversionPhase.StickReady,
+    conversion: StockConversion,
+    cancel: PanelAction,
+): PanelContent =
+    PanelContent(
+        title = "Use the smaller OCBM installer?",
+        body =
+            ready.downloadError?.let { "2.7.1 was not written. $it" }
+                ?: "The adapter is ${ready.shortKb} KB short for 3.0.0. A larger USB stick won’t help. " +
+                "Carlink can download, verify and write 2.7.1 to this stick. Keep it in the same adapter.",
+        note = "After pairing, save the backup and test CarPlay. Finish setup in Adapter Config to update to 3.0.0.",
+        actions = listOf(PanelAction("Install 2.7.1", onClick = conversion::installFallback), cancel),
+    )
+
 /** What is on the stick before writing (the installer's last report, an image already there), or the adapter back with it. */
 private fun stickReadyPanel(
     ready: ConversionPhase.StickReady,
@@ -157,6 +167,8 @@ private fun stickReadyPanel(
     val write = PanelAction(if (ready.retry) "Try again" else "Write the installer", onClick = conversion::writeStick)
     val note = if (ready.retry) RETRY_NOTE else null
     return when {
+        ready.returned && ready.shortKb != null ->
+            fallbackPanel(ready, conversion, cancel)
         ready.returned && ready.retry -> PanelContent("The adapter didn't convert", said.orEmpty(), note = note, actions = listOf(write, cancel))
         ready.returned ->
             PanelContent(
@@ -193,23 +205,23 @@ private fun offerPanel(
         Offer.CONVERT ->
             PanelContent(
                 meta = meta,
-                title = STOCK_TITLE,
+                title = "Step 1 · Convert to OCBM 3.0.0",
                 // Scott's words (4 Nov): stock stays until the driver asks Carlink to remove it, not until a first drive.
                 body =
                     "This adapter is currently running factory Carlinkit firmware. In order for you to use this Carlink app, " +
                         "you must first convert the adapter to use OCBM firmware. As a failsafe, stock Carlinkit firmware stays " +
                         "on the adapter until you ask the Carlink app to remove it.",
-                note = "It takes a FAT32 USB stick, 16 GB or less, in the adapter.",
+                note = "Park first. Have internet access and a FAT32 stick up to 16 GB with 64 MB free. Wait for the prompt to insert it.",
                 actions = listOf(PanelAction("Convert to OCBM", onClick = onConvert), notNow),
             )
         Offer.NO_IMAGE -> noImagePanel(meta, conversion, notNow)
         Offer.UPDATE_FIRST ->
             PanelContent(
                 meta = meta,
-                title = "Update the Carlinkit firmware first",
+                title = "Check the factory firmware",
                 body =
-                    "Conversion needs firmware $REQUIRED_FIRMWARE${info.firmware?.let { "; this adapter has $it" }.orEmpty()}. " +
-                        "Install Carlinkit's own update, then plug the adapter in again.",
+                    "Conversion needs firmware $REQUIRED_FIRMWARE. " +
+                        "A newer build needs a downgrade. Check A15W compatibility before changing firmware. Reconnect without a stick to check again.",
                 actions = listOf(ok),
             )
         Offer.UNSUPPORTED ->
@@ -264,17 +276,6 @@ private fun ConvertDialog(
     )
 }
 
-/** "1.4 of 2.2 MB". */
-internal fun megabytes(
-    done: Long,
-    total: Long,
-): String = "${String.format(Locale.US, "%.1f", done / BYTES_PER_MB)} of ${String.format(Locale.US, "%.1f", total / BYTES_PER_MB)} MB"
-
-internal fun fraction(
-    done: Long,
-    total: Long,
-): Float = if (total > 0) done.toFloat() / total else 0f
-
 private const val STOCK_TITLE = "Carlinkit firmware detected"
 
 /**
@@ -290,4 +291,3 @@ private const val KEEP_STICK =
 private const val FIRST_STICK =
     "Converted this adapter before? Use the stick from its first install: the installer keeps the backup already on it."
 private const val RETRY_NOTE = "Try again writes the installer with an empty OCBM_RETRY file beside it, as the report asks."
-private const val BYTES_PER_MB = 1_000_000.0

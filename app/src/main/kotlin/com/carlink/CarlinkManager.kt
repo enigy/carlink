@@ -2098,7 +2098,7 @@ class CarlinkManager(
                 directUsbState.value = DirectUsb.GRANTED
                 return openDirect(dev)
             }
-            UsbPermissionWait.Outcome.CLOSED -> {
+            UsbPermissionWait.Outcome.CLOSED, UsbPermissionWait.Outcome.BLOCKED -> {
                 directUsbState.value = DirectUsb.REFUSED
                 logWarn("[USB_DIRECT] Android denied Carlink $name", tag = Logger.Tags.USB)
                 heldOff = HELD_USB_REFUSED
@@ -2542,6 +2542,11 @@ class CarlinkManager(
         val port = permissionPort(bridge, name)
         when (usbPermission.await(port, name) { setStatusText(ALLOW_USB_STATUS) }) {
             UsbPermissionWait.Outcome.GRANTED -> return if (wifiWon()) null else openViaBridge(bridge, name)
+            UsbPermissionWait.Outcome.BLOCKED -> {
+                cancelReconnect()
+                heldOff = "USB Bridge authorization required"
+                handleFailedStart("USB Bridge access blocked. Check Bridge Configuration in Carlink settings.")
+            }
             UsbPermissionWait.Outcome.CLOSED -> {
                 logError("[BRIDGE] no USB permission for $name — ${runCatching { bridge.status }.getOrNull()}", tag = Logger.Tags.USB)
                 // The bridge asks once per attach and a denial sticks until the adapter re-enumerates.
@@ -2640,7 +2645,7 @@ class CarlinkManager(
     ): Boolean =
         when (usbPermission.await(permissionPort(bridge, name), name) { setStatusText(ALLOW_USB_STATUS) }) {
             UsbPermissionWait.Outcome.GRANTED -> true
-            UsbPermissionWait.Outcome.CLOSED, UsbPermissionWait.Outcome.GONE -> false
+            UsbPermissionWait.Outcome.CLOSED, UsbPermissionWait.Outcome.BLOCKED, UsbPermissionWait.Outcome.GONE -> false
             UsbPermissionWait.Outcome.PENDING -> false.also { usbPermission.abandon() }
         }
 

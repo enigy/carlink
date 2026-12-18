@@ -7,7 +7,9 @@ import com.carlink.logging.logWarn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -142,7 +144,7 @@ interface UpdateHost {
  * The package is checked, sent to the adapter (CH_FILE) and started (MGMT_UPDATE). The adapter installs it as a
  * trial and restarts; this session lasts across that restart ([reset] keeps it), and each SUBSCRIBE and each poll
  * reads the outcome: kept ([UpdatePhase.Updated]), put back ([UpdatePhase.Kept]) or refused. An adapter not back with
- * an outcome within [Timing.deadlineMs] of the send is said to have not updated, and nothing is offered again on its own.
+ * an outcome within [Timing.deadlineMs] of the send has an unknown outcome, and nothing is offered again on its own.
  */
 @Suppress("TooManyFunctions") // a state machine: its entry points and the steps between its phases
 class AdapterUpdateSession(
@@ -165,7 +167,7 @@ class AdapterUpdateSession(
     data class Timing(
         /** Between reads of MGMT_INFO while the adapter installs and checks the update. */
         val pollMs: Long = 2_000,
-        /** From the send to "the update didn't happen": the plan's 5 minutes, as for a stick install. */
+        /** From the send to "update outcome unknown": the plan's 5 minutes, as for a stick install. */
         val deadlineMs: Long = 300_000,
         /** MGMT_UPDATE's answer: the adapter hashes the package (busybox sha256sum) first. */
         val startMs: Long = 30_000,
@@ -198,6 +200,12 @@ class AdapterUpdateSession(
             if (switches.enabled) updateOffer(i, a.takesUpdates, a.pkgs, a.freeKb, switches.canFinish, f?.takeUnless { stale(it) }) else UpdateOffer.None
         }.stateIn(scope, SharingStarted.Eagerly, UpdateOffer.None)
 
+    // A restarted app may see the previous version until the adapter commits. Keep the plan but block writes.
+    private val verifyingState = MutableStateFlow(false)
+    val verifying = verifyingState.asStateFlow()
+
+    @Volatile private var verification: Job? = null
+
     private val phaseState = MutableStateFlow<UpdatePhase>(UpdatePhase.Idle)
 
     /** Where the update stands; kept across the adapter's restart, back to Idle on [dismiss]. */
@@ -225,18 +233,41 @@ class AdapterUpdateSession(
     /** A session is up (after CT_SUBSCRIBE): read the adapter, and the outcome of an update in flight. */
     fun onSubscribed() {
         if (!switches.enabled) return
-        scope.launch(Dispatchers.IO) {
-            val b = host.box() ?: return@launch
-            val pkgs = packages.known().sortedBy { OcbmVersion.key(it.version) }
-            val info = b.info()?.let(::parse)
-            adapter.value = Adapter(b.takesUpdates, freeKb(info), pkgs, info?.let { UpdateState.of(it.optString("update")) })
-            logInfo(
-                "[UPDATE] adapter takes updates=${b.takesUpdates}, ${adapter.value.freeKb ?: "?"} KB free; " +
-                    "package${if (pkgs.size > 1) "s" else ""} ${pkgs.joinToString { "${it.version} (from ${it.fromMin}, ~${it.needKb} KB)" }.ifEmpty { "none" }}",
-                tag = Logger.Tags.ADAPTR,
-            )
-            if (info != null) settle(info)
-            if (shortOfRoom()) recheckRoom(b)
+        verification?.cancel()
+        verification =
+            scope.launch(Dispatchers.IO) {
+                val b = host.box() ?: return@launch
+                val pkgs = packages.known().sortedBy { OcbmVersion.key(it.version) }
+                val info = b.info()?.let(::parse)
+                currentCoroutineContext().ensureActive()
+                verifyingState.value = info?.let { UpdateState.of(it.optString("update")) in IN_FLIGHT } == true
+                adapter.value = Adapter(b.takesUpdates, freeKb(info), pkgs, info?.let { UpdateState.of(it.optString("update")) })
+                logInfo(
+                    "[UPDATE] adapter takes updates=${b.takesUpdates}, ${adapter.value.freeKb ?: "?"} KB free; " +
+                        "package${if (pkgs.size > 1) "s" else ""} ${pkgs.joinToString { "${it.version} (from ${it.fromMin}, ~${it.needKb} KB)" }.ifEmpty { "none" }}",
+                    tag = Logger.Tags.ADAPTR,
+                )
+                if (info != null) settle(info)
+                if (shortOfRoom()) recheckRoom(b)
+                // An active update already polls. After a process restart or timeout, observe only.
+                if (verifyingState.value) observeRestart(b)
+            }
+    }
+
+    private suspend fun observeRestart(box: UpdateBox) {
+        while (verifyingState.value) {
+            delay(timing.pollMs)
+            if (verifyingState.value && phaseState.value !is UpdatePhase.Updating) {
+                val info = box.info()?.let(::parse) ?: continue
+                val state = UpdateState.of(info.optString("update"))
+                currentCoroutineContext().ensureActive()
+                if (state != UpdateState.NONE && state !in IN_FLIGHT) {
+                    logInfo("[UPDATE] adapter reported $state after reconnect, refreshing install", tag = Logger.Tags.ADAPTR)
+                    adapter.value = adapter.value.copy(freeKb = freeKb(info))
+                    host.updated()
+                    verifyingState.value = false
+                }
+            }
         }
     }
 
@@ -283,6 +314,8 @@ class AdapterUpdateSession(
 
     /** The session ended: an adapter installing or checking the update is restarting; nothing is known of the next one yet. */
     fun reset() {
+        verification?.cancel()
+        verifyingState.value = false
         roomCheck?.cancel()
         adapter.value = Adapter()
         finishAskState.value = null
@@ -300,6 +333,7 @@ class AdapterUpdateSession(
 
     /** The driver confirmed the update [offer] holds: get the package, send it, and start it. */
     fun update() {
+        if (verifyingState.value) return
         synchronized(lock) {
             val confirmed = offer.value as? UpdateOffer.InPlace ?: return
             val pkg = confirmed.pkg
@@ -323,6 +357,7 @@ class AdapterUpdateSession(
      * written to the adapter either way.
      */
     fun askToFinish() {
+        if (verifyingState.value) return
         val offer = offer.value as? UpdateOffer.FinishFirst ?: return
         synchronized(lock) {
             if (phaseState.value is UpdatePhase.Updating) return
@@ -349,13 +384,21 @@ class AdapterUpdateSession(
     fun finish() {
         val offer = finishAskState.value ?: return
         finishAskState.value = null
+        if (verifyingState.value || this.offer.value != offer) return
+        host.notNow()?.let {
+            outcome(UpdatePhase.Failed(NOT_STARTED, it))
+            return
+        }
         logWarn("[UPDATE] finishing the install for ${offer.pkg.version}, agreed in the app", tag = Logger.Tags.ADAPTR)
         scope.launch(Dispatchers.IO) {
             val status = host.confirmInstall()
             logWarn("[UPDATE] MGMT_INSTALL_CONFIRM status=${status ?: "no answer"}", tag = Logger.Tags.ADAPTR)
             if (status == 0) return@launch
-            val body = if (status == null) "The adapter didn't answer." else "The adapter refused it."
-            outcome(UpdatePhase.Failed("The install didn't finish", "$body Nothing was changed."))
+            if (status == null) {
+                outcome(UpdatePhase.Failed("Confirmation unknown", "Keep the backup. Check Stock CarPlay in Adapter Config before doing anything else."))
+            } else {
+                outcome(UpdatePhase.Failed("The install didn't finish", "The adapter refused it. Nothing was changed."))
+            }
         }
     }
 
@@ -461,7 +504,7 @@ class AdapterUpdateSession(
             null ->
                 fail(
                     "The adapter didn't answer",
-                    "It may still install the update. If CarPlay doesn't come back in a few minutes, unplug the adapter and plug it back in.",
+                    "It may still install the update. Keep USB connected and verify the version after startup before retrying.",
                 )
             else -> fail("The adapter didn't start the update", "It has no update script, or the package didn't arrive whole. Nothing was changed.")
         }
@@ -493,8 +536,8 @@ class AdapterUpdateSession(
                     delay(timing.deadlineMs)
                     logWarn("[UPDATE] no outcome ${timing.deadlineMs / MS_PER_S} s after the send", tag = Logger.Tags.ADAPTR)
                     fail(
-                        "The update didn't happen",
-                        "The adapter isn't back with OCBM $to. If CarPlay doesn't come back, unplug the adapter and plug it back in.",
+                        "Update outcome unknown",
+                        "Keep USB connected. Wait for startup to finish, then check Adapter Config for OCBM $to before retrying.",
                     )
                 }
         }
@@ -509,6 +552,7 @@ class AdapterUpdateSession(
             // Until MGMT_UPDATE is answered, MGMT_INFO still speaks of the last update; ocbmd clears it on the start.
             if (now is UpdatePhase.Downloading || now is UpdatePhase.Sending) return
             val next = next(now.to, state, result) ?: return
+            verifyingState.value = state in IN_FLIGHT
             phaseState.value = next
             if (next is UpdatePhase.Updating) return
             deadline?.cancel()
