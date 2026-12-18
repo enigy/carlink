@@ -368,11 +368,20 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.16** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.17** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.17 Route shields and exit signs
+
+Under **Settings › Cluster & HUD**, two experimental switches work independently. Both default to off for each iPhone and apply on the next guidance update, including the upcoming turn.
+
+- **Show route shields** adds up to two numbered highway signs per instruction for explicit Interstate, US, GA and SR labels such as I-575, US 41, GA-92 and SR 20.
+- **Show exit signs** adds a green sign for a numbered exit supplied separately by the iPhone, such as Exit 7 or Exit 273A. Exit names, complex ranges and numbers in street names stay as text.
+
+Carlink keeps the original words beneath each icon. The truck decides how to display inline images. Keep the USB bridge installed for GM cluster images. If a number is missing or hard to read, turn the switch off while parked to send plain text again.
 
 ### 4.16 HUD routing and music resume
 
