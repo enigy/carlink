@@ -72,7 +72,7 @@ object TripBuilder {
                 )
             val nextStepBuilder = Step.Builder()
             nextStepBuilder.setManeuver(nextManeuver)
-            state.nextStepCue?.let { nextStepBuilder.setCue(it) }
+            RouteShields.applyCue(nextStepBuilder, state.nextStepCue, state.nextExitInfo, context)
 
             val nextStepEstimate =
                 TravelEstimate
