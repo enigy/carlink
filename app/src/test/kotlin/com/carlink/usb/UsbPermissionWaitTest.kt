@@ -47,6 +47,56 @@ class UsbPermissionWaitTest {
     @After
     fun tearDown() = scope.cancel()
 
+    private class RestrictedPort(
+        var failAt: Int,
+    ) : UsbPermissionWait.Port {
+        var checks = 0
+        var requests = 0
+
+        override fun hasPermission(): Boolean {
+            if (++checks >= failAt && failAt != 0) throw SecurityException("caller not approved")
+            return false
+        }
+
+        override fun requestPermission(): Int {
+            requests++
+            if (failAt == 0) throw SecurityException("request blocked")
+            return BridgeContract.PERMISSION_PENDING
+        }
+    }
+
+    @Test
+    fun `unauthorized caller cannot start a prompt or an adapter session`() =
+        runBlocking {
+            for (check in 0..2) {
+                val port = RestrictedPort(check)
+                assertEquals(UsbPermissionWait.Outcome.BLOCKED, wait.await(port, "blocked"))
+                assertEquals(if (check == 0) 1 else 0, port.requests)
+                assertTrue(flag.isEmpty())
+                assertTrue(events.isEmpty())
+            }
+        }
+
+    @Test
+    fun `authorization lost during prompt clears it`() =
+        runBlocking {
+            assertEquals(UsbPermissionWait.Outcome.BLOCKED, wait.await(RestrictedPort(3), "lost"))
+            assertEquals(listOf(true, false), flag.toList())
+        }
+
+    @Test
+    fun `authorization lost during watch never connects`() =
+        runBlocking {
+            val port = RestrictedPort(Int.MAX_VALUE)
+            assertEquals(UsbPermissionWait.Outcome.PENDING, wait.await(port, "late"))
+            port.failAt = 1
+            var connected = false
+            wait.watch(port, "late", stillWanted = { true }) { connected = true }
+            withTimeout(2000) { watches.children.toList().joinAll() }
+            assertFalse(connected)
+            assertFalse(flag.last())
+        }
+
     private class Port : UsbPermissionWait.Port {
         @Volatile var granted = false
 

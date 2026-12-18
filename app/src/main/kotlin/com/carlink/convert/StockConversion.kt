@@ -60,6 +60,7 @@ sealed interface ConversionPhase {
     data class Downloading(
         val done: Long,
         val total: Long,
+        val fallback: Boolean = false,
     ) : Converting
 
     /** The installer is in hand: waiting for a FAT32 stick to go into the adapter, which then shares it over USB. */
@@ -76,6 +77,8 @@ sealed interface ConversionPhase {
         val report: StickReport?,
         val hasImage: Boolean,
         val returned: Boolean,
+        val shortKb: Int? = null,
+        val downloadError: String? = null,
     ) : Converting {
         /** The report says this version was undone on the adapter before: writing it again takes OCBM_RETRY too. */
         val retry: Boolean get() = report?.undone == true
@@ -253,6 +256,8 @@ class StockConversion(
     // The checked installer, from "Convert" on.
     private var image: ByteArray? = null
 
+    @Volatile private var attempt: FlashFallback.Attempt? = null
+
     // Shared sticks that are not the one asked for: those on USB at "Convert", and each one already taken.
     private val notStick = mutableSetOf<String>()
 
@@ -333,6 +338,7 @@ class StockConversion(
             if (now !is ConversionPhase.Offered || now.offer != Offer.CONVERT || link == null) return
             phaseState.value = ConversionPhase.Downloading(0, 0)
             // The stick asked for is one that appears from here on: a shared stick already on USB is not this adapter's.
+            attempt = null
             notStick.clear()
             notStick += usb.attached(SharedStick::isAdapterStick)
         }
@@ -406,6 +412,7 @@ class StockConversion(
         get() =
             when (phaseState.value) {
                 ConversionPhase.ReadingStick, ConversionPhase.CheckingStick -> true
+                is ConversionPhase.Downloading -> synchronized(lock) { stick != null }
                 is ConversionPhase.StickReady, is ConversionPhase.WritingStick -> true
                 else -> false
             }
@@ -425,6 +432,52 @@ class StockConversion(
         }
         val trace: ((String) -> Unit)? = if (BuildConfig.DEBUG) { line -> logInfo("[STICK] $line", tag = Logger.Tags.USB) } else null
         scope.launch(Dispatchers.IO) { readStick(BulkOnlyStorage(transport, trace = trace)) }
+    }
+
+    /** The smaller image is a separate, explicit write. Hold the same bridge session through verification. */
+    fun installFallback() {
+        val supplier = images.fallback ?: return
+        val (open, ready) =
+            synchronized(lock) {
+                val now = phaseState.value as? ConversionPhase.StickReady ?: return
+                val held = stick ?: return
+                if (now.shortKb == null) return
+                phaseState.value = ConversionPhase.Downloading(0, 0, fallback = true)
+                held to now
+            }
+        scope.launch(Dispatchers.IO) {
+            val result =
+                runCatching {
+                    val bytes = supplier.obtain { done, total -> fallbackProgress(open, done, total) }.getOrThrow()
+                    val pin = InstallerImage.FALLBACK
+                    InstallerImage.checked(bytes, pin.sha256, pin.sizeBytes).getOrThrow()
+                    check(attempt?.check(open.fs, StickFiles.readReport(open.fs)) != null) { "The stick or report changed." }
+                    bytes
+                }
+            synchronized(lock) {
+                if (stick !== open || phaseState.value !is ConversionPhase.Downloading) return@launch
+                val bytes =
+                    result.getOrElse {
+                        logWarn("[CONVERT] fallback not written: ${it.message}", tag = Logger.Tags.ADAPTR)
+                        phaseState.value = ready.copy(downloadError = it.message ?: "Check the connection and stick.")
+                        return@launch
+                    }
+                image = bytes
+                phaseState.value = ConversionPhase.WritingStick(0, bytes.size.toLong())
+            }
+            logWarn("[CONVERT] verified installer-2.7.1 after flash refusal, shortKb=${ready.shortKb}", tag = Logger.Tags.ADAPTR)
+            writeTo(open, retry = false)
+        }
+    }
+
+    private fun fallbackProgress(
+        open: OpenStick,
+        done: Long,
+        total: Long,
+    ) {
+        synchronized(lock) {
+            if (stick === open && phaseState.value is ConversionPhase.Downloading) phaseState.value = ConversionPhase.Downloading(done, total, fallback = true)
+        }
     }
 
     /** "Write the installer", or "Try again" after a report that this version was undone: write it, with OCBM_RETRY for a retry. */
@@ -483,6 +536,7 @@ class StockConversion(
                 link = null
                 stick = null
                 image = null
+                attempt = null
                 gaveUp = false
                 returning = false
                 sawStock = false
@@ -632,7 +686,8 @@ class StockConversion(
         val contents = StickFiles.inspect(fs)
         if (!returned) roomProblem(contents, imageBytes)?.let { return it to null }
         if (!returned && contents.report == null && !contents.hasImage) return ConversionPhase.WritingStick(0, imageBytes.toLong()) to fs
-        return ConversionPhase.StickReady(contents.report, contents.hasImage, returned) to fs
+        val short = if (returned) attempt?.check(fs, contents.report) else null
+        return ConversionPhase.StickReady(contents.report, contents.hasImage, returned, short) to fs
     }
 
     /** On the bridge's thread: the installer onto the stick, read back and checked, then the stick let go. */
@@ -640,12 +695,14 @@ class StockConversion(
         open: OpenStick,
         retry: Boolean,
     ) {
-        val bytes = synchronized(lock) { image } ?: return
+        val bytes = synchronized(lock) { image.takeIf { stick === open && phaseState.value is ConversionPhase.WritingStick } } ?: return
         val started = System.nanoTime()
         val problem =
             runCatching {
                 roomProblem(StickFiles.inspect(open.fs), bytes.size) ?: run {
-                    StickFiles.write(open.fs, bytes, InstallerImage.sha256Hex(bytes), retry, ::writing)
+                    val sha = InstallerImage.sha256Hex(bytes)
+                    attempt = newAttempt(open.fs, sha)
+                    StickFiles.write(open.fs, bytes, sha, retry, ::writing)
                     open.storage.sync()
                     null
                 }
@@ -654,7 +711,8 @@ class StockConversion(
         val ms = (System.nanoTime() - started) / NANOS_PER_MS
         val next =
             synchronized(lock) {
-                if (stick === open) stick = null
+                if (stick !== open) return
+                stick = null
                 val now = phaseState.value
                 if (now !is ConversionPhase.WritingStick && now != ConversionPhase.CheckingStick) return
                 val p = problem ?: ConversionPhase.ReplugAdapter
@@ -663,6 +721,15 @@ class StockConversion(
                 p
             }
         logWarn("[CONVERT] ${bytes.size} B to the stick in $ms ms${if (retry) " with OCBM_RETRY" else ""}: $next", tag = Logger.Tags.ADAPTR)
+    }
+
+    private fun newAttempt(
+        fs: FileSystem,
+        sha: String,
+    ): FlashFallback.Attempt? {
+        val pin = InstallerImage.PINNED ?: return null
+        if (sha != pin.sha256 || images.fallback == null) return null
+        return FlashFallback.Attempt(pin).also { it.begin(fs) }
     }
 
     private fun writing(
@@ -847,7 +914,7 @@ class StockConversion(
         const val BRIDGE_TOO_OLD =
             "The Carlink USB bridge on this head unit is too old to write to a stick. Install the bridge that comes with this " +
                 "Carlink (1.0.6 or newer), then take the stick out of the adapter and put it back in."
-        const val FORMAT_IT = "Format it as FAT32 on a computer, then put it back into the adapter."
+        const val FORMAT_IT = "Back up the drive before formatting. Try a USB 2.0 drive up to 16 GB with one FAT32 partition (MBR) and 64 MB free."
         const val NOT_FAT32 = "The stick isn't FAT32"
         const val TOO_FULL = "The stick is too full"
         const val CANT_OPEN = "Carlink couldn't open the stick"

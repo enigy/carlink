@@ -29,7 +29,7 @@ object ClusterStep {
         val step =
             runCatching {
                 val builder = Step.Builder().setManeuver(LaneIconComposer.maneuver(base, lanes, cfg, context))
-                RouteShields.applyCue(builder, state.stepCue, state.exitInfo, context)
+                state.stepCue?.let { builder.setCue(it) }
                 if (cfg.strip && lanes.isNotEmpty()) {
                     addLanes(builder, lanes)
                     builder.setLanesImage(LaneIconComposer.lanesImage(lanes, cfg.laneArgb))

@@ -266,13 +266,25 @@ class AdapterUpdateSessionTest {
     }
 
     @Test
-    fun `an adapter not back with an outcome by the deadline did not update`() {
+    fun `an adapter not back with an outcome by the deadline has an unknown outcome`() {
         start(timing = AdapterUpdateSession.Timing(pollMs = 20, deadlineMs = 500, startMs = 100))
         sendIt()
         box = null
         session.reset()
         waitUntil(3000) { session.phase.value is UpdatePhase.Failed }
-        assertEquals("The update didn't happen", (session.phase.value as UpdatePhase.Failed).title)
+        assertEquals("Update outcome unknown", (session.phase.value as UpdatePhase.Failed).title)
+    }
+
+    @Test
+    fun trialAfterRestartBlocksWritesUntilOutcome() {
+        box!!.infoJson = info(update = "trial")
+        start()
+        waitUntil(2000) { session.verifying.value && session.offer.value is UpdateOffer.InPlace }
+        session.update()
+        assertEquals(UpdatePhase.Idle, session.phase.value)
+        box!!.infoJson = info(update = "committed", result = "committed 1.1.0")
+        waitUntil(2000) { !session.verifying.value && updated.get() > 0 }
+        assertTrue(box!!.pushed.isEmpty())
     }
 
     @Test
@@ -329,6 +341,17 @@ class AdapterUpdateSessionTest {
         assertEquals(null, session.finishAsk.value)
         assertEquals(UpdatePhase.Idle, session.phase.value)
         assertTrue("the update waits for the finish: nothing is sent", box!!.pushed.isEmpty() && box!!.started.isEmpty())
+    }
+
+    @Test
+    fun finishRechecksParkedStateAtConfirmation() {
+        withoutRoom()
+        session.askToFinish()
+        waitUntil(2000) { session.finishAsk.value != null }
+        notNow = "Park before continuing."
+        session.finish()
+        assertEquals(notNow, (session.phase.value as UpdatePhase.Failed).body)
+        assertEquals(0, confirms.get())
     }
 
     @Test

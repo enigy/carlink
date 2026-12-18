@@ -161,10 +161,14 @@ Below them are the logs:
 
 <a id="install-in-four-steps"></a>
 
-First, the adapter needs lvalen91's OCBM userspace, installed per his documentation (`ocbm/docs/ops/`); the Wi-Fi link needs OCBM 3.0.0 or newer on it ([Updating the adapter](#updating-the-adapter)). Then install Carlink3 from Google Play. That is all Carlink needs: it opens the adapter itself over USB direct, or reaches it over the Wi-Fi link.
+**[Start here — install Carlink and convert a stock CPC200-CCPA to OCBM 3.0.0](docs/INSTALL-OCBM.md)**
+
+Install Carlink on the radio first. For a stock A15W, check for firmware **2025.10.15.1127** and use the USB bridge for guided conversion. If the adapter refuses 3.0.0 for insufficient internal flash, Carlink 4.18 can verify the refusal and offer **Install 2.7.1** on the same stick. Test CarPlay and save your backup before continuing to 3.0.0 in **Settings › Adapter Config**.
+
+Already running OCBM? See [Updating the adapter](#updating-the-adapter). After conversion, choose a connection method.
 
 - **Wi-Fi, with nothing to sideload:** the first set-up runs over USB direct, where you allow USB access when Android asks; from then on Carlink reaches the adapter over Wi-Fi, with no USB. See [Install for Wi-Fi](#install-for-wi-fi).
-- **The USB bridge, optional:** a small app sideloaded from a USB drive, for turn icons on the cluster and HUD and the rest of [What the USB bridge adds](#what-the-usb-bridge-adds). It works on its own or beside the Wi-Fi link. See [Install the USB bridge](#install-the-usb-bridge-optional).
+- **The USB bridge, optional after conversion:** a small app sideloaded from a USB drive, for turn icons on the cluster and HUD and the rest of [What the USB bridge adds](#what-the-usb-bridge-adds). It works on its own or beside the Wi-Fi link. See [Install the USB bridge](#install-the-usb-bridge-optional).
 
 ### Install for Wi-Fi
 
@@ -351,6 +355,8 @@ OCBM 3.0.0 updates OCBM 2.7.1 or newer. An adapter on 2.7.0 or older takes it in
 1. "Step 1 of 2" installs OCBM 2.7.1. It needs about 3.3 MB free on the adapter.
 2. Once the adapter runs 2.7.1, "Step 2 of 2" installs OCBM 3.0.0. It needs about 2 MB free.
 
+These steps apply to update packages for an existing OCBM installation. For a factory adapter or a flash-space refusal, follow the [installation guide](docs/INSTALL-OCBM.md).
+
 Step 2 never starts unasked. Carlink checks the room before each step: an adapter short of it is told how much it needs, and one still in its install trial (stock CarPlay kept) is asked to finish its install first, which makes the room.
 
 ### Known limits
@@ -368,20 +374,18 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.17** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.18** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
 
-### 4.17 Route shields and exit signs
+### 4.18 Guided installation and USB access
 
-Under **Settings › Cluster & HUD**, two experimental switches work independently. Both default to off for each iPhone and apply on the next guidance update, including the upcoming turn.
-
-- **Show route shields** adds up to two numbered highway signs per instruction for explicit Interstate, US, GA and SR labels such as I-575, US 41, GA-92 and SR 20.
-- **Show exit signs** adds a green sign for a numbered exit supplied separately by the iPhone, such as Exit 7 or Exit 273A. Exit names, complex ranges and numbers in street names stay as text.
-
-Carlink keeps the original words beneath each icon. The truck decides how to display inline images. Keep the USB bridge installed for GM cluster images. If a number is missing or hard to read, turn the switch off while parked to send plain text again.
+- The [installation guide](docs/INSTALL-OCBM.md) walks you through converting a stock adapter, checking the result and saving a backup.
+- If the adapter reports insufficient flash for OCBM 3.0.0, Carlink verifies the refusal and offers to install 2.7.1 first. You choose when to continue to 3.0.0.
+- Carlink handles a USB Bridge authorization refusal without crashing and points you to Bridge Configuration.
+- Cluster and HUD directions keep highway numbers and exits as text. The two experimental sign switches from 4.17 are removed because the tested GM HUD displayed only text. Turn arrows and lane guidance are unchanged.
 
 ### 4.16 HUD routing and music resume
 
@@ -480,10 +484,10 @@ During streaming, Carlink writes `[PERF]` records without opening Settings. **Sa
 
 ### Adapter
 
-This app requires a Carlinkit CPC200-CCPA. The app will flash it with a custom firmware. You may find the adapter here: 
+This app requires a compatible Carlinkit CPC200-CCPA (A15W). Verify the firmware in the [installation guide](docs/INSTALL-OCBM.md) before converting it. One adapter listing follows.
 https://a.co/d/08Xugr5Z
 
-The adapter runs lvalen91's OCBM userspace, installed and recovered per his documentation (`ocbm/docs/ops/`). Add phone and the phone order appear only when the adapter reports that it supports them. Lane guidance from the iPhone needs an adapter built with the lane guidance change.
+The adapter runs OCBM. Keep the first installation backup private and review the [recovery instructions](https://github.com/enigy/ocbm/blob/v3.0.0/docs/ops/01_RECOVERY.md) before removing stock CarPlay. Add phone and the phone order appear only when the adapter reports that it supports them. Lane guidance from the iPhone needs an adapter built with the lane guidance change.
 
 ### Modules
 

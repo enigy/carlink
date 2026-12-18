@@ -50,7 +50,20 @@ internal fun InstallGroup(carlinkManager: CarlinkManager) {
         // The values sit under the titles: as trailing text they were measured first, and in the right-hand column of
         // the 2400x960 screen they left "Adapte…" and "…" of the titles (bench 11-03).
         SettingRow(title = "Adapter firmware", subtitle = installLabel(current), icon = Icons.Default.Memory)
+        val offer by carlinkManager.adapterUpdate.offer.collectAsState()
+        val verifying by carlinkManager.adapterUpdate.verifying.collectAsState()
+        if (verifying && updating == UpdatePhase.Idle) {
+            GroupDivider()
+            SettingRow(title = "Verifying the update", subtitle = "Keep USB connected until the adapter finishes its startup test.", icon = Icons.Default.SystemUpdate)
+            return@SettingsGroup
+        }
+        if (updating == UpdatePhase.Idle) {
+            GroupDivider()
+            val guide = installGuide(current, offer)
+            SettingRow(title = guide.first, subtitle = guide.second, icon = Icons.Default.SystemUpdate)
+        }
         UpdateRow(carlinkManager, current)
+        if (verifying || updating is UpdatePhase.Updating) return@SettingsGroup
         GroupDivider()
         SettingRow(title = "Stock CarPlay", subtitle = stockLine(current.mode), icon = Icons.Default.SettingsBackupRestore)
         if (carlinkManager.offersStockRemoval(current)) RemoveStockRow(carlinkManager)
@@ -141,6 +154,27 @@ private fun UpdateRow(
         })
     }
 }
+
+internal fun installGuide(
+    install: OneFileInstall,
+    offer: UpdateOffer,
+): Pair<String, String> =
+    when {
+        install.mode == InstallMode.CONFIRMED ->
+            "Waiting for stock removal" to "End this drive normally. On the next start, let the self-test finish and return here for Update."
+        install.version == null ->
+            "Checking adapter firmware" to "Wait for a version before starting an update."
+        !com.carlink.ocbm.OcbmVersion
+            .newer("3.0.0", install.version) ->
+            "OCBM setup complete" to "Verify CarPlay reconnects. You can keep any remaining stock fallback."
+        offer is UpdateOffer.FinishFirst ->
+            "Step 3 · Make room for ${offer.pkg.version}" to "Tap Update after testing CarPlay. Removing stock requires your confirmation and a private backup."
+        offer is UpdateOffer.InPlace ->
+            "Next · Install ${offer.pkg.version}" to "Keep Carlink open over USB through the restart. Verify the version here before continuing."
+        offer is UpdateOffer.CannotTake ->
+            "Update paused" to "Check the message below. Allow up to three minutes for free space to refresh. Do not delete adapter files."
+        else -> "Checking for updates" to "Stay connected over USB. If no update appears, check your installation type."
+    }
 
 private fun stockLine(mode: InstallMode): String =
     when (mode) {

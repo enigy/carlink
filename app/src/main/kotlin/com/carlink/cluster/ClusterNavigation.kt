@@ -10,7 +10,7 @@ import com.carlink.ui.settings.DriverProfiles
 
 /**
  * The Cluster Navigation switch (Carlink). Carlink2 kept this in its AdapterConfigPreference; OCBM's
- * app has no such store, so it is a per-driver SharedPreferences file here, in the style of
+ * app has no such store, so it is a one-key SharedPreferences file here, in the style of
  * [com.carlink.ui.settings.DisplayModeStore].
  *
  * On by default, as in Carlink2 since [194]; an explicit choice the user made is kept. The switch
@@ -23,35 +23,6 @@ object ClusterNavigation {
     internal const val PREFS = "carlink_cluster_nav"
     private const val KEY_ENABLED = "enabled"
     private const val DEFAULT_ENABLED = true
-    private const val KEY_SHIELDS = "road_shields"
-
-    fun shieldsEnabled(
-        context: Context,
-        mac: String? = null,
-    ): Boolean = prefs(context, mac).getBoolean(KEY_SHIELDS, false)
-
-    fun setShields(
-        context: Context,
-        enabled: Boolean,
-        mac: String? = null,
-    ) {
-        prefs(context, mac).edit().putBoolean(KEY_SHIELDS, enabled).apply()
-    }
-
-    private const val KEY_EXITS = "exit_signs"
-
-    fun exitSignsEnabled(
-        context: Context,
-        mac: String? = null,
-    ): Boolean = prefs(context, mac).getBoolean(KEY_EXITS, false)
-
-    fun setExitSigns(
-        context: Context,
-        enabled: Boolean,
-        mac: String? = null,
-    ) {
-        prefs(context, mac).edit().putBoolean(KEY_EXITS, enabled).apply()
-    }
 
     /**
      * The Car App library reads this key from the APPLICATION's meta-data only

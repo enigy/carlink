@@ -332,7 +332,7 @@ object StickFiles {
         if (root.listFiles().size > 1) file.delete() else file.name = BAD
     }
 
-    private fun readAll(file: UsbFile): ByteArray {
+    internal fun readAll(file: UsbFile): ByteArray {
         val out = ByteArray(file.length.toInt())
         var at = 0
         while (at < out.size) {
