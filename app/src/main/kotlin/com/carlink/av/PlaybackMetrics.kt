@@ -59,12 +59,14 @@ class MusicRecovery(
     @Volatile var firstFillMs = 0
         private set
 
-    // Use spare space in the existing track once. Never enlarge the steady-state queue.
-    val fillTargetMs get() = if (firstFillMs == 0 && mode == MusicBuffer.DEFAULT) 150 else targetMs
+    // Only the initial fill and the first fill after a long gap use spare track capacity.
+    private var resumeFill = false
+    val fillTargetMs get() = if ((firstFillMs == 0 || resumeFill) && mode == MusicBuffer.DEFAULT) 150 else targetMs
 
     fun filled(ms: Int) {
         if (firstFillMs == 0) firstFillMs = ms
         appliedMs = ms
+        resumeFill = false
     }
 
     fun phoneStatus(status: Int) {
@@ -125,7 +127,8 @@ class MusicRecovery(
         return false
     }
 
-    fun refill() {
+    fun refill(afterPause: Boolean = false) {
+        resumeFill = afterPause
         refills++
     }
 
@@ -154,6 +157,12 @@ data class PerformanceSample(
 
 /** AAC-LC carries 1024 samples per access unit. Cover a 400 ms gap once, with a hard timeout. */
 internal object MusicStartup {
+    fun shouldQueue(
+        mode: MusicBuffer,
+        first: Boolean,
+        resumed: Boolean,
+    ): Boolean = mode == MusicBuffer.DEFAULT && (first || resumed)
+
     fun waitForBurst(
         rate: Int,
         queued: Int,

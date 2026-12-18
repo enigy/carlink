@@ -290,6 +290,10 @@ class UsbAdapterPlayer(
         if (current?.mediaType != MediaMetadata.MEDIA_TYPE_MUSIC || current.title.isNullOrBlank()) return false
         val description = current.artist?.takeIf { it.isNotBlank() } ?: current.title
         if (current.description != null && current.description != description) return false
+        // Media3 extrapolates between sparse phone position updates. Preserve that progress when
+        // invalidateState() rebuilds our snapshot for a description-only refresh. Never seek the phone.
+        val progress = currentPosition
+        synchronized(stateLock) { positionMs = progress }
         updateMediaMetadata(current.buildUpon().setDescription(if (current.description == null) description else null).build())
         return true
     }

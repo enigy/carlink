@@ -52,6 +52,7 @@ private class Slice {
     val latency = Samples()
     val acrossGap = Samples()
     val jitter = Samples()
+    val videoDispatch = Samples()
     var pictures = 0
     var rendered = 0
     var invalidHeads = 0
@@ -64,6 +65,7 @@ private class Slice {
         latency.merge(other.latency)
         acrossGap.merge(other.acrossGap)
         jitter.merge(other.jitter)
+        videoDispatch.merge(other.videoDispatch)
         invalidHeads += other.invalidHeads
         pictures += other.pictures
         rendered += other.rendered
@@ -72,7 +74,7 @@ private class Slice {
     fun report() =
         "${queued.report("queued")} invalidHeads=$invalidHeads ${packets.report("packet","Bytes")} " +
             "${spacing.report("arrival")} ${batches.report("batch","Packets")} pictures=$pictures frames=$rendered " +
-            "${latency.report("codec")} ${acrossGap.report("acrossGap")} ${jitter.report("jitter")}"
+            "${latency.report("codec")} ${acrossGap.report("acrossGap")} ${jitter.report("jitter")} ${videoDispatch.report("slowVideo")}"
 }
 
 /** The music lane can already be running before STREAMING. Retain only its first timestamps. */
@@ -154,6 +156,10 @@ internal class StreamTrace(
         if (firstPlay == Long.MIN_VALUE) firstPlay = now - start
     }
 
+    @Synchronized fun videoDelay(ms: Long) {
+        slice.videoDispatch.add(ms)
+    }
+
     @Synchronized fun picture(now: Long) {
         if (lastPicture >= 0 && now - lastPicture > 250) resumedAt = now
         lastPicture = now
@@ -214,7 +220,7 @@ internal class StreamTrace(
             "atMs=${now - start} spanMs=${now - from} firstPacketMs=${time(milestones[0])} " +
                 "firstWriteMs=${time(milestones[1])} firstPlayMs=${time(milestones[2])} ${old.report()}"
         val audioStart = milestones[0].coerceAtLeast(0)
-        record(now, event, emit)
+        recordHistory(history, start, now, event, emit)
         when {
             event >= 0 -> emit("trace=incident eventMs=${event - start} $line")
             from < until -> emit("trace=after $line")
@@ -222,17 +228,19 @@ internal class StreamTrace(
             else -> history.addLast(now to line)
         }
     }
+}
 
-    private fun record(
-        now: Long,
-        event: Long,
-        emit: (String) -> Unit,
-    ) {
-        val cutoff = (if (event >= 0) event else now) - 5000
-        while (history.isNotEmpty() && history.first().first <= cutoff) history.removeFirst()
-        if (event >= 0) {
-            history.forEach { emit("trace=before eventMs=${event - start} ${it.second}") }
-            history.clear()
-        }
+private fun recordHistory(
+    history: ArrayDeque<Pair<Long, String>>,
+    start: Long,
+    now: Long,
+    event: Long,
+    emit: (String) -> Unit,
+) {
+    val cutoff = (if (event >= 0) event else now) - 5000
+    while (history.isNotEmpty() && history.first().first <= cutoff) history.removeFirst()
+    if (event >= 0) {
+        history.forEach { emit("trace=before eventMs=${event - start} ${it.second}") }
+        history.clear()
     }
 }

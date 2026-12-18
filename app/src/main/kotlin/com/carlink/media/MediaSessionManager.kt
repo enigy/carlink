@@ -926,16 +926,15 @@ class MediaSessionManager(
             }
         }
 
-    private var sessionStarted = 0L
-    private var generation = 0
+    private val routing = HudRouting()
+    private val gmInstalled by lazy {
+        runCatching { context.packageManager.getApplicationInfo(WheelRoutingWatch.HUD_SERVICE, 0) }.isSuccess
+    }
 
-    private fun buildSession(
-        p: UsbAdapterPlayer,
-        id: String,
-    ): MediaLibrarySession =
+    private fun buildSession(p: UsbAdapterPlayer): MediaLibrarySession =
         MediaLibrarySession
             .Builder(context, p, libraryCallback)
-            .setId(id)
+            .setId(SESSION_ID)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     context,
@@ -977,8 +976,7 @@ class MediaSessionManager(
             // this manager is created by CarlinkManager with an application Context, not by
             // the service itself. The service obtains the live session via the companion
             // accessor [getMediaLibrarySession] when AAOS calls [MediaLibraryService.onGetSession].
-            mediaSession = buildSession(p, SESSION_ID)
-            sessionStarted = SystemClock.elapsedRealtime()
+            mediaSession = buildSession(p)
             synchronized(instanceLock) { currentInstance = this }
 
             if (BuildConfig.DEBUG) {
@@ -1531,6 +1529,7 @@ class MediaSessionManager(
      * kicks in (see class KDoc "KNOWN OS DEFICIENCY"). There is no app-side mitigation.
      */
     fun setInactive() {
+        routing.reset(SystemClock.elapsedRealtime())
         synchronized(sessionLock) {
             val p = player ?: return
             try {
@@ -1583,49 +1582,36 @@ class MediaSessionManager(
         return drivingLimitAllowsEdits(callback.knownParked(), limited) && callback.countsWheelPress() && currentInstance === this
     }
 
-    /** Keep the player, its position, artwork, transport callback and audio focus intact. */
-    internal fun reconnectHud(): Boolean {
+    // Never replace the session here. GM can keep sending wheel keys without binding RHMI to a new token.
+    internal fun hudStatus(): String {
+        val attached = WheelRoutingWatch.HUD_SERVICE in controllerPackages()
+        return routing.describe(attached, gmInstalled)
+    }
+
+    internal fun verifyHud(): Boolean = requestHud(false)
+
+    internal fun refreshHud(): Boolean = requestHud(true)
+
+    private fun requestHud(refresh: Boolean): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
-        return synchronized(sessionLock) {
-            val old = mediaSession ?: return false
-            val live = player ?: return false
-            val now = SystemClock.elapsedRealtime()
-            val coolingDown = generation > 0 && now - sessionStarted < 3000L
-            if (!hudAllowed() || !live.hasLiveSong() || coolingDown) return false
-            val replacement = createReplacement(live, old) ?: return false
-            mediaSession = replacement
-            generation++
-            val age = now - sessionStarted
-            sessionStarted = now
-            runCatching { old.release() }.onFailure { log("[HUD] old session release failed: ${it.javaClass.simpleName}") }
-            log("[HUD] generation=$generation ageMs=$age old=${System.identityHashCode(old)} new=${System.identityHashCode(replacement)}")
-            checkHud("reconnect")
-            true
-        }
+        if (!hudAllowed() || mediaSession == null) return false
+        val live = player ?: return false
+        val ready = runCatching { if (refresh) live.refreshSongInfo() else live.hasLiveSong() }.getOrDefault(false)
+        if (!ready) return false
+        routing.arm(SystemClock.elapsedRealtime())
+        log("[HUD] awaiting next wheel skip attached=${WheelRoutingWatch.HUD_SERVICE in controllerPackages()} refresh=$refresh")
+        checkHud(if (refresh) "manual" else "verify")
+        return true
     }
 
-    private fun createReplacement(
-        live: UsbAdapterPlayer,
-        old: MediaLibrarySession,
-    ): MediaLibrarySession? {
-        var candidate: MediaLibrarySession? = null
-        return runCatching {
-            val next = buildSession(live, "$SESSION_ID-${generation + 1}")
-            candidate = next
-            CarlinkMediaBrowserService.replaceRegisteredSession(old, next)
-            next
-        }.getOrElse { failure ->
-            runCatching { candidate?.release() }
-            log("[HUD] keeping current session: ${failure.javaClass.simpleName}")
-            null
+    private fun wheelVerdict(
+        routed: Boolean,
+        firstAt: Long,
+    ) {
+        if (routing.verdict(routed, firstAt)) {
+            log("[HUD] verification routed=$routed attached=${WheelRoutingWatch.HUD_SERVICE in controllerPackages()}")
         }
-    }
-
-    internal fun refreshHud(): Boolean {
-        if (!hudAllowed()) return false
-        val requested = runCatching { mediaSession != null && player?.refreshSongInfo() == true }.getOrDefault(false)
-        if (requested) WheelRoutingThread.onMain { checkHud("manual") }
-        return requested
+        checkHud(if (routed) "routed" else "raw")
     }
 
     private fun log(message: String) {
@@ -1726,7 +1712,7 @@ class MediaSessionManager(
                 windowMs = SKIP_ECHO_MS,
                 clock = SystemClock::elapsedRealtime,
                 scheduler = WheelRoutingThread.scheduler,
-                onVerdict = { routed -> currentInstance?.checkHud(if (routed) "routed" else "raw") },
+                onVerdict = { routed, firstAt -> currentInstance?.wheelVerdict(routed, firstAt) },
                 host =
                     WheelRoutingHost(
                         context = { currentInstance?.context },
@@ -1749,7 +1735,11 @@ class MediaSessionManager(
         fun wheelPressReachedAnotherSource() = watchWheel { it.onOtherSource() }
 
         /** [SWC] The adapter disconnected (its DISCONNECTED): the wheel-press counts since it connected, which can span several CarPlay sessions. Any thread. */
-        fun wheelDriveEnded() = watchWheel { it.endDrive() }
+        fun wheelDriveEnded() =
+            watchWheel {
+                it.endDrive()
+                currentInstance?.routing?.reset(SystemClock.elapsedRealtime())
+            }
 
         /**
          * Detach [expected] only if it is still the attached callback. COMPANION function:

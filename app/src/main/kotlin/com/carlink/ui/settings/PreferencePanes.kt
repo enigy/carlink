@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import com.carlink.audio.CallPaths
 import com.carlink.cluster.ClusterNavigation
 import com.carlink.logging.logWarn
 import com.carlink.media.MediaSessionManager
+import kotlinx.coroutines.delay
 
 /** Panes hold their controls to a readable width on a very wide head unit. */
 private val PANE_MAX_WIDTH = 1100.dp
@@ -102,41 +104,37 @@ private fun ResumeMusicRow() {
 
 @Composable
 internal fun HudSongRow(editable: Boolean) {
-    var reconnectStatus by remember(editable) { mutableStateOf<String?>(null) }
-    var status by remember(editable) { mutableStateOf("Resend the current song title to Android if the HUD stops updating.") }
+    var status by remember(editable) { mutableStateOf("Resend the current song title without interrupting CarPlay.") }
+    var routing by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            routing = MediaSessionManager.instance()?.hudStatus() ?: "Waiting for a media session."
+            delay(1000)
+        }
+    }
     SettingsGroup {
         SettingRow(title = "HUD song info", subtitle = if (editable) status else "Park to refresh song information.", icon = Icons.Default.Refresh) {
-            RowAction(
-                label = "Refresh",
-                enabled = editable,
-                onClick = {
-                    reconnectStatus = null
-                    status =
-                        if (MediaSessionManager.instance()?.refreshHud() == true) {
-                            "Refresh requested. Try a steering-wheel skip and check the HUD."
-                        } else {
-                            "End any call and play music through CarPlay before refreshing."
-                        }
-                },
-            )
+            RowAction(label = "Refresh", enabled = editable, onClick = {
+                status =
+                    if (MediaSessionManager.instance()?.refreshHud() == true) {
+                        "Title resent on the existing media session."
+                    } else {
+                        "End any call and play music through CarPlay before refreshing."
+                    }
+            })
         }
         GroupDivider()
-        SettingRow(
-            title = "HUD connection",
-            subtitle = reconnectStatus ?: "If Refresh did not help, replace the Android media session. The truck may briefly switch audio sources.",
-        ) {
-            RowAction(
-                label = "Reconnect HUD",
-                enabled = editable,
-                onClick = {
-                    reconnectStatus =
-                        if (MediaSessionManager.instance()?.reconnectHud() == true) {
-                            "New media session created. Skip a song and check the HUD."
-                        } else {
-                            "Could not reconnect. Play music outside a call and wait a few seconds before retrying."
-                        }
-                },
-            )
+        SettingRow(title = "HUD connection", subtitle = routing) {
+            RowAction(label = "Check HUD", enabled = editable, onClick = {
+                val manager = MediaSessionManager.instance()
+                status =
+                    if (manager?.verifyHud() == true) {
+                        routing = manager.hudStatus()
+                        "The current media session is unchanged."
+                    } else {
+                        "End any call and play music through CarPlay before checking."
+                    }
+            })
         }
     }
 }
