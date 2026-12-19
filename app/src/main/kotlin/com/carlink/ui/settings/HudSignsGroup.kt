@@ -41,7 +41,13 @@ internal fun HudSignsGroup(
         SwitchRow("Show exit signs", "Green signs for numbered exits", options.exits, { save(options.copy(exits = it)) }, enabled = editable)
         if (options.roads || options.exits) {
             GroupDivider()
-            SwitchRow("Automatically fit long instructions", "Reduce text size when space is limited", options.fit, { save(options.copy(fit = it)) }, enabled = editable)
+            SwitchRow(
+                "Automatically fit long instructions",
+                "Shorten highway directions and fit text to the HUD",
+                options.fit,
+                { save(options.copy(fit = it)) },
+                enabled = editable,
+            )
             GroupDivider()
             Text("HUD text size   ${options.percent}%", Modifier.padding(start = 32.dp, top = 16.dp), style = SettingsStyle.RowTitle)
             SettingsSlider(SliderLabel("HUD text size", "${options.percent}%"), options.percent, 60..180 step 5, editable) { save(options.copy(percent = it)) }

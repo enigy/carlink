@@ -67,7 +67,7 @@ class HudSignsTest {
         )) {
             val result = draw(cue)
             assertEquals(kind, result.families)
-            assertEquals(if (kind == "EXIT") "144x100" else "120x100", result.pixels)
+            assertEquals(mapOf("EXIT" to "164x100", "I" to "134x100")[kind] ?: "120x100", result.pixels)
         }
     }
 
@@ -77,16 +77,37 @@ class HudSignsTest {
         assertEquals("I", draw(cue, SignOptions(exits = false)).families)
         assertEquals("EXIT", draw(cue, SignOptions(roads = false)).families)
         assertNull(HudArtwork.render(cue, SignOptions(false, false)))
-        assertEquals("120x100", draw("I-575", SignOptions(percent = 180)).pixels)
+        assertEquals("134x100", draw("I-575", SignOptions(percent = 180)).pixels)
     }
 
     @Test fun fit() {
         val long = "Stay on I-575 SOUTH toward Atlanta"
         assertEquals(165, draw("Take Exit 123A").percent)
         assertTrue(draw(long).percent in 100..145)
-        assertTrue(draw(long).pixels.substringBefore("x").toInt() <= 1024)
+        assertTrue(draw(long).pixels.substringBefore("x").toInt() <= 874)
         assertEquals(180, draw(long, SignOptions(fit = false, percent = 180)).percent)
         assertEquals(90, draw(long, SignOptions(percent = 90)).percent)
+    }
+
+    @Test fun destinationBreak() {
+        assertEquals("I-575 SOUTH\ntoward Atlanta", HudSigns.wrap("I-575 SOUTH toward Atlanta"))
+        assertEquals("Highway 92\ntoward Alpharetta", HudSigns.wrap("Highway 92 toward Alpharetta"))
+    }
+
+    @Test fun preferredLayouts() {
+        val full = "Stay on I-575 SOUTH toward Atlanta"
+        val compact = "I-575 S toward Atlanta"
+        assertEquals(165, draw(compact).percent)
+        assertEquals(145, draw(full).percent)
+        assertEquals(165, draw("Exit 123A toward Marietta").percent)
+        assertTrue(draw(full).png.contentEquals(draw("Stay on $compact").png))
+        assertFalse(draw(full).png.contentEquals(draw(compact).png))
+        val long = "I-575 SOUTH toward Chattanooga"
+        assertTrue(draw("Stay on $long").png.contentEquals(draw(long).png))
+        assertFalse(draw("Merge onto $long").png.contentEquals(draw(long).png))
+        val manual = SignOptions(fit = false)
+        assertFalse(draw(full, manual).png.contentEquals(draw("Stay on $compact", manual).png))
+        assertFalse(draw("I-75 South Street").png.contentEquals(draw("I-75 S Street").png))
     }
 
     @Test fun fallback() {

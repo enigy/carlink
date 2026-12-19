@@ -48,8 +48,8 @@ internal data class HudArtwork(
     val families: String,
 ) {
     companion object {
-        // Slightly wider than the 1019 px long instruction marked in the truck.
-        private const val TARGET = 1024
+        // Lab 29 used the GM 306:35 image aspect ratio for 100 px signs.
+        private const val TARGET = 874
         private const val GAP = 14
         private val labels =
             Regex(
@@ -57,6 +57,8 @@ internal data class HudArtwork(
                     """(Interstate|I|U\.?S\.?(?: (?:Highway|Hwy|Route))?|GA|SR|State Route|State Highway|Highway|Hwy)[\p{Zs}\p{Pd}]+([1-9][0-9]{0,2}))(?![\p{L}\p{N}]|[.,][0-9])""",
                 RegexOption.IGNORE_CASE,
             )
+
+        private val direction = Regex("""^(NORTH|SOUTH|EAST|WEST)(?= towards? |$)""", RegexOption.IGNORE_CASE)
 
         private fun family(match: MatchResult): String {
             val prefix = match.groupValues[3].uppercase()
@@ -68,6 +70,16 @@ internal data class HudArtwork(
                 prefix == "HIGHWAY" || prefix == "HWY" -> "HWY"
                 else -> "SR"
             }
+        }
+
+        private fun roadWords(
+            words: String,
+            fit: Boolean,
+            previous: Any?,
+            family: String?,
+        ): String {
+            if (!fit || previous !is Bitmap || family == "EXIT") return words
+            return direction.replaceFirst(words, words.first().uppercase())
         }
 
         fun render(
@@ -84,7 +96,9 @@ internal data class HudArtwork(
                     .substring(offset, end)
                     .trim()
                     .takeIf { it.isNotEmpty() }
-                    ?.let { parts.add(it) }
+                    ?.let { words ->
+                        parts.add(roadWords(words, options.fit, parts.lastOrNull(), families.lastOrNull()))
+                    }
             }
             for (match in labels.findAll(text)) {
                 val kind = family(match)
@@ -110,17 +124,53 @@ internal data class HudArtwork(
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     color = Color.WHITE
                 }
+            if (options.fit) paint.textScaleX = 0.83f
+            // Keep the action when it fits at the truck-tested 145% or the user's lower setting.
+            // Only "Stay on" directly before a shield is redundant. Never drop a turn or exit.
+            val stayOnRoad = parts.first() == "Stay on" && families.first() != "EXIT"
+            if (options.fit && stayOnRoad && parts.size > 2) {
+                val width = measure(parts, paint, minOf(options.percent, 145)).sum() + padding(parts)
+                if (width > TARGET) return paintLayout(parts.drop(1), options, families, paint)
+            }
+            return paintLayout(parts, options, families, paint)
+        }
+
+        private fun padding(parts: List<Any>) = 12 + GAP * (parts.size - 1)
+
+        private fun measure(
+            parts: List<Any>,
+            paint: Paint,
+            scale: Int,
+        ): List<Int> {
+            paint.textSize = 54f * scale / 100f
+            return parts.map { if (it is Bitmap) it.width else ceil(paint.measureText(it as String)).toInt() }
+        }
+
+        private fun paintLayout(
+            parts: List<Any>,
+            options: SignOptions,
+            families: List<String>,
+            paint: Paint,
+        ): HudArtwork? {
             var scale = options.percent
 
-            fun measure(): List<Int> {
-                paint.textSize = 54f * scale / 100f
-                return parts.map { if (it is Bitmap) it.width else ceil(paint.measureText(it as String)).toInt() }
+            val padding = padding(parts)
+            var widths = measure(parts, paint, scale)
+            while (options.fit && scale > 135 && widths.sum() + padding > TARGET) {
+                scale -= 5
+                widths = measure(parts, paint, scale)
             }
-            val padding = 12 + GAP * (parts.size - 1)
-            var widths = measure()
+            if (options.fit && widths.sum() + padding > TARGET) {
+                val fixed = parts.filterIsInstance<Bitmap>().sumOf { it.width } + padding
+                val letters = widths.sum() + padding - fixed
+                if (letters > 0) {
+                    paint.textScaleX = (paint.textScaleX * (TARGET - fixed - parts.size) / letters).coerceIn(0.70f, 0.83f)
+                    widths = measure(parts, paint, scale)
+                }
+            }
             while (options.fit && scale > 60 && widths.sum() + padding > TARGET) {
                 scale -= 5
-                widths = measure()
+                widths = measure(parts, paint, scale)
             }
             val width = widths.sum() + padding
             if (width > if (options.fit) TARGET else 2048) return null
@@ -132,7 +182,7 @@ internal data class HudArtwork(
                     paint.getTextBounds(it, 0, it.length, bounds)
                     maxOf(bounds.bottom + shift, -bounds.top - shift)
                 } ?: 0f
-            val height = maxOf(100, ceil(2 * extent).toInt()) + 8
+            val height = maxOf(100, ceil(2 * extent).toInt() + 2)
             val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(image)
             var x = 6f
