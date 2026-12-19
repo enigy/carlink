@@ -61,6 +61,22 @@ class OcbmNavigationFeedTest {
     }
 
     @Test
+    fun numericRoadHintsOnlyAffectArtwork() {
+        OcbmNavigationFeed.onManeuver(maneuver(4, 1, "92\u00a0South", "GA-92"))
+        OcbmNavigationFeed.onManeuver(maneuver(5, 1, "I-575\u00a0South"))
+        OcbmNavigationFeed.onManeuver(maneuver(6, 3, "Merge onto 575\u00a0South"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(current = 4))
+        assertEquals("GA 92 South", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onRouteGuidance(guidance(current = 6))
+        val state = NavigationStateManager.state.value
+        assertEquals("Merge onto I 575 South", state.hudRoad)
+        assertEquals("Merge onto 575\u00a0South", state.stepCue)
+        assertEquals("Merge onto Hwy 75 North", HudRoad.resolve("Merge onto 75 North", "", "I-575 North"))
+        assertEquals("Merge onto Hwy 75 North", HudRoad.resolve("Merge onto 75 North", "", "I-75 South"))
+        assertEquals("Merge onto US 75 North", HudRoad.resolve("Merge onto 75 North", "US 75", "I-75 North"))
+    }
+
+    @Test
     fun liveManeuverAndLookAheadComeFromTheIndex0x5201Names() {
         OcbmNavigationFeed.onManeuver(maneuver(12, 2, "Turn right onto Main St", "Main St"))
         OcbmNavigationFeed.onManeuver(maneuver(13, 8, "Wade Green Rd", "Wade Green Rd", exit = "273"))

@@ -110,6 +110,31 @@ class HudSignsTest {
         assertFalse(draw("I-75 South Street").png.contentEquals(draw("I-75 S Street").png))
     }
 
+    @Test fun shortCompassWordsStayWhole() {
+        for (cue in listOf("I-575\u00a0South", "I-75\u00a0North", "US 66 East", "GA 92 West")) {
+            val short = cue.dropLastWhile { it.isLowerCase() }
+            for (percent in 60..180 step 5) {
+                val options = SignOptions(percent = percent)
+                val full = draw(cue, options)
+                assertEquals(percent, full.percent)
+                assertFalse(full.png.contentEquals(draw(short, options).png))
+            }
+        }
+        val long = "Stay on I-575 SOUTH toward Atlanta"
+        val small = SignOptions(percent = 75)
+        assertFalse(draw(long, small).png.contentEquals(draw("Stay on I-575 S toward Atlanta", small).png))
+    }
+
+    @Test fun numericDirections() {
+        assertEquals("HWY", draw("92\u00a0South").families)
+        assertEquals("HWY", draw("Merge onto 575\u00a0South").families)
+        assertNull(HudArtwork.render("92 South", SignOptions(roads = false)))
+        for (cue in listOf("92", "92 South Street", "Exit 92 South", "0 North", "92.5 South", "Turn in 92 feet")) {
+            assertNull(HudRoad.resolve(cue))
+        }
+        assertEquals("EXIT", draw("Exit 92 South").families)
+    }
+
     @Test fun fallback() {
         for (cue in listOf("Main St", "Exit 2.5 miles", "Exit 12345", "I-75th", "Highway 92B", "92", "I-575 " + "W".repeat(99))) {
             assertNull(cue, HudArtwork.render(cue, SignOptions()))

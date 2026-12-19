@@ -72,14 +72,19 @@ internal data class HudArtwork(
             }
         }
 
-        private fun roadWords(
-            words: String,
-            fit: Boolean,
-            previous: Any?,
-            family: String?,
-        ): String {
-            if (!fit || previous !is Bitmap || family == "EXIT") return words
-            return direction.replaceFirst(words, words.first().uppercase())
+        private fun compact(
+            parts: List<Any>,
+            families: List<String>,
+        ): List<Any> {
+            var sign = -1
+            return parts.map { part ->
+                if (part is Bitmap) sign++
+                if (part is String && families.getOrNull(sign)?.let { it != "EXIT" } == true) {
+                    direction.replaceFirst(part, part.first().uppercase())
+                } else {
+                    part
+                }
+            }
         }
 
         fun render(
@@ -87,20 +92,21 @@ internal data class HudArtwork(
             options: SignOptions,
         ): HudArtwork? {
             if (text.length > 160 || text.any { it.isISOControl() } || java.text.Bidi.requiresBidi(text.toCharArray(), 0, text.length)) return null
+            val cue = if (options.roads) HudRoad.resolve(text) ?: text else text
             val parts = mutableListOf<Any>()
             val families = mutableListOf<String>()
             var offset = 0
 
             fun words(end: Int) {
-                text
+                cue
                     .substring(offset, end)
                     .trim()
                     .takeIf { it.isNotEmpty() }
                     ?.let { words ->
-                        parts.add(roadWords(words, options.fit, parts.lastOrNull(), families.lastOrNull()))
+                        parts.add(words)
                     }
             }
-            for (match in labels.findAll(text)) {
+            for (match in labels.findAll(cue)) {
                 val kind = family(match)
                 if (!(if (kind == "EXIT") options.exits else options.roads)) continue
                 words(match.range.first)
@@ -109,7 +115,7 @@ internal data class HudArtwork(
                 offset = match.range.last + 1
             }
             if (families.isEmpty()) return null
-            words(text.length)
+            words(cue.length)
             if (parts.size == 1) return encode(parts.first() as Bitmap, 0, families)
             return compose(parts, options, families)
         }
@@ -124,11 +130,25 @@ internal data class HudArtwork(
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     color = Color.WHITE
                 }
-            if (options.fit) paint.textScaleX = 0.83f
+            if (!options.fit) return paintLayout(parts, options, families, paint)
+            paint.textScaleX = 0.83f
+            // Measure the entire cue with signs and gaps before shortening any words.
+            if (measure(parts, paint, options.percent).sum() + padding(parts) <= TARGET) {
+                return paintLayout(parts, options, families, paint)
+            }
+            return fitLong(compact(parts, families), options, families, paint)
+        }
+
+        private fun fitLong(
+            parts: List<Any>,
+            options: SignOptions,
+            families: List<String>,
+            paint: Paint,
+        ): HudArtwork? {
             // Keep the action when it fits at the truck-tested 145% or the user's lower setting.
             // Only "Stay on" directly before a shield is redundant. Never drop a turn or exit.
             val stayOnRoad = parts.first() == "Stay on" && families.first() != "EXIT"
-            if (options.fit && stayOnRoad && parts.size > 2) {
+            if (stayOnRoad && parts.size > 2) {
                 val width = measure(parts, paint, minOf(options.percent, 145)).sum() + padding(parts)
                 if (width > TARGET) return paintLayout(parts.drop(1), options, families, paint)
             }
