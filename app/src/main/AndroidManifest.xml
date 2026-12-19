@@ -90,6 +90,7 @@
     <!-- Package visibility (targetSdk 30+): binding the sideloaded USB bridge's service
          (usb/CarlinkBridge) returns null without this. -->
     <queries>
+        <package android:name="com.gm.domain.server.delayed" />
         <package android:name="android.car.usb.handler" />
         <!-- Bridge 1.0.9's update: the head unit's "install unknown apps" page for the bridge (BridgeUpdateHub). -->
         <intent>
@@ -322,6 +323,8 @@
                 android:resource="@xml/file_paths_albumart" />
         </provider>
 
+        <!-- Only the GM renderer can read the current, randomly addressed instruction. -->
+        <provider android:name=".navigation.HudSignProvider" android:authorities="${applicationId}.hudsign" android:exported="true" />
     </application>
 
 </manifest>

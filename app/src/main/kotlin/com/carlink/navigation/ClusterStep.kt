@@ -21,6 +21,7 @@ object ClusterStep {
     fun primary(
         state: NavigationState,
         context: Context,
+        primaryCue: String? = state.stepCue,
     ): Step {
         // Turn alert (Settings › Cluster): the normal or colored frame while it is on, else unchanged.
         val base = TurnAlert.decorate(ManeuverMapper.buildManeuver(state, context), context)
@@ -29,7 +30,7 @@ object ClusterStep {
         val step =
             runCatching {
                 val builder = Step.Builder().setManeuver(LaneIconComposer.maneuver(base, lanes, cfg, context))
-                state.stepCue?.let { builder.setCue(it) }
+                primaryCue?.let { builder.setCue(it) }
                 if (cfg.strip && lanes.isNotEmpty()) {
                     addLanes(builder, lanes)
                     builder.setLanesImage(LaneIconComposer.lanesImage(lanes, cfg.laneArgb))

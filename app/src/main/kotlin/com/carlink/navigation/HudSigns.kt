@@ -1,0 +1,102 @@
+package com.carlink.navigation
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import com.carlink.cluster.ClusterNavigation
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** Owned by the primary cluster session. Distance ticks reuse the active image. */
+internal class HudSigns(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val refresh: () -> Unit,
+) {
+    companion object {
+        // A soft target, not a vehicle limit. Only replace an existing word boundary.
+        private const val ROW_TARGET = 22
+        private val routePrefix = Regex("""(?i)(?:^| )(?:exit|i|us|u\.s\.|ga|sr|route|highway|hwy|interstate)$""")
+
+        fun wrap(text: String): String {
+            if (text.length <= ROW_TARGET || text.length > 160 || text.any { it.isISOControl() }) return text
+            val split =
+                text.indices
+                    .filter { i ->
+                        text[i] == ' ' &&
+                            i >= 5 &&
+                            i <= text.length - 6 &&
+                            !text[i - 1].isWhitespace() &&
+                            !text[i + 1].isWhitespace() &&
+                            text[i + 1] !in "·/," &&
+                            !routePrefix.containsMatchIn(text.take(i))
+                    }.minByOrNull { kotlin.math.abs(text.length - 2 * it) } ?: return text
+            return text.replaceRange(split, split + 1, "\n")
+        }
+
+        fun supported(context: Context): Boolean =
+            runCatching {
+                val app = context.packageManager.getApplicationInfo(HudSignProvider.DOMAIN, 0)
+                app.enabled && app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            }.getOrDefault(false)
+    }
+
+    private val available = supported(context)
+    private var key: Pair<String, SignOptions>? = null
+    private var frame: HudFrame? = null
+    private var task: Job? = null
+    private var unavailable = false
+
+    fun clear() {
+        task?.cancel()
+        task = null
+        key = null
+        HudSignProvider.active.compareAndSet(frame, null)
+        frame = null
+    }
+
+    fun cue(text: String?): String? {
+        if (!available || text == null) {
+            clear()
+            return text
+        }
+        val plain = wrap(text)
+        if (unavailable) return plain
+        val options = SignOptions.read(ClusterNavigation.prefs(context))
+        val next = text to options
+        if (key == next) return frame?.takeUnless { it.failed }?.uri ?: plain
+        clear()
+        key = next
+        if (options.roads || options.exits) {
+            task =
+                scope.launch {
+                    val artwork =
+                        withContext(Dispatchers.Default) {
+                            runCatching { HudArtwork.render(text, options) }.onFailure { signLog("plain fallback ${it.javaClass.simpleName}") }.getOrNull()
+                        } ?: return@launch
+                    if (key != next) return@launch
+                    val image = HudFrame("content://${context.packageName}.hudsign/${UUID.randomUUID()}", artwork)
+                    frame = image
+                    HudSignProvider.active.set(image)
+                    signLog("ready families=${artwork.families} text=${artwork.percent}% pixels=${artwork.pixels}")
+                    refresh()
+                    delay(3000)
+                    if (frame === image && (!image.written || image.failed)) {
+                        disable()
+                        refresh()
+                    }
+                }
+        }
+        return plain
+    }
+
+    fun disable() {
+        signLog("image delivery unavailable, using plain text for this session")
+        unavailable = true
+        clear()
+    }
+}
