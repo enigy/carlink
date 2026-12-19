@@ -395,7 +395,7 @@ class ClusterMainSession : Session() {
     }
 
     private fun sendTrip(state: NavigationState, navManager: NavigationManager): Trip {
-        val cue = signs?.cue(state.stepCue) ?: state.stepCue
+        val cue = signs?.cue(state.stepCue, state.hudRoad?.let { NavigationState.exitCue(state.exitInfo, it) }) ?: state.stepCue
         return try {
             TripBuilder.buildTrip(state, carContext, cue).also { navManager.updateTrip(it) }
         } catch (e: IllegalArgumentException) {

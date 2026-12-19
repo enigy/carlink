@@ -63,7 +63,10 @@ internal class HudSigns(
         frame = null
     }
 
-    fun cue(text: String?): String? {
+    fun cue(
+        text: String?,
+        artworkCue: String? = null,
+    ): String? {
         if (!available || text == null) {
             clear()
             return text
@@ -71,31 +74,41 @@ internal class HudSigns(
         val plain = wrap(text)
         if (unavailable) return plain
         val options = SignOptions.read(ClusterNavigation.prefs(context))
-        val next = text to options
+        val imageText = if (options.roads) artworkCue ?: text else text
+        val next = imageText to options
         if (key == next) return frame?.takeUnless { it.failed }?.uri ?: plain
         clear()
         key = next
         if (options.roads || options.exits) {
-            task =
-                scope.launch {
-                    val artwork =
-                        withContext(Dispatchers.Default) {
-                            runCatching { HudArtwork.render(text, options) }.onFailure { signLog("plain fallback ${it.javaClass.simpleName}") }.getOrNull()
-                        } ?: return@launch
-                    if (key != next) return@launch
-                    val image = HudFrame("content://${context.packageName}.hudsign/${UUID.randomUUID()}", artwork)
-                    frame = image
-                    HudSignProvider.active.set(image)
-                    signLog("ready families=${artwork.families} text=${artwork.percent}% pixels=${artwork.pixels}")
-                    refresh()
-                    delay(3000)
-                    if (frame === image && (!image.written || image.failed)) {
-                        disable()
-                        refresh()
-                    }
-                }
+            render(next, text)
         }
         return plain
+    }
+
+    private fun render(
+        next: Pair<String, SignOptions>,
+        text: String,
+    ) {
+        val (imageText, options) = next
+        task =
+            scope.launch {
+                val artwork =
+                    withContext(Dispatchers.Default) {
+                        runCatching { HudArtwork.render(imageText, options) }.onFailure { signLog("plain fallback ${it.javaClass.simpleName}") }.getOrNull()
+                    } ?: return@launch
+                if (key != next) return@launch
+                val image = HudFrame("content://${context.packageName}.hudsign/${UUID.randomUUID()}", artwork)
+                frame = image
+                HudSignProvider.active.set(image)
+                val source = if (imageText != text) "route" else "cue"
+                signLog("ready families=${artwork.families} text=${artwork.percent}% pixels=${artwork.pixels} source=$source")
+                refresh()
+                delay(3000)
+                if (frame === image && (!image.written || image.failed)) {
+                    disable()
+                    refresh()
+                }
+            }
     }
 
     fun disable() {

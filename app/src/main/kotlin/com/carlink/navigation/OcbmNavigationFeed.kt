@@ -241,6 +241,7 @@ object OcbmNavigationFeed {
                 guidance.copy(
                     maneuverType = step.cpManeuverType,
                     roadName = step.instructionText.takeIf { it.isNotEmpty() } ?: step.postManeuverRoadName.takeIf { it.isNotEmpty() } ?: guidance.roadName,
+                    hudRoad = HudRoad.resolve(step.instructionText, step.postManeuverRoadName, maneuvers[cur - 1]?.instructionText.orEmpty()),
                     exitAngle = step.exitAngle,
                     exitInfo = step.exitInfo,
                     nextManeuverType = next?.cpManeuverType,
