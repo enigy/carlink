@@ -213,6 +213,7 @@ internal fun ClusterPane(
                 ReconnectRow(live.clusterOn, onResetCluster)
             }
         }
+        HudSignsGroup(other?.mac, view.revision, directions)
         TurnAlertGroup()
         LaneGuidanceGroup()
     }

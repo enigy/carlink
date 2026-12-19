@@ -65,7 +65,7 @@ object ClusterNavigation {
     }
 
     /** The driver's file ([DriverProfiles]), the active one's unless [mac]: directions are a per-driver choice, on by default. */
-    private fun prefs(
+    internal fun prefs(
         context: Context,
         mac: String? = null,
     ) = context.applicationContext.getSharedPreferences(DriverProfiles.fileName(context, PREFS, mac), Context.MODE_PRIVATE)

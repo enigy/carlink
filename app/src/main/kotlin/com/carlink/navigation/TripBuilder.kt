@@ -33,6 +33,7 @@ object TripBuilder {
     fun buildTrip(
         state: NavigationState,
         context: Context,
+        primaryCue: String? = state.stepCue,
     ): Trip {
         val tripBuilder = Trip.Builder()
         // Single ETA reused across the current step, the next step, and the destination.
@@ -50,7 +51,7 @@ object TripBuilder {
         // text one turn AHEAD; reverted here. state.next* stays a look-ahead preview only.
         // [236] "Exit 273 · road" when the exit label is known, else the road name; lane guidance
         // tests from Settings › Cluster ride on it (ClusterStep).
-        val step = ClusterStep.primary(state, context)
+        val step = ClusterStep.primary(state, context, primaryCue)
 
         val stepEstimate =
             TravelEstimate

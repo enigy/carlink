@@ -21,8 +21,10 @@ import com.carlink.logging.logError
 import com.carlink.logging.logInfo
 import com.carlink.logging.logNavi
 import com.carlink.logging.logWarn
+import com.carlink.navigation.HudSigns
 import com.carlink.navigation.NavigationState
 import com.carlink.navigation.NavigationStateManager
+import com.carlink.navigation.SignOptions
 import com.carlink.navigation.TripBuilder
 import com.carlink.navigation.TurnAlert
 import com.carlink.ui.settings.TurnAlertStore
@@ -33,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -59,6 +62,7 @@ import kotlinx.coroutines.launch
  */
 class ClusterMainSession : Session() {
     private var navigationManager: NavigationManager? = null
+    private var signs: HudSigns? = null
     private var scope: CoroutineScope? = null
     private var isNavigating = false
 
@@ -170,6 +174,7 @@ class ClusterMainSession : Session() {
                 override fun onStopNavigation() {
                     logInfo("[CLUSTER_MAIN] onStopNavigation callback", tag = Logger.Tags.CLUSTER)
                     isNavigating = false
+                    signs?.clear()
                 }
 
                 override fun onAutoDriveEnabled() {
@@ -192,6 +197,17 @@ class ClusterMainSession : Session() {
         // Observe NavigationStateManager to relay Trip updates
         val sessionScope = CoroutineScope(Dispatchers.Main)
         scope = sessionScope
+        fun refreshSigns() {
+            val latest = NavigationStateManager.state.value
+            if (isNavigating && latest.isActive && primarySession.get() === this) processStateUpdate(latest, "HUD signs")
+        }
+        signs = HudSigns(carContext, sessionScope, ::refreshSigns)
+        sessionScope.launch {
+            SignOptions.changes.drop(1).collectLatest {
+                delay(250)
+                refreshSigns()
+            }
+        }
 
         sessionScope.launch {
             collectNavigationState()
@@ -206,6 +222,7 @@ class ClusterMainSession : Session() {
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onDestroy(owner: LifecycleOwner) {
+                    signs?.clear()
                     if (isPrimary) {
                         // Only the CURRENT primary clears the shared flag. The CAS fails when a
                         // newer session already claimed primary (e.g. this onDestroy is a late
@@ -232,6 +249,7 @@ class ClusterMainSession : Session() {
                                 )
                             }
                             isNavigating = false
+                            signs?.clear()
                         }
                         scope?.cancel()
                         scope = null
@@ -376,6 +394,17 @@ class ClusterMainSession : Session() {
         return true
     }
 
+    private fun sendTrip(state: NavigationState, navManager: NavigationManager): Trip {
+        val cue = signs?.cue(state.stepCue) ?: state.stepCue
+        return try {
+            TripBuilder.buildTrip(state, carContext, cue).also { navManager.updateTrip(it) }
+        } catch (e: IllegalArgumentException) {
+            if (cue == state.stepCue) throw e
+            signs?.disable()
+            TripBuilder.buildTrip(state, carContext).also { navManager.updateTrip(it) }
+        }
+    }
+
     // Translates navigation state into NavigationManager Trip updates; branch count = state cases.
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun processStateUpdate(
@@ -426,8 +455,7 @@ class ClusterMainSession : Session() {
             }
 
             try {
-                val trip = TripBuilder.buildTrip(state, carContext)
-                navManager.updateTrip(trip)
+                val trip = sendTrip(state, navManager)
                 // Nav-output heartbeat for the [NAV_HEALTH] diagnostic. See
                 // [ClusterBindingState.lastRelayElapsedMs].
                 ClusterBindingState.lastRelayElapsedMs = SystemClock.elapsedRealtime()
@@ -478,6 +506,7 @@ class ClusterMainSession : Session() {
                                 )
                             }
                             isNavigating = false
+                            signs?.clear()
                         }
                     }
                 }
@@ -503,6 +532,7 @@ class ClusterMainSession : Session() {
                 )
             }
             isNavigating = false
+            signs?.clear()
         }
     }
 

@@ -1,0 +1,194 @@
+package com.carlink.navigation
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.carlink.cluster.ClusterNavigation
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@RunWith(RobolectricTestRunner::class)
+class HudSignsTest {
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun draw(
+        text: String,
+        options: SignOptions = SignOptions(),
+    ) = requireNotNull(HudArtwork.render(text, options))
+
+    @Test fun nativeRows() {
+        val original = "North Peachtree Industrial Boulevard"
+        val wrapped = HudSigns.wrap(original)
+        assertEquals("North Peachtree\nIndustrial Boulevard", wrapped)
+        assertEquals(original, wrapped.replace('\n', ' '))
+        for (text in listOf("Main Street", "TOP A\nBOTTOM B", "A".repeat(40))) {
+            assertEquals(text, HudSigns.wrap(text))
+        }
+        for (label in listOf("Exit 123A", "US 66", "GA 92", "Highway 92")) {
+            assertTrue(HudSigns.wrap("Stay on $label toward Atlanta").contains(label))
+        }
+        val state = NavigationState(status = 1, roadName = original, nextManeuverType = 1, nextRoadName = "Main Street")
+        val trip = TripBuilder.buildTrip(state, ctx, wrapped)
+        val first = trip.steps.first()
+        val next = trip.steps.last()
+        assertEquals(wrapped, first.cue.toString())
+        assertEquals("Main Street", next.cue.toString())
+        assertEquals(original, state.stepCue)
+    }
+
+    @Test fun examples() {
+        for ((cue, kind) in mapOf(
+            "I-575" to "I",
+            "I‑75" to "I",
+            "GA 92" to "GA",
+            "Highway 92" to "HWY",
+            "SR-92" to "SR",
+            "State Route 92" to "SR",
+            "US 66" to "US",
+            "U.S. Highway 41" to "US",
+            "Exit 321B" to "EXIT",
+        )) {
+            val result = draw(cue)
+            assertEquals(kind, result.families)
+            assertEquals(if (kind == "EXIT") "144x100" else "120x100", result.pixels)
+        }
+    }
+
+    @Test fun independent() {
+        val cue = "Exit 321B · I-75 SOUTH"
+        assertEquals("EXIT+I", draw(cue).families)
+        assertEquals("I", draw(cue, SignOptions(exits = false)).families)
+        assertEquals("EXIT", draw(cue, SignOptions(roads = false)).families)
+        assertNull(HudArtwork.render(cue, SignOptions(false, false)))
+        assertEquals("120x100", draw("I-575", SignOptions(percent = 180)).pixels)
+    }
+
+    @Test fun fit() {
+        val long = "Stay on I-575 SOUTH toward Atlanta"
+        assertEquals(165, draw("Take Exit 123A").percent)
+        assertTrue(draw(long).percent in 100..145)
+        assertTrue(draw(long).pixels.substringBefore("x").toInt() <= 1024)
+        assertEquals(180, draw(long, SignOptions(fit = false, percent = 180)).percent)
+        assertEquals(90, draw(long, SignOptions(percent = 90)).percent)
+    }
+
+    @Test fun fallback() {
+        for (cue in listOf("Main St", "Exit 2.5 miles", "Exit 12345", "I-75th", "Highway 92B", "92", "I-575 " + "W".repeat(99))) {
+            assertNull(cue, HudArtwork.render(cue, SignOptions()))
+        }
+    }
+
+    @Test fun profiles() {
+        val first = ClusterNavigation.prefs(ctx, "11:22:33:44:55:66")
+        val second = ClusterNavigation.prefs(ctx, "aa:bb:cc:dd:ee:ff")
+        val custom = SignOptions(false, true, false, 145)
+        custom.save(first)
+        assertEquals(custom, SignOptions.read(first))
+        assertEquals(SignOptions(), SignOptions.read(second))
+    }
+
+    @Test fun currentOnly() {
+        val state = NavigationState(status = 1, roadName = "I-575", exitInfo = "123", nextManeuverType = 1, nextRoadName = "US 66")
+        val uri = "content://test.hudsign/example"
+        val original = TripBuilder.buildTrip(state, ctx)
+        val actual = TripBuilder.buildTrip(state, ctx, uri)
+        assertEquals(
+            uri,
+            actual.steps
+                .first()
+                .cue
+                .toString(),
+        )
+        assertEquals(
+            "US 66",
+            actual.steps
+                .last()
+                .cue
+                .toString(),
+        )
+        assertEquals(
+            original.steps
+                .first()
+                .maneuver!!
+                .type,
+            actual.steps
+                .first()
+                .maneuver!!
+                .type,
+        )
+        assertEquals(original.stepTravelEstimates.first().remainingDistance, actual.stepTravelEstimates.first().remainingDistance)
+        assertEquals("Exit 123 · I-575", state.stepCue)
+    }
+
+    private fun installRenderer() {
+        assertFalse(HudSigns.supported(ctx))
+        val pkg =
+            PackageInfo().apply {
+                packageName = HudSignProvider.DOMAIN
+                applicationInfo =
+                    ApplicationInfo().apply {
+                        packageName = HudSignProvider.DOMAIN
+                        flags = ApplicationInfo.FLAG_SYSTEM
+                        enabled = true
+                    }
+            }
+        shadowOf(ctx.packageManager).installPackage(pkg)
+        assertTrue(HudSigns.supported(ctx))
+    }
+
+    @Test fun timeoutRevertsToText() {
+        installRenderer()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val latch = CountDownLatch(2)
+        val signs = HudSigns(ctx, scope) { latch.countDown() }
+        try {
+            signs.cue("GA 92")
+            assertTrue(latch.await(6, TimeUnit.SECONDS))
+            assertNull(HudSignProvider.active.get())
+            assertEquals("GA 92", signs.cue("GA 92"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun session() {
+        installRenderer()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val latch = CountDownLatch(1)
+        val signs = HudSigns(ctx, scope) { latch.countDown() }
+        try {
+            assertEquals("I-575", signs.cue("I-575"))
+            assertTrue(latch.await(4, TimeUnit.SECONDS))
+            val uri = Uri.parse(signs.cue("I-575"))
+            val image = HudSignProvider.active.get()
+            assertNotNull(image)
+            assertSame(image, HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
+            assertNull(HudSignProvider.resolve(uri, "r", "other"))
+            assertNull(HudSignProvider.resolve(uri, "rw", HudSignProvider.DOMAIN))
+            assertNull(HudSignProvider.resolve(Uri.withAppendedPath(uri, "bad"), "r", HudSignProvider.DOMAIN))
+            assertEquals(uri.toString(), signs.cue("I-575"))
+            signs.cue("Main Street")
+            assertNull(HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
+        } finally {
+            signs.clear()
+            scope.cancel()
+        }
+    }
+}

@@ -374,11 +374,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.18** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.19** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.19 Highway and exit signs
+
+- On compatible GM systems, open **Settings → Cluster & HUD** to choose **Show highway signs** and **Show exit signs** independently for each phone. Both default to on. Turn both off to keep all directions in plain text.
+- **HUD text size** changes the words around a sign from 60% to 180% in 5% steps. The default is 165%. Signs keep their original artwork size. **Automatically fit long instructions** reduces the text as needed. The vehicle controls final display size.
+- Long text instructions can wrap across two rows at a word boundary. When a sign is shown, the current instruction is shared locally as a temporary image with GM’s renderer. Ordinary streets, unsupported displays and the next maneuver keep plain text. If the renderer misses the image, Carlink switches back to text for the session. Look for `[HUD_SIGN]` in exported logs.
 
 ### 4.18 Guided installation and USB access
 
