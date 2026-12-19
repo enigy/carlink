@@ -34,7 +34,11 @@ internal class HudSigns(
                             !text[i + 1].isWhitespace() &&
                             text[i + 1] !in "·/," &&
                             !routePrefix.containsMatchIn(text.take(i))
-                    }.minByOrNull { kotlin.math.abs(text.length - 2 * it) } ?: return text
+                    }.minByOrNull { i ->
+                        // GM accepts a literal LF in one plain cue. Keep the destination together.
+                        val fits = i <= ROW_TARGET && text.length - i - 1 <= ROW_TARGET
+                        if (fits && text.startsWith("toward ", i + 1, ignoreCase = true)) -1 else kotlin.math.abs(text.length - 2 * i)
+                    } ?: return text
             return text.replaceRange(split, split + 1, "\n")
         }
 
