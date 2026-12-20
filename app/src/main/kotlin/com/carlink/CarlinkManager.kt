@@ -91,7 +91,6 @@ import com.carlink.link.WifiLinkStore
 import com.carlink.logging.DriveLog
 import com.carlink.logging.DriveLogging
 import com.carlink.logging.LogExport
-import com.carlink.logging.LogRedactor
 import com.carlink.logging.LogTrail
 import com.carlink.logging.Logger
 import com.carlink.logging.ProbeLog
@@ -5527,8 +5526,7 @@ class CarlinkManager(
             )
         }
         logInfo(
-            "[PHONE] ${if (name.isEmpty()) LogRedactor.line(mac) else "<phone>"} (${obj.optString("model")}, " +
-                "${obj.optString("osName")} ${obj.optString("osVersion")})",
+            "[PHONE] ${com.carlink.av.audioDevice(obj.optString("model"), obj.optString("osVersion"))}",
             tag = Logger.Tags.PHONE,
         )
         // The list may already be on screen with a MAC for a label; rebuild it with the real name.
@@ -6171,7 +6169,9 @@ class CarlinkManager(
                     }
                     val details = output.report(config.width, config.height, decoder)
                     mediaPlayer?.recovery?.let { buffer = it.report }
-                    "$requested ${projection?.report.orEmpty()} codec=$codec $details $buffer"
+                    val phone = adapterPhone.identified?.let { knownStore?.snapshot?.devices?.get(it) }
+                    val device = com.carlink.av.audioDevice(phone?.model, phone?.osVersion)
+                    "$requested ${projection?.report.orEmpty()} codec=$codec $details $buffer $device"
                 })
             session.playbackContext = ::playbackContext
             measuredLanes = lanes

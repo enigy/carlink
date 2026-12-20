@@ -121,10 +121,10 @@ class MediaAudioPlayer(
     internal var performance: () -> StreamPerformance? = { null }
     internal val underrunTotal = AtomicLong(0)
     internal var underrunTiming: () -> String? = { null }
-    private val reportUnderrun: (Int, Boolean) -> String? = { delta, logging ->
+    private val reportUnderrun: (Int, Boolean, String) -> String? = { delta, logging, depths ->
         underrunTotal.addAndGet(delta.toLong())
         val phase = recovery.classify(delta)
-        val timing = "phase=$phase" + if (logging) " ${underrunTiming().orEmpty()}" else ""
+        val timing = "phase=$phase $depths" + if (logging) " ${underrunTiming().orEmpty()}" else ""
         performance()?.add(Metric.UNDERRUN, delta.toLong(), timing)
         timing
     }
@@ -412,6 +412,7 @@ class MediaAudioPlayer(
         if (!running.get()) return
         focus.onDecoded(audible)
         if (trk.gapSinceLastWrite(now) && ramp.start(now)) log.i("resume ramp triggered by the first media frame after a ${now - trk.lastWriteAt} ms gap")
+        performance()?.audio?.pcm(pcm, off, len, trk.channels)
         ramp.apply(pcm, off, len, ResumeRamp.Format(trk.channels, trk.rate), now)
         if (audible) {
             // The quiet -> audible edge, once per spell: the session flips to PLAYING on it.
@@ -656,7 +657,7 @@ internal class MediaTrack(
     attrs: AudioAttributes,
     private val log: ProbeLog.Logger,
     private val recovery: MusicRecovery,
-    private val reportUnderrun: (Int, Boolean) -> String?,
+    private val reportUnderrun: (Int, Boolean, String) -> String?,
 ) {
     private companion object {
         /** `carlink_native` `AudioConfig.bufferMultiplier` — 4x minimum absorbs the measured P99 jitter. */
@@ -786,8 +787,8 @@ internal class MediaTrack(
     ): Boolean {
         val now = SystemClock.elapsedRealtime()
         val gap = now - lastWriteAt
+        sampleQueue(now, audible && gap < 1500)
         checkStarvation(now, gap, audible)
-        sampleQueue()
         var o = off
         var remaining = len
         while (remaining > 0 && running.get()) {
@@ -819,11 +820,17 @@ internal class MediaTrack(
         if (session != null) session.trace.play(now) else earlyAudio()?.let { if (it.play < 0) it.play = now }
     }
 
-    private fun sampleQueue() {
+    private var lastDepth: Long? = null
+    private var minDepth: Long? = null
+    private var depthAt = 0L
+
+    private fun sampleQueue(
+        now: Long,
+        active: Boolean,
+    ) {
         val session = performance()
         if (session == null) {
             earlyAudio()?.let { if (it.write < 0) it.write = System.nanoTime() / 1_000_000 }
-            return
         }
         val playing = started && !paused
         val queued =
@@ -834,7 +841,13 @@ internal class MediaTrack(
             } else {
                 null
             }
-        session.trace.write(System.nanoTime() / 1_000_000, queued, playing)
+        recovery.queue(now, queued?.toInt(), active)
+        if (queued != null) {
+            minDepth = minOf(minDepth ?: queued, queued)
+            lastDepth = queued
+            depthAt = now
+        }
+        session?.trace?.write(System.nanoTime() / 1_000_000, queued, playing)
     }
 
     private fun checkStarvation(
@@ -947,9 +960,13 @@ internal class MediaTrack(
         val n = runCatching { track.underrunCount }.getOrDefault(underruns)
         val now = SystemClock.elapsedRealtime()
         val increase = recovery.observe(now, (n - underruns).coerceAtLeast(0), audible, gap)
+        val minimum = minDepth
+        minDepth = null
         if (n <= underruns) return false
         val logging = now - lastUnderrunLogAt >= UNDERRUN_LOG_INTERVAL_MS
-        val detail = reportUnderrun(n - underruns, logging)
+        val age = if (lastDepth == null) -1L else now - depthAt
+        val depths = "queueLastMs=${lastDepth ?: -1} queueMinSincePollMs=${minimum ?: -1} queueAgeMs=$age"
+        val detail = reportUnderrun(n - underruns, logging, depths)
         if (logging) {
             val timing = detail?.let { " · $it" }.orEmpty()
             log.w("media underrun +${n - underruns} (total $n) · last PCM write gap ${gap}ms$timing")

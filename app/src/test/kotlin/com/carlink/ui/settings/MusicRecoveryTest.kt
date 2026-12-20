@@ -79,17 +79,61 @@ class MusicRecoveryTest {
         }
     }
 
+    @Test fun repeatedLowQueueRaisesOnlyNextAdaptiveFill() {
+        for (mode in MusicBuffer.entries) {
+            val r = MusicRecovery(mode)
+            r.filled(125)
+            repeat(20) { r.queue(it.toLong(), 10, true) }
+            r.queue(300, 50, true)
+            assertEquals(mode.milliseconds, r.targetMs)
+            r.queue(650, 59, true)
+            assertEquals(if (mode == MusicBuffer.ADAPTIVE) 140 else mode.milliseconds, r.targetMs)
+            assertEquals(125, r.appliedMs)
+            assertEquals(0L, r.refills)
+        }
+    }
+
+    @Test fun lowReadingsExpireAndPausedPlaybackCannotRaiseTarget() {
+        val r = MusicRecovery(MusicBuffer.ADAPTIVE)
+        for (t in listOf(0L, 500L, 11000L)) r.queue(t, 20, true)
+        r.phoneStatus(0)
+        repeat(4) { r.queue(12000L + it * 500, 0, true) }
+        assertFalse(r.observe(14500, 1, true, 100))
+        assertEquals(120, r.targetMs)
+    }
+
+    @Test fun adaptiveRequiresThreeMinutesAndResetsAfterRefill() {
+        val r = MusicRecovery(MusicBuffer.ADAPTIVE)
+        r.observe(0, 0, true, 20)
+        r.observe(179999, 0, true, 20)
+        assertEquals(120, r.targetMs)
+        r.observe(180000, 0, true, 20)
+        assertEquals(100, r.targetMs)
+        r.refill(true)
+        r.observe(370000, 0, true, 20)
+        assertEquals(100, r.targetMs)
+    }
+
+    @Test fun lowQueueRaiseDoesNotBlockRecoveryOrDoubleIncrease() {
+        val r = MusicRecovery(MusicBuffer.ADAPTIVE)
+        repeat(3) { r.queue(it * 300L, 25, true) }
+        assertEquals(140, r.targetMs)
+        assertTrue(r.observe(700, 1, true, 150))
+        assertEquals(140, r.targetMs)
+        assertEquals(76800, r.capacity(16384, 192000))
+    }
+
     @Test fun adaptiveIgnoresPausesAndRateLimitsRecovery() {
         val r = MusicRecovery(MusicBuffer.ADAPTIVE)
         assertFalse(r.observe(1000, 2, false, 300))
         assertFalse(r.observe(4000, 2, true, 2000))
-        assertEquals(80, r.targetMs)
+        assertEquals(120, r.targetMs)
         assertTrue(r.observe(5000, 1, true, 120))
         assertFalse(r.observe(5050, 1, true, 120))
-        assertEquals(100, r.targetMs)
+        assertEquals(140, r.targetMs)
         for (n in 1..10) r.observe(5000L + n * 6000L, 1, true, 120)
-        assertEquals(160, r.targetMs)
-        for (n in 1..10) r.observe(65000L + n * 60000L, 0, true, 20)
-        assertEquals(40, r.targetMs)
+        assertEquals(200, r.targetMs)
+        for (n in 1..10) r.observe(65000L + n * 180000L, 0, true, 20)
+        assertEquals(80, r.targetMs)
     }
 }
