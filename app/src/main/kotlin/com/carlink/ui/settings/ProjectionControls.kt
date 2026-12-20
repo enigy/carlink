@@ -117,7 +117,7 @@ internal fun PlaybackControls(
     OnSettingsHidden { draft = saved.music }
     SectionLabel("Playback")
     SettingsGroup {
-        SettingRow(title = "Music buffer", subtitle = "Default 80 ms. Higher targets can add delay. Adaptive varies from 40 to 160 ms.")
+        SettingRow(title = "Music buffer", subtitle = "Default 80 ms. Higher targets can add delay. Adaptive starts at 120 ms and varies from 80 to 200 ms.")
         Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicBuffer.entries.chunked(3).forEach { group ->
                 ChoiceRow(options = group, selected = draft, onSelect = { draft = it }, available = { editable })

@@ -374,11 +374,19 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.21** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.22** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.22 Adaptive music buffering and crackle diagnostics
+
+Adaptive starts with a 120 ms prefill target. Three readings below 60 ms at least 250 ms apart within ten seconds, or an underrun during active playback, can increase the next fill by 20 ms. Increases are limited to one per five seconds. After three minutes of stable playback the target drops by 20 ms. The range is 80–200 ms. The playing queue can grow beyond the prefill target, so Adaptive can add latency.
+
+The `audioTotals` log line reports cumulative decoded sample peaks, full-scale sample counts and percentage, and the longest full-scale run in one channel. It also counts forwarded media RTP sequence gaps, late and duplicate packets, and unexpected timestamp steps between consecutive AAC-LC packets. Host arrival times include transport and scheduling delays. A sequence gap can reflect reordering. Full-scale samples alone do not establish audible clipping.
+
+Underrun events include the most recent queue estimate, its age and the minimum since the last poll. A value of -1 means unavailable. Polling cannot pinpoint the exact instant the queue emptied. The new diagnostics record numeric measurements and allowlisted phone model and OS versions. They do not record audio or device names.
 
 ### 4.21 Compass directions and highway sign recognition
 
@@ -477,7 +485,7 @@ Existing private loading photos and logos appear as **My photo** and **My logo**
 
 ### 4.05 playback controls
 
-Park before changing playback settings. In **Settings → Media and Calls → Playback**, choose the music prefill target. The default keeps the previous 80 ms target and track capacity. Choose 40, 120 or 160 ms to try a different tradeoff between delay and continuity. Adaptive starts at 80 ms and adjusts between 40 and 160 ms. A new target takes effect at the next fill. Select **Apply and restart CarPlay** to reconnect now or save for later. The actual fill depends on the size of each audio packet and the track capacity.
+Park before changing playback settings. In **Settings → Media and Calls → Playback**, choose the music prefill target. The default keeps the previous 80 ms target and track capacity. Choose 40, 120 or 160 ms to try a different tradeoff between delay and continuity. Adaptive starts at 120 ms and adjusts between 80 and 200 ms. Repeated low queue readings or underruns raise the target in 20 ms steps. Three minutes of stable playback lower it by one step. A new target takes effect at the next fill. Select **Apply and restart CarPlay** to reconnect now or save for later. The actual fill depends on the size of each audio packet and the track capacity.
 
 In **CarPlay projection**, Automatic keeps the previous codec policy. Prefer HEVC can lower Automatic FPS to 30 if necessary. H.264 omits the HEVC capability when an AVC decoder is available. The phone chooses the actual stream. Unsupported choices are unavailable. Restore defaults resets scale, frame rate and codec, preserving the music buffer.
 

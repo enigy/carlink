@@ -9,7 +9,7 @@ enum class MusicBuffer(
     DEFAULT("80 ms", 80),
     STABLE("120 ms", 120),
     MAXIMUM("160 ms", 160),
-    ADAPTIVE("Adaptive", 80),
+    ADAPTIVE("Adaptive", 120),
 }
 
 internal inline fun <reified T : Enum<T>> savedOption(

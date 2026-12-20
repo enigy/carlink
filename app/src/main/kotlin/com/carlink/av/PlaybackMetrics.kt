@@ -94,11 +94,51 @@ class MusicRecovery(
 
     val report get() =
         "musicBuffer=$mode targetMs=$targetMs appliedMs=$appliedMs refills=$refills firstFillMs=$firstFillMs " +
-            "startupUnderruns=$startupUnderruns pausedUnderruns=$pausedUnderruns playingUnderruns=$playingUnderruns"
+            "startupUnderruns=$startupUnderruns pausedUnderruns=$pausedUnderruns playingUnderruns=$playingUnderruns lowQueueRaises=$lowQueueRaises"
     val description get() = "Music buffer · $targetMs ms target · $appliedMs ms filled · $refills refills"
 
     private var stableSince = -1L
     private var lastIncrease = -1L
+
+    private var lowStart = -1L
+    private var lastLow = -1L
+    private var lowCount = 0
+
+    @Volatile private var lowQueueRaises = 0
+    private var lastRaise = -1L
+
+    // Count spaced readings so a single burst of writes cannot trigger a larger fill.
+    fun queue(
+        now: Long,
+        depth: Int?,
+        active: Boolean,
+    ) {
+        if (mode != MusicBuffer.ADAPTIVE) return
+        if (!active || depth == null || phonePlaying == false) {
+            lowCount = 0
+            stableSince = -1
+            return
+        }
+        if (depth >= 60) return
+        stableSince = now
+        if (lowCount > 0 && now - lastLow < 250) return
+        if (lowCount == 0 || now - lowStart > 10000) {
+            lowStart = now
+            lowCount = 0
+        }
+        lastLow = now
+        if (++lowCount >= 3) {
+            if (raise(now)) lowQueueRaises++
+            lowCount = 0
+        }
+    }
+
+    private fun raise(now: Long): Boolean {
+        if (targetMs >= 200 || (lastRaise >= 0 && now - lastRaise < 5000)) return false
+        lastRaise = now
+        targetMs += 20
+        return true
+    }
 
     fun observe(
         now: Long,
@@ -108,7 +148,8 @@ class MusicRecovery(
     ): Boolean {
         if (delta > 0) underruns += delta
         if (mode != MusicBuffer.ADAPTIVE) return false
-        if (!audible || gap >= 1500) {
+        if (!audible || gap >= 1500 || phonePlaying == false) {
+            lowCount = 0
             stableSince = -1
             return false
         }
@@ -116,18 +157,21 @@ class MusicRecovery(
             stableSince = now
             if (lastIncrease >= 0 && now - lastIncrease < 5000) return false
             lastIncrease = now
-            targetMs = minOf(160, targetMs + 20)
+            lowCount = 0
+            raise(now)
             return true
         }
         if (stableSince < 0) stableSince = now
-        if (now - stableSince >= 60_000) {
-            targetMs = maxOf(40, targetMs - 20)
+        if (now - stableSince >= 180_000) {
+            targetMs = maxOf(80, targetMs - 20)
             stableSince = now
         }
         return false
     }
 
     fun refill(afterPause: Boolean = false) {
+        lowCount = 0
+        stableSince = -1
         resumeFill = afterPause
         refills++
     }
@@ -136,7 +180,7 @@ class MusicRecovery(
         original: Int,
         bytesPerSecond: Int,
     ): Int {
-        val maxTarget = if (mode == MusicBuffer.ADAPTIVE) 160 else mode.milliseconds
+        val maxTarget = if (mode == MusicBuffer.ADAPTIVE) 200 else mode.milliseconds
         return if (mode == MusicBuffer.DEFAULT) original else maxOf(original, bytesPerSecond * maxTarget / 1000 * 2)
     }
 }

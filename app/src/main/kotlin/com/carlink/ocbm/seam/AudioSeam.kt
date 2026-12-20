@@ -60,6 +60,8 @@ class AudioSeam(
     /** When a packet arrives, in ms on a monotonic clock: what the catch-up after a link stall reads; tests pass their own. */
     private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
+    internal var diagnostics: () -> com.carlink.av.AudioDiagnostics? = { null }
+
     companion object {
         /** Generous vs any real RTP packet; a larger declared length is a desync, not a jumbo packet. */
         private const val MAX_MESSAGE = 1 shl 20
@@ -403,6 +405,7 @@ class AudioSeam(
         formats[scid] = f
         val changed = prev == null || prev.codec != f.codec || prev.rate != f.rate || prev.channels != f.channels || prev.atype != f.atype
         if (changed) {
+            if (SeamCrypto.isMediaAudioType(f.atype)) diagnostics()?.resetStream()
             log.i(
                 "audio format scid=$scid: codec=${codecName(f.codec)} ${f.rate}Hz " +
                     "${f.channels}ch atype=${f.atype} -> ${if (SeamCrypto.isMediaAudioType(f.atype)) "media" else "voice"}",
@@ -446,7 +449,13 @@ class AudioSeam(
     ): Boolean {
         val f = formats[scid] ?: return true
         if (len < RTP_HEADER || (b[at].toInt() and RTP_VERSION_MASK) != RTP_V2) return true
-        return catchUp.admit(scid, be32(b, at + RTP_TS_OFFSET), f.rate, nowMs(), streamName(f))
+        val ts = be32(b, at + RTP_TS_OFFSET)
+        val now = nowMs()
+        if (SeamCrypto.isMediaAudioType(f.atype)) {
+            val seq = ((b[at + 2].toInt() and 255) shl 8) or (b[at + 3].toInt() and 255)
+            diagnostics()?.packet(scid, seq, ts, now, f.codec == SeamCrypto.CODEC_AAC_LC)
+        }
+        return catchUp.admit(scid, ts, f.rate, now, streamName(f))
     }
 
     /** The stream's purpose for the catch-up's line, as the players route it (`default` is Siri at 16 kHz, nav at 48 kHz stereo). */
