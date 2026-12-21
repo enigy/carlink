@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import com.carlink.logging.Logger
 import com.carlink.logging.ProbeLog
 import com.carlink.ocbm.seam.VoiceTag
 import java.io.InputStream
@@ -211,13 +212,16 @@ class VoiceRouter(
         // nothing there.
         sweeper =
             Thread({
+                var nextSweep = 0L
                 while (running.get()) {
                     try {
-                        Thread.sleep(KEEPALIVE_TICK_MS)
+                        Thread.sleep(if (serviceSpeech()) 10L else KEEPALIVE_TICK_MS)
                     } catch (_: InterruptedException) {
                         return@Thread
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
+                    if (now < nextSweep) continue
+                    nextSweep = now + KEEPALIVE_TICK_MS
                     runCatching { synchronized(sinks) { sinks.values.forEach { it.keepAlive(now) } } }
                     runCatching { assistantTick(now) }
                     runCatching {
@@ -231,6 +235,14 @@ class VoiceRouter(
                 isDaemon = true
                 start()
             }
+    }
+
+    // Snapshot under the map lock, then service each sink under its own I/O lock.
+    private fun serviceSpeech(): Boolean {
+        val (nav, siri) = synchronized(sinks) { sinks[Purpose.NAV] to sinks[Purpose.ASSISTANT] }
+        nav?.service()
+        siri?.service()
+        return nav != null || siri != null
     }
 
     private var sweeper: Thread? = null
@@ -485,6 +497,12 @@ class VoiceRouter(
 
     // ---- one sink per purpose ----------------------------------------------------------------
 
+    private fun Sink.matches(
+        r: Int,
+        c: Int,
+        cod: Int,
+    ): Boolean = rate == r && channels == c && codec == cod
+
     private inner class Sink(
         val p: Purpose,
     ) {
@@ -498,18 +516,63 @@ class VoiceRouter(
         /** True only after a configure() that fully succeeded; guards the format-change branch. */
         @Volatile var isConfigured = false
 
-        fun matches(
-            r: Int,
-            c: Int,
-            cod: Int,
-        ): Boolean = rate == r && channels == c && codec == cod
-
         @Volatile var lastAudioAt = 0L
 
         /** [AudioDecoders] path for this sink's codec: PCM passthrough or an AAC MediaCodec. */
         @Volatile private var decoder: AudioDecoder? = null
 
         @Volatile private var track: AudioTrack? = null
+        private val speech = p == Purpose.NAV || p == Purpose.ASSISTANT
+        private var output: SpeechOutput? = null
+
+        private inner class SpeechOutput(
+            r: Int,
+            c: Int,
+            var lastReport: Long,
+        ) {
+            val queue = SpeechQueue(r, c)
+            var lastPacket = -1L
+            var silenceFrames = 0L
+            private var packets = 0L
+            private var peakGap = 0L
+            private var outputStarted = false
+
+            fun packet(now: Long) {
+                if (lastPacket >= 0) peakGap = maxOf(peakGap, now - lastPacket)
+                lastPacket = now
+                packets++
+            }
+
+            fun write(
+                t: AudioTrack,
+                data: ByteArray,
+                off: Int,
+                size: Int,
+            ): Int {
+                val written = t.write(data, off, size, AudioTrack.WRITE_NON_BLOCKING)
+                if (written < 0) log.w("${p.label}: speech write error $written")
+                if (!outputStarted && written >= 0) {
+                    t.play()
+                    outputStarted = true
+                }
+                return written
+            }
+
+            fun report(
+                t: AudioTrack,
+                reason: String,
+            ) {
+                val q = queue
+                val aac = decoder as? MediaCodecAacDecoder
+                val under = runCatching { t.underrunCount }.getOrDefault(-1)
+                Logger.i(
+                    "speech=${p.label} reason=$reason rate=$rate channels=$channels packets=$packets maxGapMs=$peakGap " +
+                        "inputTimeouts=${aac?.inputTimeouts ?: 0} rejectedInputs=${aac?.rejectedInputs ?: 0} underruns=$under " +
+                        "silenceFrames=$silenceFrames ${q.report()}",
+                    Logger.Tags.PERF,
+                )
+            }
+        }
 
         @Volatile private var focus: AudioFocusRequest? = null
 
@@ -554,10 +617,11 @@ class VoiceRouter(
             // Only between bursts: while audio is flowing the stream is its own keep-alive, and once
             // the idle window expires the sweeper releases us and hands the volume context back.
             val quiet = now - lastAudioAt
-            if (quiet < KEEPALIVE_AFTER_MS || quiet > p.idleMs) return
-            if (now < nextSilenceAt) return
+            if (quiet !in KEEPALIVE_AFTER_MS..p.idleMs || now < nextSilenceAt) return
             synchronized(io) {
                 val tk = track ?: return
+                val speechOutput = output ?: return
+                if (!speechOutput.queue.allowSilence(now) || now - speechOutput.lastPacket < KEEPALIVE_AFTER_MS) return
                 nextSilenceAt =
                     if (nextSilenceAt == 0L || now - nextSilenceAt > KEEPALIVE_PERIOD_MS) {
                         now + KEEPALIVE_PERIOD_MS
@@ -568,7 +632,7 @@ class VoiceRouter(
                     if (tk.playState != AudioTrack.PLAYSTATE_PLAYING) tk.play()
                     val frames = rate * KEEPALIVE_PERIOD_MS / 1000
                     val buf = ByteArray(frames.toInt() * 2 * maxOf(channels, 1))
-                    tk.write(buf, 0, buf.size, AudioTrack.WRITE_NON_BLOCKING)
+                    speechOutput.silenceFrames += tk.write(buf, 0, buf.size, AudioTrack.WRITE_NON_BLOCKING).coerceAtLeast(0) / (channels * 2)
                 }.onFailure { nextSilenceAt = 0L }
             }
         }
@@ -611,6 +675,10 @@ class VoiceRouter(
                 tk = openTrack(attrs, r, c)
                 dec = AudioDecoders.open(cod, r, c)
 
+                if (speech) {
+                    output = SpeechOutput(r, c, now)
+                    nextSilenceAt = 0
+                }
                 decoder = dec
                 track = tk
                 rate = r
@@ -641,6 +709,7 @@ class VoiceRouter(
                 val t = track ?: return
                 val d = decoder ?: return
                 try {
+                    output?.packet(android.os.SystemClock.elapsedRealtime())
                     d.decode(au, 0, au.size) { pcm, off, len ->
                         // render() may release the sink (dead track) mid-decode; later callbacks of the
                         // same decode then see decoder == null and must not touch the released track.
@@ -705,7 +774,7 @@ class VoiceRouter(
                 .build()
                 .also { t ->
                     try {
-                        t.play()
+                        if (!speech) t.play()
                     } catch (e: Throwable) {
                         runCatching { t.release() }
                         throw e
@@ -730,6 +799,10 @@ class VoiceRouter(
             } else if (lastAudioAt == 0L) {
                 lastAudioAt = android.os.SystemClock.elapsedRealtime()
             }
+            output?.queue?.let {
+                it.offer(pcm, off, len, android.os.SystemClock.elapsedRealtime())
+                return true
+            }
             var o = off
             val end = off + len
             while (o < end) {
@@ -749,6 +822,29 @@ class VoiceRouter(
             return true
         }
 
+        // Retry even after the last input packet. A short prompt may end before the prefill threshold.
+        fun service() {
+            synchronized(io) {
+                val t = track ?: return
+                val out = output ?: return
+                val now = android.os.SystemClock.elapsedRealtime()
+                try {
+                    if (out.lastPacket >= 0 && now - out.lastPacket in 10L..200L) {
+                        (decoder as? MediaCodecAacDecoder)?.drainOutput { pcm, off, len -> render(pcm, off, len, t) }
+                    }
+                    if (!out.queue.drain(now) { data, offset, size -> out.write(t, data, offset, size) }) {
+                        release()
+                    } else if (now - out.lastReport >= 2000) {
+                        out.report(t, "sample")
+                        out.lastReport = now
+                    }
+                } catch (e: IllegalStateException) {
+                    log.e("${p.label}: output ${e.javaClass.simpleName}")
+                    release()
+                }
+            }
+        }
+
         fun stats(): String {
             synchronized(io) {
                 val t = track ?: return "${p.label}: no track"
@@ -764,6 +860,8 @@ class VoiceRouter(
         fun release() =
             synchronized(io) {
                 val t = track
+                if (t != null) output?.report(t, "release")
+                output = null
                 track = null
                 runCatching { t?.pause() }
                 runCatching { t?.flush() }

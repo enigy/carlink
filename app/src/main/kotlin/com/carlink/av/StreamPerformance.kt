@@ -23,6 +23,8 @@ internal class StreamPerformance(
     private var quietReason = ""
     private val start = clock()
     val audio = AudioDiagnostics()
+    val navAudio = AudioDiagnostics()
+    val siriAudio = AudioDiagnostics()
     val trace = StreamTrace(start)
     private val prefix = "session=${ids.incrementAndGet()} route=${route.replace(' ', '_')}"
     private val monitor = ProjectionMonitor()
@@ -196,6 +198,8 @@ internal class StreamPerformance(
         val totals = Metric.entries.filter { direct || it != Metric.USB }.joinToString(" ") { "${it.key}=${values[it.ordinal] - if (summary) 0 else previous[it.ordinal]}" }
         val maxima = Peak.entries.joinToString(" ") { "${it.key}MaxMs=${peaks[it.ordinal].read(summary)}" }
         val ongoing = quietSince?.let { now - it } ?: 0L
+        navAudio.packetReport()?.let { emit("$prefix voiceRtp=nav $it") }
+        siriAudio.packetReport()?.let { emit("$prefix voiceRtp=siri $it") }
         audio.report()?.let { emit("$prefix audioTotals $it") }
         emit(
             "$prefix $kind=$duration ${format()} fps=$fps inputFps=$inputFps ${rates.text()} $totals $maxima longestQuietMs=${maxOf(

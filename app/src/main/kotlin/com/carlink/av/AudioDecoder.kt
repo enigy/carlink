@@ -75,6 +75,10 @@ class MediaCodecAacDecoder(
     override val name: String,
 ) : AudioDecoder {
     private val info = MediaCodec.BufferInfo()
+    internal var inputTimeouts = 0L
+        private set
+    internal var rejectedInputs = 0L
+        private set
 
     private companion object {
         /** Long enough for a healthy decoder to free an input buffer; short enough not to stall the lane. */
@@ -97,7 +101,10 @@ class MediaCodecAacDecoder(
         len: Int,
     ) {
         val inIdx = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
-        if (inIdx < 0) return
+        if (inIdx < 0) {
+            inputTimeouts++
+            return
+        }
         // A dequeued index MUST be queued back on EVERY path, including the null-buffer and
         // too-large ones. Input buffers are a fixed pool of 4-8; leaking them makes
         // dequeueInputBuffer return TRY_AGAIN_LATER forever — silent dead audio with a full
@@ -111,11 +118,12 @@ class MediaCodecAacDecoder(
                 size = len
             }
         } finally {
+            if (size == 0) rejectedInputs++
             codec.queueInputBuffer(inIdx, 0, size, System.nanoTime() / 1000, 0)
         }
     }
 
-    private fun drainOutput(sink: (ByteArray, Int, Int) -> Unit) {
+    internal fun drainOutput(sink: (ByteArray, Int, Int) -> Unit) {
         var outIdx = codec.dequeueOutputBuffer(info, 0)
         while (outIdx >= 0) {
             val ob = codec.getOutputBuffer(outIdx)

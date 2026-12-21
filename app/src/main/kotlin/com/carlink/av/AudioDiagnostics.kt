@@ -100,10 +100,15 @@ internal class AudioDiagnostics {
     }
 
     @Synchronized
+    fun packetReport(): String? = if (packets == 0L) null else packetTotals()
+
+    private fun packetTotals() = "rtpPackets=$packets seqGaps=$gaps late=$late duplicates=$duplicates aacStepChanges=$jumps hostGapMaxMs=$maxGap arrivalsWithin1ms=$bursts"
+
+    @Synchronized
     fun report(): String? {
         if (samples == 0L && packets == 0L) return null
         val percent = String.format(Locale.ROOT, "%.6f", saturated * 100.0 / maxOf(1L, samples))
         return "pcmSamples=$samples peakAbs=$peak fullScale=$saturated fullScalePct=$percent maxRun=$longest " +
-            "rtpPackets=$packets seqGaps=$gaps late=$late duplicates=$duplicates aacStepChanges=$jumps hostGapMaxMs=$maxGap arrivalsWithin1ms=$bursts"
+            packetTotals()
     }
 }

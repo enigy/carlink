@@ -65,7 +65,11 @@ class OcbmAvLanes(
     /** ONE instance for both audio channels — the scid key and format tables are shared. */
     val mediaPipe = SeamPipe(mediaCapacityBytes, name = "cp-audio", log = log)
     val voicePipe = SeamPipe(voiceCapacityBytes, name = "cp-voice", log = log)
-    val audioSeam = AudioSeam(mediaPipe, voicePipe, log).also { it.diagnostics = { performance?.audio } }
+    val audioSeam =
+        AudioSeam(mediaPipe, voicePipe, log).also {
+            it.diagnostics = { performance?.audio }
+            it.voiceDiagnostics = { nav -> if (nav) performance?.navAudio else performance?.siriAudio }
+        }
 
     val metadataSeam = MetadataSeam(log, onMetadata)
 

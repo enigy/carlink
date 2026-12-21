@@ -60,6 +60,16 @@ class AudioSeam(
     /** When a packet arrives, in ms on a monotonic clock: what the catch-up after a link stall reads; tests pass their own. */
     private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
+    internal var voiceDiagnostics: (Boolean) -> com.carlink.av.AudioDiagnostics? = { null }
+
+    private fun metrics(f: Format) =
+        when {
+            SeamCrypto.isMediaAudioType(f.atype) -> diagnostics()
+            f.atype == SeamCrypto.ATYPE_SPEECH_RECOGNITION -> voiceDiagnostics(false)
+            f.atype == SeamCrypto.ATYPE_DEFAULT -> voiceDiagnostics(f.rate >= NAV_MIN_RATE && f.channels >= 2)
+            else -> null
+        }
+
     internal var diagnostics: () -> com.carlink.av.AudioDiagnostics? = { null }
 
     companion object {
@@ -405,7 +415,7 @@ class AudioSeam(
         formats[scid] = f
         val changed = prev == null || prev.codec != f.codec || prev.rate != f.rate || prev.channels != f.channels || prev.atype != f.atype
         if (changed) {
-            if (SeamCrypto.isMediaAudioType(f.atype)) diagnostics()?.resetStream()
+            metrics(f)?.resetStream()
             log.i(
                 "audio format scid=$scid: codec=${codecName(f.codec)} ${f.rate}Hz " +
                     "${f.channels}ch atype=${f.atype} -> ${if (SeamCrypto.isMediaAudioType(f.atype)) "media" else "voice"}",
@@ -451,9 +461,9 @@ class AudioSeam(
         if (len < RTP_HEADER || (b[at].toInt() and RTP_VERSION_MASK) != RTP_V2) return true
         val ts = be32(b, at + RTP_TS_OFFSET)
         val now = nowMs()
-        if (SeamCrypto.isMediaAudioType(f.atype)) {
+        metrics(f)?.let { counters ->
             val seq = ((b[at + 2].toInt() and 255) shl 8) or (b[at + 3].toInt() and 255)
-            diagnostics()?.packet(scid, seq, ts, now, f.codec == SeamCrypto.CODEC_AAC_LC)
+            counters.packet(scid, seq, ts, now, f.codec == SeamCrypto.CODEC_AAC_LC)
         }
         return catchUp.admit(scid, ts, f.rate, now, streamName(f))
     }
