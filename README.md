@@ -374,11 +374,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.22** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.23** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.23 Navigation and Siri speech
+
+Navigation instructions and Siri responses now have separate playback queues. Each starts with a 50 ms prefill target. A short prompt can start on the timer even when it has less audio. When Android accepts only part of a write, Carlink retries the remaining speech before sending newer samples. Siri keep-alive silence waits for queued speech to drain. The music buffer setting still applies only to media.
+
+The performance log labels navigation and assistant playback as `speech=nav` and `speech=siri`. Each release report shows totals for that track. Partial and zero writes indicate retries. Check discarded and pending frames, decoder timeouts and underruns separately. The queue holds up to 500 ms and expires speech after 500 ms without write progress to avoid replaying stale instructions. The `voiceRtp` counters cover forwarded packets over the session. These diagnostics do not store speech or transcripts.
 
 ### 4.22 Adaptive music buffering and crackle diagnostics
 
