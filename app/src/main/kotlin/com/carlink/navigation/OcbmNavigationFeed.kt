@@ -56,6 +56,7 @@ object OcbmNavigationFeed {
                 clearLocked()
             }
         }
+    private val roads = HudRoadContext()
     private val maneuvers = sortedMapOf<Int, Iap2ManeuverData>()
     private var currentIndex: Int? = null
     private var guidance = NavigationState()
@@ -106,6 +107,7 @@ object OcbmNavigationFeed {
                 main.removeCallbacks(endRunnable)
             }
             if (obj.has("currentManeuverIndex")) currentIndex = obj.optInt("currentManeuverIndex")
+            if (roads.guidance(obj, currentIndex)) pruneRoute()
             if (obj.has("presentLaneGuidance")) laneShowing = obj.optInt("presentLaneGuidance") != 0
             if (obj.has("laneGuidanceCurrentIndex")) laneCurrent = obj.optInt("laneGuidanceCurrentIndex")
             guidance =
@@ -117,6 +119,7 @@ object OcbmNavigationFeed {
                     destinationName = obj.optString("destinationName").takeIf { it.isNotEmpty() } ?: guidance.destinationName,
                 )
             if (routeDirty) {
+                roads.preview(maneuvers)
                 ComposedIconStore.populateFromRoute(Iap2RouteData(maneuvers.values.toList()))
                 routeDirty = false
             }
@@ -148,6 +151,7 @@ object OcbmNavigationFeed {
                     exitInfo = obj.optString("exitInfo").takeIf { it.isNotEmpty() },
                 )
             val changed = maneuvers[index] != m
+            if (roads.record(m, maneuvers[index], obj)) pruneRoute()
             maneuvers[index] = m
             if (changed) routeDirty = true
             if (obj.has("linkedLaneGuidance")) linkedLanes[index] = obj.optInt("linkedLaneGuidance")
@@ -158,10 +162,10 @@ object OcbmNavigationFeed {
                     tag = Logger.Tags.NAVI,
                 )
             }
-            // Republish only if this maneuver is the live one or its successor — otherwise wait for 0x5201.
+            // A late preceding step can identify an otherwise unsigned merge.
             val cur = currentIndex
-            val isLiveOrNext = cur != null && (index == cur || index == nextIndexAfter(cur))
-            if (changed && isLiveOrNext) publishLocked()
+            val affectsLive = cur != null && (index in cur - 4..cur || index == nextIndexAfter(cur))
+            if (changed && affectsLive) publishLocked()
         }
     }
 
@@ -211,10 +215,18 @@ object OcbmNavigationFeed {
     /** Snapshot for diagnostics: maneuvers held and the live index. */
     fun describe(): String = synchronized(lock) { "maneuvers=${maneuvers.size} current=$currentIndex published=$published" }
 
+    private fun pruneRoute() {
+        roads.retain(maneuvers)
+        linkedLanes.keys.retainAll(maneuvers.keys)
+        routeDirty = true
+        ComposedIconStore.clear()
+    }
+
     private fun clearLocked() {
         endPending = false
         zeroRecords = 0
         main.removeCallbacks(endRunnable)
+        roads.clear()
         maneuvers.clear()
         laneBlocks.clear()
         laneShowing = null
@@ -241,7 +253,7 @@ object OcbmNavigationFeed {
                 guidance.copy(
                     maneuverType = step.cpManeuverType,
                     roadName = step.instructionText.takeIf { it.isNotEmpty() } ?: step.postManeuverRoadName.takeIf { it.isNotEmpty() } ?: guidance.roadName,
-                    hudRoad = HudRoad.resolve(step.instructionText, step.postManeuverRoadName, maneuvers[cur - 1]?.instructionText.orEmpty()),
+                    hudRoad = roads.artwork(step, maneuvers),
                     exitAngle = step.exitAngle,
                     exitInfo = step.exitInfo,
                     nextManeuverType = next?.cpManeuverType,
@@ -253,8 +265,8 @@ object OcbmNavigationFeed {
             }
         published++
         logNavi {
-            "[NAVI] OCBM publish #$published cur=$cur type=${state.maneuverType} road=${state.roadName} " +
-                "exit=${state.exitInfo} remain=${state.remainDistance}m next=${state.nextManeuverType}@${state.nextRoadName}"
+            "[NAVI] OCBM publish #$published cur=$cur type=${state.maneuverType} roadPresent=${!state.roadName.isNullOrBlank()} " +
+                "exitPresent=${state.exitInfo != null} remain=${state.remainDistance}m next=${state.nextManeuverType}"
         }
         NavigationStateManager.publish(state)
     }

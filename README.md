@@ -374,11 +374,19 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.23** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.24** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.24 HUD road signs
+
+Carlink can now match a numbered direction to the road name supplied by the phone, including instructions that end with a destination. A merge can keep the Interstate shield when the preceding road number and direction agree. Changing routes discards obsolete maneuvers.
+
+On compatible displays, a Georgia outline identifies GA routes. Carlink also recognizes the I-575 Exit 7 connection to SR-92. Other SR labels use a generic state route shield when the state is unknown. Automatic fitting tries narrower lettering before reducing text height on long directions.
+
+The new `HUD_ROUTE` diagnostics record which road hints matched and why a shield was selected. Those entries omit raw road names, numbers and destinations.
 
 ### 4.23 Navigation and Siri speech
 
