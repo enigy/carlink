@@ -67,7 +67,7 @@ class HudSignsTest {
         )) {
             val result = draw(cue)
             assertEquals(kind, result.families)
-            assertEquals(mapOf("EXIT" to "164x100", "I" to "134x100")[kind] ?: "120x100", result.pixels)
+            assertEquals(mapOf("EXIT" to "164x100", "I" to "134x100", "GA" to "100x100")[kind] ?: "120x100", result.pixels)
         }
     }
 
@@ -236,5 +236,35 @@ class HudSignsTest {
             signs.clear()
             scope.cancel()
         }
+    }
+
+    @Test fun georgiaOutlineAndLongText() {
+        for (number in listOf("9", "92", "400")) {
+            val shape = RouteShields.icon("GA", number)
+            assertEquals(100, shape.width)
+            assertEquals(100, shape.height)
+            assertEquals(0, shape.getPixel(90, 10))
+            assertEquals(android.graphics.Color.WHITE, shape.getPixel(25, 15))
+        }
+        val cue = "GA 92 West toward Downtown Woodstock"
+        for (percent in listOf(155, 165, 180)) {
+            val art = draw(cue, SignOptions(percent = percent))
+            assertTrue("effective ${art.percent}", art.percent >= 145)
+            assertTrue(art.pixels.substringBefore("x").toInt() <= 874)
+        }
+        assertTrue(draw(cue, SignOptions(percent = 130)).percent <= 130)
+        assertEquals("EXIT+GA", draw("Exit 123A to GA 92 East").families)
+        assertEquals("EXIT", draw("Exit 123A to GA 92 East", SignOptions(roads = false)).families)
+        assertEquals("GA", draw("Exit 123A to GA 92 East", SignOptions(exits = false)).families)
+    }
+
+    @Test fun routeSuffix() {
+        val merge = HudRoad.resolve("Merge onto 575 North", "SR-92", "I-575 North")
+        assertEquals("I", draw(requireNotNull(merge)).families)
+        val signed = HudRoad.resolve("92 North to Example", "SR-92 N")
+        assertEquals("SR", draw(requireNotNull(signed)).families)
+        assertEquals("EXIT+SR", draw("Exit 7 · SR-92 to Example").families)
+        assertEquals("EXIT+GA", draw("Exit 7 · GA 92 to Example").families)
+        assertEquals("SR", draw("Turn onto SR-92 North").families)
     }
 }

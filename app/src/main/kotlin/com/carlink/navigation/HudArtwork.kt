@@ -176,7 +176,8 @@ internal data class HudArtwork(
 
             val padding = padding(parts)
             var widths = measure(parts, paint, scale)
-            while (options.fit && scale > 135 && widths.sum() + padding > TARGET) {
+            // Preserve the Lab 31 lettering height by narrowing long text before shrinking it.
+            while (options.fit && scale > 145 && widths.sum() + padding > TARGET) {
                 scale -= 5
                 widths = measure(parts, paint, scale)
             }
@@ -184,7 +185,7 @@ internal data class HudArtwork(
                 val fixed = parts.filterIsInstance<Bitmap>().sumOf { it.width } + padding
                 val letters = widths.sum() + padding - fixed
                 if (letters > 0) {
-                    paint.textScaleX = (paint.textScaleX * (TARGET - fixed - parts.size) / letters).coerceIn(0.70f, 0.83f)
+                    paint.textScaleX = (paint.textScaleX * (TARGET - fixed - parts.size) / letters).coerceIn(0.64f, 0.83f)
                     widths = measure(parts, paint, scale)
                 }
             }

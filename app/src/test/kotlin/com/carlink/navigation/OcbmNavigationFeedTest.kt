@@ -144,4 +144,104 @@ class OcbmNavigationFeedTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(7))
         assertEquals(3, NavigationStateManager.state.value.maneuverType)
     }
+
+    @Test
+    fun unsignedNumberNeedsMatchingRoadAndPreservesOriginalCue() {
+        OcbmNavigationFeed.onRouteGuidance(guidance(8))
+        OcbmNavigationFeed.onManeuver(maneuver(8, 1, "92"))
+        assertNull(NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(8, 1, "92", "GA-400"))
+        assertNull(NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(8, 1, "92", "GA\u201192 South"))
+        assertEquals("GA 92", NavigationStateManager.state.value.hudRoad)
+        assertEquals("92", NavigationStateManager.state.value.stepCue)
+    }
+
+    @Test
+    fun previousStepArrivingAfterMergeCorrectsTheFamily() {
+        OcbmNavigationFeed.onManeuver(maneuver(4, 3, "Merge onto 575\u00a0South"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(4))
+        assertEquals("Merge onto Hwy 575 South", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(3, 1, "I-575 S"))
+        assertEquals("Merge onto I 575 South", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(4, 3, "Merge onto 575 South", "I-575 North"))
+        assertEquals("Merge onto Hwy 575 South", NavigationStateManager.state.value.hudRoad)
+    }
+
+    @Test
+    fun currentRoadOnlyAppliesToContinuationAndExpires() {
+        OcbmNavigationFeed.onManeuver(maneuver(1, 3, "92"))
+        OcbmNavigationFeed.onManeuver(maneuver(2, 3, "92"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(1).put("currentRoadName", "GA-92"))
+        assertEquals("GA 92", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onRouteGuidance(guidance(2))
+        assertNull(NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(2, 1, "92"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(2).put("currentRoadName", "GA-92"))
+        assertNull(NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(2, 8, "92", "GA-92", "92"))
+        assertNull(NavigationStateManager.state.value.hudRoad)
+        assertEquals("Exit 92", NavigationStateManager.state.value.stepCue)
+    }
+
+    @Test
+    fun diagnosticsDoNotContainRouteDetails() {
+        val hints = HudRoad.Hints("GA-92", "123 Private St", "I-575 South")
+        assertEquals("source=after family=GA after=GA current=different prior=unsigned", HudRoad.decide("92", hints).diagnostic)
+        assertEquals("source=unconfirmed family=text after=empty current=absent prior=absent", HudRoad.decide("92", HudRoad.Hints("")).diagnostic)
+        assertNull(HudRoad.resolve("92 South Street", "GA-92"))
+        assertNull(HudRoad.resolve("Exit 92", "GA-92"))
+    }
+
+    @Test
+    fun rerouteAndExitInvalidatePriorEvidence() {
+        OcbmNavigationFeed.onManeuver(maneuver(1, 1, "On ramp", "I-575 South"))
+        OcbmNavigationFeed.onManeuver(maneuver(2, 3, "Merge onto 575 South"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(2).put("maneuverTotalCount", 8))
+        assertEquals("Merge onto I 575 South", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onRouteGuidance(guidance(2).put("maneuverTotalCount", 10))
+        assertNull(NavigationStateManager.state.value.stepCue)
+        OcbmNavigationFeed.onManeuver(maneuver(2, 3, "Merge onto 575 South"))
+        assertEquals("Merge onto Hwy 575 South", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onManeuver(maneuver(1, 8, "I-575 South", exit = "12"))
+        assertEquals("Merge onto Hwy 575 South", NavigationStateManager.state.value.hudRoad)
+    }
+
+    @Test
+    fun numberedDestinationAndInterstateMerge() {
+        OcbmNavigationFeed.onManeuver(maneuver(0, 2, "I-575 North to Example", "I-575 North"))
+        OcbmNavigationFeed.onManeuver(maneuver(1, 3, "Merge onto 575\u00a0North", "SR-92"))
+        OcbmNavigationFeed.onManeuver(maneuver(2, 8, "SR-92 to Example", "SR-92", "Exit 7"))
+        OcbmNavigationFeed.onManeuver(maneuver(3, 2, "Example Road", "SR-92"))
+        OcbmNavigationFeed.onManeuver(maneuver(4, 2, "92 North to Example", "SR-92 N"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(1))
+        assertEquals("Merge onto I 575 North", NavigationStateManager.state.value.hudRoad)
+        OcbmNavigationFeed.onRouteGuidance(guidance(2))
+        assertEquals("GA 92 to Example", NavigationStateManager.state.value.hudRoad)
+        assertEquals("Exit 7 · SR-92 to Example", NavigationStateManager.state.value.stepCue)
+        OcbmNavigationFeed.onRouteGuidance(guidance(4))
+        assertEquals("GA 92 North to Example", NavigationStateManager.state.value.hudRoad)
+        assertEquals("92 North to Example", NavigationStateManager.state.value.stepCue)
+    }
+
+    @Test
+    fun stateRouteWithoutConfirmedJunctionIsGeneric() {
+        assertEquals("SR 92 North to Example", HudRoad.resolve("92 North to Example", "SR-92 N"))
+        assertEquals("SR 92 North toward Example", HudRoad.resolve("92 North toward Example", "SR-92 N"))
+        assertNull(HudRoad.resolve("92 North Street", "SR-92"))
+        assertEquals("Merge onto Hwy 575 North", HudRoad.resolve("Merge onto 575 North", "SR-92", "I-575 South"))
+        assertEquals("Merge onto Hwy 575 North", HudRoad.resolve("Merge onto 575 North", "I-575 South", "I-575 North"))
+    }
+
+    @Test
+    fun replacementBurstBeforeSummaryPreservesNewFieldsAndRemovesOldTail() {
+        for (i in 0..3) OcbmNavigationFeed.onManeuver(maneuver(i, 2, "Old"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(2).put("maneuverTotalCount", 4))
+        OcbmNavigationFeed.onManeuver(maneuver(0, 2, "Old"))
+        OcbmNavigationFeed.onManeuver(maneuver(1, 2, "92 North to Example", "SR-92 N"))
+        OcbmNavigationFeed.onRouteGuidance(guidance(1).put("maneuverTotalCount", 2))
+        assertEquals("SR 92 North to Example", NavigationStateManager.state.value.hudRoad)
+        assertNull(NavigationStateManager.state.value.nextRoadName)
+        assertEquals("maneuvers=2", OcbmNavigationFeed.describe().substringBefore(" "))
+    }
 }

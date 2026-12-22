@@ -18,9 +18,38 @@ internal object RouteShields {
     ): Bitmap {
         val key = kind + number
         icons.get(key)?.let { return it }
-        val bitmap = if (kind == "EXIT" || kind == "I") drawSign(kind, number) else draw(kind, number)
+        val bitmap =
+            when (kind) {
+                "EXIT", "I" -> drawSign(kind, number)
+                "GA" -> georgia(number)
+                else -> draw(kind, number)
+            }
         icons.put(key, bitmap)
         return bitmap
+    }
+
+    // Lab 31 case 8. Keep digits inside the narrow southern edge of the outline.
+    private fun georgia(number: String): Bitmap {
+        val image = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        val outline =
+            PathParser.createPathFromPathData(
+                "M4 5H68L65 14L70 20L76 22L80 29L95 43L90 58L87 64L86 83L81 87L80 95L75 95L73 91H13L10 77L11 65L9 59L11 49Z",
+            )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Color.WHITE
+        canvas.drawPath(outline, paint)
+        paint.color = 0xff090e16.toInt()
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = 100f
+        val bounds = Rect()
+        paint.getTextBounds(number, 0, number.length, bounds)
+        val height = if (number.length == 3) 40f else 46f
+        val scale = height / bounds.height()
+        canvas.translate(48f, 55f)
+        canvas.scale(minOf(scale, 66f / bounds.width()), scale)
+        canvas.drawText(number, -bounds.exactCenterX(), -bounds.exactCenterY(), paint)
+        return image
     }
 
     private fun drawSign(
