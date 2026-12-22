@@ -374,11 +374,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.24** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.25** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.25 State highway signs
+
+With **Show highway signs** enabled, compatible HUDs can show state highway designs for all 50 states. An explicit state label takes priority. For a cue such as **SR-92**, enable **Settings → Vehicle → Car GPS for the iPhone** and allow precise location. Carlink checks a recent head-unit GPS fix against [US Census state outlines](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html) on the device. A sign across a state line can differ from the current state. Carlink keeps the verified I-575 junction rule and uses a generic shield when it cannot identify the state.
+
+For troubleshooting, save the logs after parking. Look for `[HUD_REGION]` for lookup status, `[HUD_TRANSITION]` for changes in the fields received from the adapter, and `[HUD_ROUTE]` for shield decisions. Motion is unknown without a recent vehicle speed reading. These entries omit road names, destinations, coordinates and exact speeds.
 
 ### 4.24 HUD road signs
 

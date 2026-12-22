@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective November 16, 2026.
+Effective December 22, 2026.
 
 Carlink collects no data about you. It has no analytics, no telemetry, no crash reporting, no ads and no accounts, and nothing you do in it is sent to the developer. This policy covers the Carlink app (`com.enigy.carlink3`) and the Carlink USB Bridge.
 
@@ -41,9 +41,9 @@ Carlink does not keep audio, contacts, call history, messages or your routes. Th
 | Permission | What Carlink uses it for |
 | --- | --- |
 | Microphone | Siri and phone calls: your voice goes to your iPhone through the adapter while you talk. Nothing is recorded or kept. |
-| Vehicle speed | Holding back features while the vehicle moves (Limit features while driving), and the turn alert. Read on the head unit only. |
+| Vehicle speed | Holding back features while the vehicle moves (Limit features while driving), and the turn alert. Navigation diagnostics record only moving, stationary or unknown. Read on the head unit only. |
 | Outside temperature and display units | Showing the temperature in the side pane, in the car's own units; and, if you share it in Settings › Vehicle, giving it to your iPhone |
-| Location | Car GPS for the iPhone (Settings › Vehicle, on by default): the head unit's GPS goes to your iPhone through the adapter, to help its own. Nearby stations (off by default): the car's position goes to OpenStreetMap to find fuel stations, as above. Read only while Carlink runs, never stored, sent nowhere else. |
+| Location | Car GPS for the iPhone (Settings › Vehicle, on by default): the head unit's GPS goes to your iPhone through the adapter, to help its own. Carlink also uses a fresh GPS fix locally to select the state highway sign. Nearby stations (off by default): the car's position goes to OpenStreetMap to find fuel stations, as above. Read only while Carlink runs, never stored, sent nowhere else. |
 | Vehicle energy and information | The car's engine type (gasoline, diesel or electric), or the one you choose in Settings › Vehicle, goes to your iPhone each time it connects. Range and the low-fuel warning go only if you share them there (off by default). Your iPhone may use them in CarPlay. Never stored. |
 | Internet | Lyrics lookups, adapter downloads and nearby stations, as above |
 | Notifications | Incoming calls, setting up the USB Bridge, and a hint when the cluster/HUD stops showing song info |

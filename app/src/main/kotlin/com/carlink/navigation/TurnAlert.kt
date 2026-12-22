@@ -107,6 +107,13 @@ object TurnAlert {
         carAtMs = nowMs
     }
 
+    internal fun motion(nowMs: Long): String =
+        when {
+            !carFresh(nowMs) || !carMps.isFinite() -> "unknown"
+            carMps >= 0.5 -> "moving"
+            else -> "stationary"
+        }
+
     private fun carFresh(nowMs: Long): Boolean = carAtMs >= 0 && nowMs - carAtMs <= CAR_SPEED_FRESH_MS
 
     /** The truck's speed while fresh, else the countdown's. */

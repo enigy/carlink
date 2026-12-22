@@ -36,7 +36,7 @@ internal fun HudSignsGroup(
         }
     }
     SettingsGroup {
-        SwitchRow("Show highway signs", "I-75, US 66 and state routes", options.roads, { save(options.copy(roads = it)) }, enabled = editable)
+        SwitchRow("Show highway signs", "I-75, US 66 and state routes. SR signs use Car GPS.", options.roads, { save(options.copy(roads = it)) }, enabled = editable)
         GroupDivider()
         SwitchRow("Show exit signs", "Green signs for numbered exits", options.exits, { save(options.copy(exits = it)) }, enabled = editable)
         if (options.roads || options.exits) {

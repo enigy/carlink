@@ -6,6 +6,8 @@ import org.json.JSONObject
 
 /** Owned by OcbmNavigationFeed under its lock. Keep evidence scoped to a route and a live index. */
 internal class HudRoadContext {
+    private var transitions = HudTransitions()
+    private val classes = mutableMapOf<Int, String>()
     private val pending = mutableSetOf<Int>()
     private val received = mutableSetOf<Int>()
     private val afterPresent = mutableSetOf<Int>()
@@ -13,9 +15,12 @@ internal class HudRoadContext {
     private var current: String? = null
     private var count: Int? = null
     private var lastReport = ""
+    var region: String? = null
     private var sequence = 0
 
     fun clear() {
+        transitions = HudTransitions()
+        classes.clear()
         pending.clear()
         received.clear()
         afterPresent.clear()
@@ -24,6 +29,7 @@ internal class HudRoadContext {
         current = null
         lastReport = ""
         sequence = 0
+        region = null
     }
 
     fun guidance(
@@ -42,13 +48,15 @@ internal class HudRoadContext {
             sequence++
             index = live
         }
-        if (obj.has("currentRoadName")) current = obj.optString("currentRoadName")
+        if (obj.has("currentRoadName")) current = obj.optString("currentRoadName").takeUnless { obj.isNull("currentRoadName") }
         return reset
     }
 
     // The phone can send replacement maneuvers BEFORE the summary announces a new route.
     // Keep only records from this burst, including an unchanged approach at the start.
     private fun invalidate() {
+        transitions = HudTransitions()
+        classes.keys.retainAll(pending)
         received.retainAll(pending)
         afterPresent.retainAll(pending)
         current = null
@@ -67,16 +75,32 @@ internal class HudRoadContext {
         // Reusing an index for another instruction can indicate a reroute.
         val replacement = old != null && old.instructionText != step.instructionText && step.index in received
         if (replacement) invalidate()
+        classes[step.index] = transitions.classification(obj)
         pending.add(step.index)
         received.add(step.index)
-        if (obj.has("afterManeuverRoadName")) afterPresent.add(step.index) else afterPresent.remove(step.index)
+        if (!obj.isNull("afterManeuverRoadName")) afterPresent.add(step.index) else afterPresent.remove(step.index)
         return replacement
     }
 
+    fun observe(
+        obj: JSONObject,
+        route: Map<Int, Iap2ManeuverData>,
+    ) {
+        val live = index ?: return
+        val motion = TurnAlert.motion(android.os.SystemClock.elapsedRealtime())
+        val fields = classes[live] ?: "pending"
+        val step = route[live]
+        val sample = HudTransitions.Step(step?.cpManeuverType, step?.postManeuverRoadName?.takeIf { live in afterPresent })
+        val report = transitions.observe(obj, live, sample, fields, motion) ?: return
+        logInfo("[HUD_TRANSITION] step=$sequence $report", tag = Logger.Tags.NAVI)
+    }
+
     fun preview(route: Map<Int, Iap2ManeuverData>) {
+        val empty = afterPresent.count { route[it]?.postManeuverRoadName.isNullOrBlank() }
+        val stats = "after=${afterPresent.size} empty=$empty missing=${received.size - afterPresent.size}"
+        logInfo("[HUD_BATCH] cached=${route.size} received=${received.size} $stats", tag = Logger.Tags.NAVI)
         if (!com.carlink.BuildConfig.DEBUG) return
         val results = route.values.map { decision(it, route).diagnostic }
-        logInfo("[HUD_BATCH] cached=${route.size} received=${received.size} after=${afterPresent.size}", tag = Logger.Tags.NAVI)
         results.distinct().filter { !it.startsWith("source=original family=other") }.forEach {
             logInfo("[HUD_PREVIEW] $it", tag = Logger.Tags.NAVI)
         }
@@ -96,7 +120,9 @@ internal class HudRoadContext {
                 continuing = step.cpManeuverType == 3 || step.cpManeuverType == 5,
                 exit = step.exitInfo != null || step.cpManeuverType == 8,
             )
-        return HudJunction.localize(HudRoad.decide(step.instructionText, hints), step, route)
+        val choice = HudRoad.decide(step.instructionText, hints)
+        val localized = HudJunction.localize(choice, step, route)
+        return StateRoad.localize(localized, step.instructionText, region)
     }
 
     fun artwork(

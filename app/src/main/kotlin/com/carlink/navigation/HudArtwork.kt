@@ -54,22 +54,43 @@ internal data class HudArtwork(
         private val labels =
             Regex(
                 """(?<![\p{L}\p{N}])(?:(Exit)[\p{Zs}]+([0-9]{1,3}[A-Za-z]?)|""" +
-                    """(Interstate|I|U\.?S\.?(?: (?:Highway|Hwy|Route))?|GA|SR|State Route|State Highway|Highway|Hwy)[\p{Zs}\p{Pd}]+([1-9][0-9]{0,2}))(?![\p{L}\p{N}]|[.,][0-9])""",
+                    """(Interstate|I|U\.?S\.?(?: (?:Highway|Hwy|Route))?|${StateRoad.prefix}|SR|State Route|State Highway|Highway|Hwy)""" +
+                    """[\p{Zs}\p{Pd}]+([1-9][0-9]{0,3}))(?![\p{L}\p{N}]|[.,][0-9])""",
                 RegexOption.IGNORE_CASE,
             )
 
+        private val distanceUnits = setOf("ft", "feet", "mi", "miles", "mile", "yards", "m", "km", "meters")
         private val direction = Regex("""^(NORTH|SOUTH|EAST|WEST)(?= towards? |$)""", RegexOption.IGNORE_CASE)
 
         private fun family(match: MatchResult): String {
             val prefix = match.groupValues[3].uppercase()
+            StateRoad.code(prefix)?.let { return it }
             return when {
                 prefix.isEmpty() -> "EXIT"
                 prefix.startsWith("I") -> "I"
                 prefix.startsWith("U") -> "US"
-                prefix == "GA" -> "GA"
                 prefix == "HIGHWAY" || prefix == "HWY" -> "HWY"
                 else -> "SR"
             }
+        }
+
+        private fun enabled(
+            kind: String,
+            options: SignOptions,
+            cue: String,
+            end: Int,
+        ): Boolean {
+            if (kind == "EXIT") return options.exits
+            if (kind == "IN" &&
+                cue
+                    .substring(end)
+                    .trimStart()
+                    .substringBefore(' ')
+                    .lowercase() in distanceUnits
+            ) {
+                return false
+            }
+            return options.roads
         }
 
         private fun compact(
@@ -108,7 +129,7 @@ internal data class HudArtwork(
             }
             for (match in labels.findAll(cue)) {
                 val kind = family(match)
-                if (!(if (kind == "EXIT") options.exits else options.roads)) continue
+                if (!enabled(kind, options, cue, match.range.last + 1)) continue
                 words(match.range.first)
                 families.add(kind)
                 parts.add(RouteShields.icon(kind, match.groupValues[2].uppercase() + match.groupValues[4]))

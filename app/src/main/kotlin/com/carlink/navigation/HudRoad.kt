@@ -5,8 +5,8 @@ internal object HudRoad {
     private val bare = Regex("""(?i)^(Merge onto |Stay on )?([1-9][0-9]{0,2})(?: (North|South|East|West)( (?:to|towards?) .{1,120})?)?$""")
     private val signed =
         Regex(
-            """(?i)^(?:Merge onto |Stay on )?(Interstate|I|US|U\.S\.|GA|SR|State Route|State Highway|Highway|Hwy)""" +
-                """[ \p{Pd}]+([1-9][0-9]{0,2})(?: (North|South|East|West|N|S|E|W))?$""",
+            """(?i)^(?:Merge onto |Stay on )?(Interstate|I|US|U\.S\.|${StateRoad.prefix}|SR|State Route|State Highway|Highway|Hwy)""" +
+                """[ \p{Pd}]+([1-9][0-9]{0,3})(?: (North|South|East|West|N|S|E|W))?$""",
         )
     private val spaces = Regex("""\p{Zs}+""")
 
@@ -43,9 +43,8 @@ internal object HudRoad {
     private fun parse(value: String?): Route? {
         val (prefix, number, bearing) = signed.matchEntire(normalized(value ?: return null))?.destructured ?: return null
         val label =
-            when (prefix.uppercase()) {
+            StateRoad.code(prefix.uppercase()) ?: when (prefix.uppercase()) {
                 "INTERSTATE", "I" -> "I"
-                "GA" -> "GA"
                 "US", "U.S." -> "US"
                 "HIGHWAY", "HWY" -> "Hwy"
                 else -> "SR"

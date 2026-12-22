@@ -108,6 +108,7 @@ object OcbmNavigationFeed {
             }
             if (obj.has("currentManeuverIndex")) currentIndex = obj.optInt("currentManeuverIndex")
             if (roads.guidance(obj, currentIndex)) pruneRoute()
+            roads.observe(obj, maneuvers)
             if (obj.has("presentLaneGuidance")) laneShowing = obj.optInt("presentLaneGuidance") != 0
             if (obj.has("laneGuidanceCurrentIndex")) laneCurrent = obj.optInt("laneGuidanceCurrentIndex")
             guidance =
@@ -206,6 +207,15 @@ object OcbmNavigationFeed {
             angles = angles,
             highlight = if (obj.has("laneAngleHighlight")) obj.optInt("laneAngleHighlight") else null,
         )
+    }
+
+    internal fun updateRegion(code: String?) {
+        synchronized(lock) {
+            if (currentIndex != null && roads.region != code) {
+                roads.region = code
+                publishLocked()
+            }
+        }
     }
 
     fun clear() {

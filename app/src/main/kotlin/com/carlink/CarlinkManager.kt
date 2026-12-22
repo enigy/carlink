@@ -110,6 +110,7 @@ import com.carlink.media.TrackChangeHold
 import com.carlink.media.TrackSequence
 import com.carlink.media.TrackWords
 import com.carlink.media.WheelRoutingWatch
+import com.carlink.navigation.HudRegion
 import com.carlink.navigation.LaneActivity
 import com.carlink.navigation.OcbmNavigationFeed
 import com.carlink.navigation.compose.ComposedIconStore
@@ -1294,6 +1295,7 @@ class CarlinkManager(
      * `{"kind":"location"}` records, which come only when Carlink pushed `location:`. Made by the first record.
      */
     @Volatile private var carGps: CarGpsFeed? = null
+    private val hudRegion by lazy { HudRegion(context.applicationContext) }
 
     /** The truck's status for the phone (Settings › Vehicle), sent once the box says the phone asked for it. */
     private val vehicleStatusFeed = VehicleStatusFeed(scope, VehicleStore.get(context).shares) { values -> client?.sendVehicleStatus(values) ?: false }
@@ -5797,6 +5799,12 @@ class CarlinkManager(
                     scope.launch { appFocusClaimer?.setNavigating(active) }
                 }
                 OcbmNavigationFeed.onRouteGuidance(obj)
+                if (obj.optInt("routeGuidanceState", -1) != 0) {
+                    scope.launch(Dispatchers.IO) {
+                        val enabled = VehicleStore.get(context).carGps.value
+                        OcbmNavigationFeed.updateRegion(hudRegion.sample(enabled))
+                    }
+                }
             }
             "maneuver" -> OcbmNavigationFeed.onManeuver(obj)
             "laneGuidance" -> OcbmNavigationFeed.onLaneGuidance(obj)
