@@ -20,7 +20,7 @@ internal class HudSigns(
     companion object {
         // A soft target, not a vehicle limit. Only replace an existing word boundary.
         private const val ROW_TARGET = 22
-        private val routePrefix = Regex("""(?i)(?:^| )(?:exit|i|us|u\.s\.|ga|sr|route|highway|hwy|interstate)$""")
+        private val routePrefix = Regex("""(?i)(?:^| )(?:exit|i|us|u\.s\.|${StateRoad.prefix}|sr|route|highway|hwy|interstate)$""")
 
         fun wrap(text: String): String {
             if (text.length <= ROW_TARGET || text.length > 160 || text.any { it.isISOControl() }) return text

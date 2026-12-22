@@ -16,7 +16,7 @@ class ResumeBufferTest {
     fun defaultReprimesOnLongGapsAndReturnsToEighty() {
         val recovery = MusicRecovery(MusicBuffer.DEFAULT)
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
-        val track = MediaTrack(48000, 2, attrs, ProbeLog.silent(), recovery) { _, _ -> null }
+        val track = MediaTrack(48000, 2, attrs, ProbeLog.silent(), recovery) { _, _, _ -> null }
         val events = mutableListOf<String>()
         val session = StreamPerformance("USB bridge", { recovery.report }, emit = events::add)
         track.performance = { session }
