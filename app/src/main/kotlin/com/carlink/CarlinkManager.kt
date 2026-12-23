@@ -5924,6 +5924,12 @@ class CarlinkManager(
         val now = SystemClock.elapsedRealtime()
         val wasWaiting = trackSequence.waiting
         val ready = trackSequence.accept(record, lastMediaSongName, lastDuration, now)
+        // A Previous press can restart the same title. Follow confirmed position
+        // immediately even when the HUD is holding back partial track metadata.
+        if (ready == null && !record.isNull("elapsedMs")) {
+            lastPosition = record.optLong("elapsedMs")
+            lastPositionAtMs = now
+        }
         if (ready != null) {
             titleDeadline?.cancel()
             applyTrack(ready)
@@ -5953,7 +5959,7 @@ class CarlinkManager(
      */
     private fun pushPlaybackState() {
         mediaSessionManager?.updatePlaybackState(playing = lastIsPlaying, position = lastPosition)
-        nowPlayingState.value = NowPlayingState(nowPlayingInfo(), lastIsPlaying, lastPosition, lastPositionAtMs)
+        nowPlayingState.value = NowPlayingState(nowPlayingInfo(), lastIsPlaying, lastPosition, lastPositionAtMs, mediaPlayer?.recovery?.targetMs ?: 0)
     }
 
     /** The cached track to the media session and the pane's media card together. Main thread. */
@@ -6052,6 +6058,7 @@ class CarlinkManager(
         lastAlbumCover = null
         lastDuration = 0L
         lastPosition = 0L
+        lastPositionAtMs = 0L
     }
 
     /**

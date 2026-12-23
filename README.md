@@ -374,11 +374,17 @@ Step 2 never starts unasked. Carlink checks the room before each step: an adapte
 
 ## Under the hood
 
-**Carlink 4.25** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
+**Carlink 4.26** uses OCBM 3.0.0 and USB bridge 1.0.9. The default music buffer remains 80 ms. To change it while parked, open **Settings → Media and Calls → Playback**.
 
 In **Settings → About**, turn on **Show Performance Data** below the existing sections. The switch defaults to off and remembers your choice. It only controls the live display. Use **System performance** to check the display, decoder, rendered frame rate, audio underruns and data gaps. Counts reset with each stream. Pausing music or leaving a static screen can produce gaps. A gap alone cannot identify the cause of an interruption. The performance diagnostics were adapted from jrs04d’s contribution.
 
 The **Display** row separates the panel resolution and refresh rate from the requested CarPlay stream. Android reports UI density independently of horizontal and vertical pixel density. The diagonal is an estimate from the panel dimensions and axis densities. Emulators and some head units report nominal values. Missing or invalid measurements suppress the estimate. Look for `[PANEL]` in the logs.
+
+### 4.26 HUD signs and lyric timing
+
+Green exit signs show just the number and any letter suffix. Carlink prepares the sign before sending the street instruction to reduce flashes of plain text. Text remains available when the sign cannot be delivered.
+
+The media pane starts highlighting each line early by the active music buffer target. Adaptive follows its current target. Cached lyrics load immediately. Carlink looks for another match if a timing file ends unusually early and packs many long lines into very short intervals.
 
 ### 4.25 State highway signs
 

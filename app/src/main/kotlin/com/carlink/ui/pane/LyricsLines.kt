@@ -1,5 +1,6 @@
 package com.carlink.ui.pane
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,10 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import com.carlink.av.LyricTiming
 import com.carlink.car.DrivingState
 import com.carlink.logging.logInfo
 import com.carlink.media.LrcLib
@@ -88,7 +90,7 @@ internal fun rememberLyrics(info: NowPlayingInfo): CardLyrics {
     val heldBack = rememberLyricsHeldBack()
     val disk = remember { LyricsDiskCache.get(context) }
     val key = LyricsKey.of(info)
-    var lyrics by remember { mutableStateOf<SyncedLyrics?>(null) }
+    var lyrics by remember(key) { mutableStateOf<SyncedLyrics?>(null) }
     var outage by remember { mutableStateOf<LrcLib.Outage?>(null) }
     // The song [lyrics] were found for, and the last one counted as played.
     var foundFor by remember { mutableStateOf<LyricsKey?>(null) }
@@ -103,6 +105,12 @@ internal fun rememberLyrics(info: NowPlayingInfo): CardLyrics {
         LrcLib.cached(key)?.takeIf { it.lyrics != null || !on }?.let {
             lyrics = it.lyrics
             foundFor = key.takeIf { lyrics != null }
+            return@LaunchedEffect
+        }
+        val local = withContext(Dispatchers.IO) { LrcLib.local(key, disk) }
+        if (local != null) {
+            lyrics = local.lyrics
+            foundFor = key
             return@LaunchedEffect
         }
         delay(LOOKUP_SETTLE_MS)
@@ -186,9 +194,25 @@ internal fun LyricsLines(
     val count by music.lyricLinesFlow.collectAsState()
     val behind = LyricWindow.behind(count)
     val ahead = LyricWindow.ahead(count)
-    val clock = rememberPlaybackClock(state)
-    val index by remember(lyrics, state) { derivedStateOf { lyrics.indexAt(state.positionAt(clock.longValue)) } }
+    // Schedule the next line directly. A fresh phone sample, seek or pause cancels the wait.
+    var index by remember(lyrics, state) { mutableIntStateOf(lyrics.indexAt(state.lyricPositionAt(SystemClock.elapsedRealtime()))) }
+    LaunchedEffect(lyrics, state) {
+        while (state.playing && state.positionAtMs > 0) {
+            val position = state.lyricPositionAt(SystemClock.elapsedRealtime())
+            index = lyrics.indexAt(position)
+            val next = lyrics.lines.getOrNull(index + 1)
+            if (next == null || (state.info.durationMs > 0 && next.atMs > state.info.durationMs)) break
+            delay(next.atMs - position)
+        }
+    }
     val drift = rememberDrift(lyrics, index, behind, ahead)
+    LaunchedEffect(lyrics, drift.at) {
+        val line = lyrics.lines.getOrNull(drift.at) ?: return@LaunchedEffect
+        if (state.playing && line.text.isNotBlank()) {
+            val now = SystemClock.elapsedRealtime()
+            LyricTiming.report(now, state.positionAtMs, state.positionAt(now) - line.atMs)?.let { logInfo("$it leadMs=${state.lyricLeadMs}", tag = "MEDIA") }
+        }
+    }
     val sungSize = MaterialTheme.typography.titleLarge.scaled(WORD_SCALE)
     val sung = sungSize.copy(fontWeight = FontWeight.SemiBold)
     // The other lines are the sung style drawn at the size the next-line style had.
@@ -235,8 +259,8 @@ private fun LyricRow(
     nearScale: Float,
 ) {
     val isSung = k == 0 && !leaving
-    val dim = animateFloatAsState(if (isSung) 1f else nearAlpha(k), tween(GLIDE_MS), label = "lyric dim")
-    val scale = animateFloatAsState(if (isSung) 1f else nearScale, tween(GLIDE_MS, easing = FastOutSlowInEasing), label = "lyric size")
+    val dim = animateFloatAsState(if (isSung) 1f else nearAlpha(k), tween(120), label = "lyric dim")
+    val scale = animateFloatAsState(if (isSung) 1f else nearScale, tween(220, easing = FastOutSlowInEasing), label = "lyric size")
     val open = rememberOpen(leaving)
     val mist = rememberMist(leaving)
     val density = LocalDensity.current
@@ -269,7 +293,7 @@ internal fun LyricsReveal(
     state: NowPlayingState,
     modifier: Modifier = Modifier,
 ) {
-    val kept = remember { arrayOfNulls<SyncedLyrics>(1) }
+    val kept = remember(state.info.title, state.info.artist) { arrayOfNulls<SyncedLyrics>(1) }
     if (lyrics != null) kept[0] = lyrics
     val shown = lyrics ?: kept[0]
     AnimatedVisibility(

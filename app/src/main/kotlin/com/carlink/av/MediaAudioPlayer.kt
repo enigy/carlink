@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.os.Process
 import android.os.SystemClock
 import com.carlink.logging.ProbeLog
+import com.carlink.logging.logInfo
 import com.carlink.ocbm.seam.SeamPipe
 import com.carlink.ocbm.seam.VoiceTag
 import java.io.InputStream
@@ -726,6 +727,11 @@ internal class MediaTrack(
             error("AudioTrack failed to initialise (${rate}Hz ${channels}ch)")
         }
         if (recovery.fillTargetMs > recovery.targetMs) refillDeadline.arm()
+        logInfo(
+            "[MUSIC_TRACK] rate=$rate channels=$channels minBytes=$minBuf requestedBytes=$bufferBytes " +
+                "capacityFrames=${track.bufferCapacityInFrames} sizeFrames=${track.bufferSizeInFrames}",
+            tag = "PERF",
+        )
         log.i("AudioTrack ${rate}Hz ${channels}ch buffer=${bufferBytes}B (min $minBuf) prefill=${prefillBytes}B id=${track.audioSessionId}")
     }
 
@@ -744,6 +750,7 @@ internal class MediaTrack(
             if (closed) return
             paused = p
             if (p) {
+                LyricTiming.sample(SystemClock.elapsedRealtime(), null)
                 track.pause()
             } else if (started) {
                 track.play()
@@ -756,6 +763,7 @@ internal class MediaTrack(
     fun pauseAndFlush() {
         synchronized(playStateLock) {
             closed = true
+            LyricTiming.sample(SystemClock.elapsedRealtime(), null)
             paused = true
             runCatching { track.pause() }
             runCatching { track.flush() }
@@ -841,6 +849,7 @@ internal class MediaTrack(
             } else {
                 null
             }
+        LyricTiming.sample(now, queued)
         recovery.queue(now, queued?.toInt(), active)
         if (queued != null) {
             minDepth = minOf(minDepth ?: queued, queued)

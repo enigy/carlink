@@ -79,10 +79,7 @@ internal object RouteShields {
         canvas.drawPath(outline, paint)
         when (kind) {
             "I" -> text(number, 26, 73, 96f)
-            "EXIT" -> {
-                text("EXIT", 10, 30, 100f)
-                text(number, 36, 89, 140f)
-            }
+            "EXIT" -> text(number, 16, 84, 138f)
         }
         return image
     }

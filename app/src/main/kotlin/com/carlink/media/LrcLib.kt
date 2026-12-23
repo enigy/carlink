@@ -139,10 +139,30 @@ object LrcLib {
         return answer
     }
 
+    internal fun local(
+        key: LyricsKey,
+        disk: LyricsDiskCache,
+    ): Answer? = disk.read(key)?.let { fromDisk(key, it) }
+
+    // Reject only a combination of severe truncation and implausibly dense full lines.
+    // A long instrumental outro or rapid lyrics alone are both legitimate.
+    private fun usable(
+        lrc: String,
+        seconds: Long,
+    ): Boolean {
+        if (seconds <= 0) return true
+        val lines = SyncedLyrics.parse(lrc)?.lines ?: return true
+        if (lines.last().atMs >= seconds * 500L) return true
+        return lines.zipWithNext().count { (a, b) ->
+            b.atMs - a.atMs < 800 && a.text.trim().length >= 20
+        } < 5
+    }
+
     private fun fromDisk(
         key: LyricsKey,
         lrc: String,
     ): Answer? {
+        if (!usable(lrc, key.durationSec)) return null
         val lyrics = SyncedLyrics.parse(lrc) ?: return null
         logInfo("[LYRICS] \"${key.title}\" (${key.durationSec}s): ${lyrics.lines.size} timed lines, kept on the head unit", tag = Logger.Tags.MEDIA)
         return Answer(lyrics).also { synchronized(cache) { cache[key] = it } }
@@ -172,9 +192,9 @@ object LrcLib {
                 null
             }
         }
-        ask("get-cached", exact)?.let { synced(JSONObject(it)) }?.let { return it }
+        ask("get-cached", exact)?.let { synced(JSONObject(it)) }?.takeIf { usable(it, key.durationSec) }?.let { return it }
         ask("search", listOf("track_name" to key.title, "artist_name" to firstArtist(key.artist)))?.let { pick(JSONArray(it), key.durationSec) }?.let { return it }
-        ask("get", exact)?.let { synced(JSONObject(it)) }?.let { return it }
+        ask("get", exact)?.let { synced(JSONObject(it)) }?.takeIf { usable(it, key.durationSec) }?.let { return it }
         if (missed.isNotEmpty()) throw Unreachable(missed.joinToString("; "), reached)
         return null
     }
@@ -191,7 +211,7 @@ object LrcLib {
         if (durationSec <= 0) return timed.firstOrNull()?.second
         return timed
             .map { (hit, lrc) -> abs(hit.optDouble("duration", Double.NaN) - durationSec) to lrc }
-            .filter { (off, _) -> off <= MATCH_SECONDS }
+            .filter { (off, lrc) -> off <= MATCH_SECONDS && usable(lrc, durationSec) }
             .minByOrNull { (off, _) -> off }
             ?.second
     }
