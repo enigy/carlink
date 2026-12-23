@@ -16,6 +16,7 @@ data class NowPlayingState(
     val positionMs: Long,
     /** `SystemClock.elapsedRealtime()` when [positionMs] arrived; 0 = never. */
     val positionAtMs: Long,
+    val lyricLeadMs: Int = 0,
 ) {
     /** A track worth a card: iOS has named it. */
     val hasTrack: Boolean get() = !info.title.isNullOrBlank()
@@ -26,6 +27,9 @@ data class NowPlayingState(
         val floor = p.coerceAtLeast(0L)
         return if (info.durationMs > 0L) floor.coerceAtMost(info.durationMs) else floor
     }
+
+    /** Begin the highlight transition slightly before the word. Never advance paused or unanchored lyrics. */
+    internal fun lyricPositionAt(nowMs: Long): Long = positionAt(if (playing && positionAtMs > 0L) nowMs + lyricLeadMs else nowMs)
 
     companion object {
         val NONE = NowPlayingState(NowPlayingInfo(title = null, artist = null, album = null, appName = null), playing = false, positionMs = 0L, positionAtMs = 0L)

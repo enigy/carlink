@@ -53,9 +53,16 @@ internal class HudSigns(
     private var key: Pair<String, SignOptions>? = null
     private var frame: HudFrame? = null
     private var task: Job? = null
+    private var deadline: Job? = null
+    private var pending = false
+    private var prepared: HudArtwork? = null
     private var unavailable = false
 
     fun clear() {
+        deadline?.cancel()
+        deadline = null
+        pending = false
+        prepared = null
         task?.cancel()
         task = null
         key = null
@@ -63,46 +70,87 @@ internal class HudSigns(
         frame = null
     }
 
+    /** Start composition during the cluster debounce. No provider timeout until the URI is sent. */
+    fun prepare(
+        text: String?,
+        artworkCue: String? = null,
+    ) {
+        if (!available || unavailable || text == null) {
+            clear()
+            return
+        }
+        val options = SignOptions.read(ClusterNavigation.prefs(context))
+        val imageText = if (options.roads) artworkCue ?: text else text
+        val next = imageText to options
+        if (key == next) return
+        clear()
+        key = next
+        if (!options.roads && !options.exits) return
+        pending = true
+        task =
+            scope.launch {
+                val result =
+                    withContext(Dispatchers.Default) {
+                        runCatching { HudArtwork.render(imageText, options) }
+                            .onFailure { signLog("plain fallback ${it.javaClass.simpleName}") }
+                            .getOrNull()
+                    }
+                if (key != next || !pending) return@launch
+                prepared = result
+                pending = false
+                if (deadline != null) {
+                    deadline?.cancel()
+                    deadline = null
+                    refresh()
+                }
+            }
+    }
+
+    /** Null for a non-null cue means defer this trip. Never submit the plain cue as a placeholder. */
     fun cue(
         text: String?,
         artworkCue: String? = null,
     ): String? {
-        if (!available || text == null) {
-            clear()
-            return text
+        prepare(text, artworkCue)
+        if (!available || text == null) return text
+        if (pending) {
+            waitForArtwork()
+            return null
         }
-        val plain = wrap(text)
-        if (unavailable) return plain
-        val options = SignOptions.read(ClusterNavigation.prefs(context))
-        val imageText = if (options.roads) artworkCue ?: text else text
-        val next = imageText to options
-        if (key == next) return frame?.takeUnless { it.failed }?.uri ?: plain
-        clear()
-        key = next
-        if (options.roads || options.exits) {
-            render(next, text)
+        prepared?.let {
+            prepared = null
+            publish(it, text)
         }
-        return plain
+        return frame?.takeUnless { it.failed }?.uri ?: wrap(text)
     }
 
-    private fun render(
-        next: Pair<String, SignOptions>,
+    // A flash tick or a reconnect can beat the usual 200 ms debounce. Bound the wait
+    // and keep text for this key if rendering stalls, even if the worker finishes later.
+    private fun waitForArtwork() {
+        if (deadline != null) return
+        deadline =
+            scope.launch {
+                delay(100)
+                if (!pending) return@launch
+                pending = false
+                task?.cancel()
+                deadline = null
+                signLog("render deadline, using text")
+                refresh()
+            }
+    }
+
+    private fun publish(
+        artwork: HudArtwork,
         text: String,
     ) {
-        val (imageText, options) = next
+        val image = HudFrame("content://${context.packageName}.hudsign/${UUID.randomUUID()}", artwork)
+        frame = image
+        HudSignProvider.active.set(image)
+        val source = if (key?.first != text) "route" else "cue"
+        signLog("ready families=${artwork.families} text=${artwork.percent}% pixels=${artwork.pixels} source=$source")
         task =
             scope.launch {
-                val artwork =
-                    withContext(Dispatchers.Default) {
-                        runCatching { HudArtwork.render(imageText, options) }.onFailure { signLog("plain fallback ${it.javaClass.simpleName}") }.getOrNull()
-                    } ?: return@launch
-                if (key != next) return@launch
-                val image = HudFrame("content://${context.packageName}.hudsign/${UUID.randomUUID()}", artwork)
-                frame = image
-                HudSignProvider.active.set(image)
-                val source = if (imageText != text) "route" else "cue"
-                signLog("ready families=${artwork.families} text=${artwork.percent}% pixels=${artwork.pixels} source=$source")
-                refresh()
                 delay(3000)
                 if (frame === image && (!image.written || image.failed)) {
                     disable()

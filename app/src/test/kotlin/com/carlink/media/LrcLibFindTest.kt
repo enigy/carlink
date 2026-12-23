@@ -31,6 +31,25 @@ class LrcLibFindTest {
     private fun answering(body: String?) = LrcLib.Api { path, _ -> if (path == "get-cached") body else null }
 
     @Test
+    fun compressedAndTruncatedTimingFallsThroughToSearch() {
+        val key = song("compressed timing")
+        val d = disk()
+        val fast = (0..8).joinToString("\n") { "[00:0${it / 2}.${it % 2 * 5}] a long synthetic lyric line" }
+        d.write(key, fast)
+        assertNull(LrcLib.local(key, d))
+        val bad =
+            org.json
+                .JSONObject()
+                .put("duration", 134)
+                .put("syncedLyrics", fast)
+        val result = LrcLib.find(key, d, api = { path, _ -> if (path == "search") "[$bad,$record]" else bad.toString() })
+        assertEquals(2, result?.lyrics?.lines?.size)
+        assertEquals(lrc, d.read(key))
+        d.write(key, fast + "\n[02:00] final")
+        assertNotNull(LrcLib.local(key, d))
+    }
+
+    @Test
     fun `lyrics kept on the head unit are taken without asking LRCLIB`() {
         val key = song("kept on the head unit")
         val d = disk()

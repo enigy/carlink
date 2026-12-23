@@ -280,6 +280,7 @@ class ClusterMainSession : Session() {
 
         NavigationStateManager.state.collectLatest { state ->
             debounceJob?.cancel()
+            if (state.isActive) signs?.prepare(state.stepCue, state.artworkCue()) else signs?.clear()
 
             debounceJob =
                 scope?.launch {
@@ -394,8 +395,12 @@ class ClusterMainSession : Session() {
         return true
     }
 
-    private fun sendTrip(state: NavigationState, navManager: NavigationManager): Trip {
-        val cue = signs?.cue(state.stepCue, state.hudRoad?.let { NavigationState.exitCue(state.exitInfo, it) }) ?: state.stepCue
+    private fun NavigationState.artworkCue() = hudRoad?.let { NavigationState.exitCue(exitInfo, it) }
+
+    private fun sendTrip(state: NavigationState, navManager: NavigationManager): Trip? {
+        val renderer = signs
+        val cue = if (renderer == null) state.stepCue else renderer.cue(state.stepCue, state.artworkCue())
+        if (cue == null && state.stepCue != null) return null
         return try {
             TripBuilder.buildTrip(state, carContext, cue).also { navManager.updateTrip(it) }
         } catch (e: IllegalArgumentException) {
@@ -455,7 +460,7 @@ class ClusterMainSession : Session() {
             }
 
             try {
-                val trip = sendTrip(state, navManager)
+                val trip = sendTrip(state, navManager) ?: return
                 // Nav-output heartbeat for the [NAV_HEALTH] diagnostic. See
                 // [ClusterBindingState.lastRelayElapsedMs].
                 ClusterBindingState.lastRelayElapsedMs = SystemClock.elapsedRealtime()

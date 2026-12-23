@@ -6,9 +6,9 @@ import android.content.pm.PackageInfo
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.carlink.cluster.ClusterNavigation
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,8 +20,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
@@ -199,44 +197,81 @@ class HudSignsTest {
         assertTrue(HudSigns.supported(ctx))
     }
 
-    @Test fun timeoutRevertsToText() {
-        installRenderer()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val latch = CountDownLatch(2)
-        val signs = HudSigns(ctx, scope) { latch.countDown() }
-        try {
-            signs.cue("GA 92")
-            assertTrue(latch.await(6, TimeUnit.SECONDS))
-            assertNull(HudSignProvider.active.get())
-            assertEquals("GA 92", signs.cue("GA 92"))
-        } finally {
-            scope.cancel()
-        }
+    @Test fun numberOnlyExit() {
+        val sign = RouteShields.icon("EXIT", "123A")
+        val white = android.graphics.Color.WHITE
+        assertTrue((15..148).none { sign.getPixel(it, 13) == white })
+        for (row in listOf(21, 33, 50, 78)) assertTrue((15..148).any { sign.getPixel(it, row) == white })
+        assertEquals("EXIT", draw("Exit 123A").families)
     }
 
-    @Test fun session() {
-        installRenderer()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val latch = CountDownLatch(1)
-        val signs = HudSigns(ctx, scope) { latch.countDown() }
-        try {
-            assertEquals("I-575", signs.cue("I-575"))
-            assertTrue(latch.await(4, TimeUnit.SECONDS))
-            val uri = Uri.parse(signs.cue("I-575"))
-            val image = HudSignProvider.active.get()
-            assertNotNull(image)
-            assertSame(image, HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
-            assertNull(HudSignProvider.resolve(uri, "r", "other"))
-            assertNull(HudSignProvider.resolve(uri, "rw", HudSignProvider.DOMAIN))
-            assertNull(HudSignProvider.resolve(Uri.withAppendedPath(uri, "bad"), "r", HudSignProvider.DOMAIN))
-            assertEquals(uri.toString(), signs.cue("I-575"))
-            signs.cue("Main Street")
-            assertNull(HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
-        } finally {
-            signs.clear()
-            scope.cancel()
+    @Test fun timeoutRevertsToText() =
+        runBlocking {
+            installRenderer()
+            var latch = CompletableDeferred<Unit>()
+            val signs = HudSigns(ctx, this) { latch.complete(Unit) }
+            try {
+                assertNull(signs.cue("GA 92"))
+                withTimeout(4000) { latch.await() }
+                latch = CompletableDeferred()
+                assertTrue(signs.cue("GA 92")!!.startsWith("content://"))
+                withTimeout(6000) { latch.await() }
+                assertNull(HudSignProvider.active.get())
+                assertEquals("GA 92", signs.cue("GA 92"))
+            } finally {
+                signs.clear()
+            }
         }
-    }
+
+    @Test fun session() =
+        runBlocking {
+            installRenderer()
+            val latch = CompletableDeferred<Unit>()
+            val signs = HudSigns(ctx, this) { latch.complete(Unit) }
+            try {
+                assertNull(signs.cue("I-575"))
+                withTimeout(4000) { latch.await() }
+                val uri = Uri.parse(signs.cue("I-575"))
+                val image = HudSignProvider.active.get()
+                assertNotNull(image)
+                assertSame(image, HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
+                assertNull(HudSignProvider.resolve(uri, "r", "other"))
+                assertNull(HudSignProvider.resolve(uri, "rw", HudSignProvider.DOMAIN))
+                assertNull(HudSignProvider.resolve(Uri.withAppendedPath(uri, "bad"), "r", HudSignProvider.DOMAIN))
+                assertEquals(uri.toString(), signs.cue("I-575"))
+                signs.cue("Main Street")
+                assertNull(HudSignProvider.resolve(uri, "r", HudSignProvider.DOMAIN))
+            } finally {
+                signs.clear()
+            }
+        }
+
+    @Test fun prewarmReplacesObsoleteCueWithoutPublishingText() =
+        runBlocking {
+            installRenderer()
+            var refreshes = 0
+            val signs = HudSigns(ctx, this) { refreshes++ }
+            try {
+                signs.prepare("Exit 7")
+                signs.prepare("575 North", "I-575 North")
+                val job = coroutineContext[kotlinx.coroutines.Job]!!
+                val workers = job.children.toList()
+                withTimeout(4000) { workers.forEach { it.join() } }
+                assertNull(HudSignProvider.active.get())
+                val first = signs.cue("575 North", "I-575 North")
+                assertTrue(first!!.startsWith("content://"))
+                assertEquals(
+                    "I",
+                    HudSignProvider.active
+                        .get()!!
+                        .artwork.families,
+                )
+                assertEquals(0, refreshes)
+                assertEquals(first, signs.cue("575 North", "I-575 North"))
+            } finally {
+                signs.clear()
+            }
+        }
 
     @Test fun georgiaOutlineAndLongText() {
         for (number in listOf("9", "92", "400")) {

@@ -48,4 +48,16 @@ class NowPlayingStateTest {
         assertEquals("4:03", NowPlayingState.clock(243_000L))
         assertEquals("1:02:05", NowPlayingState.clock(3_725_000L))
     }
+
+    @Test
+    fun leadOnlyAppliesToLiveLyrics() {
+        val state = NowPlayingState(track.copy(durationMs = 5000), true, 1000, 2000, lyricLeadMs = 80)
+        assertEquals(1200L, state.positionAt(2200))
+        for (target in listOf(40, 80, 120, 160, 200)) {
+            assertEquals(1200L + target, state.copy(lyricLeadMs = target).lyricPositionAt(2200))
+        }
+        assertEquals(1000L, state.copy(playing = false).lyricPositionAt(2200))
+        assertEquals(1000L, state.copy(positionAtMs = 0).lyricPositionAt(2200))
+        assertEquals(5000L, state.lyricPositionAt(5990))
+    }
 }
