@@ -161,9 +161,7 @@ Below them are the logs:
 
 <a id="install-in-four-steps"></a>
 
-**[Start here — install Carlink and convert a stock CPC200-CCPA to OCBM 3.0.0](docs/INSTALL-OCBM.md)**
-
-Install Carlink on the radio first. For a stock A15W, check for firmware **2025.10.15.1127** and use the USB bridge for guided conversion. If the adapter refuses 3.0.0 for insufficient internal flash, Carlink 4.18 can verify the refusal and offer **Install 2.7.1** on the same stick. Test CarPlay and save your backup before continuing to 3.0.0 in **Settings › Adapter Config**.
+Install Carlink on the vehicle radio first, then plug your Carlinkit adapter into the USB port on your vehicle. The Carlink app will then guide you through the setup and firmware upgrade process. If the adapter refuses 3.0.0 for insufficient internal flash, Carlink 4.18 can verify the refusal and offer **Install 2.7.1** on the same stick. Test CarPlay and save your backup before continuing to 3.0.0 in **Settings › Adapter Config**.
 
 Already running OCBM? See [Updating the adapter](#updating-the-adapter). After conversion, choose a connection method.
 
