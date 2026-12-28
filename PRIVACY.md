@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective December 22, 2026.
+Effective December 28, 2026.
 
 Carlink collects no data about you. It has no analytics, no telemetry, no crash reporting, no ads and no accounts, and nothing you do in it is sent to the developer. This policy covers the Carlink app (`com.enigy.carlink3`) and the Carlink USB Bridge.
 
@@ -20,7 +20,7 @@ Like any website, LRCLIB, GitHub, the Overpass servers and a video's site see th
 
 ## What stays on the head unit
 
-Carlink keeps a few things on the head unit so it works the next time you drive. None of it is uploaded. Uninstalling Carlink deletes all of it except saved logs, which stay in the Downloads folder until you delete them.
+Carlink keeps a few things on the head unit so it works the next time you drive. None of it is uploaded. Uninstalling Carlink deletes all of it except saved logs, which remain in shared storage until you delete them.
 
 | What | Why | How long, and how to remove it |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Carlink keeps a few things on the head unit so it works the next time you drive.
 | Song lyrics | So songs heard before show their lyrics without going online | Until they fill 100 MB; then the songs played least, and longest ago, are deleted first. Settings › About › Clear deletes them all. |
 | Album art | So covers show again quickly | In the app's cache; the system or Clear cache removes it |
 | Connect times: for each of the last 200 connects, when it began, what started it (the display coming on, the app starting, or a reconnect), how long each step took until the CarPlay picture, how it ended, how many tries it took, how long the head unit had been asleep before a wake, and whether and when Carlink's screen was in front, with the adapter's own start-up figures when it sends them. Kept always, whether or not logs are on. | To measure how quickly CarPlay connects. Settings › Adapter Config shows the typical time, and Save Logs includes the list. It names no phone: no name, model, Bluetooth or Wi-Fi address, network name or place. | The last 200 connects: each new one replaces the oldest. Uninstalling Carlink deletes them. |
-| Logs | To diagnose problems, and only if you tap Save Logs or turn on Record drive logs (off by default) | In Downloads/Carlink on the head unit; drive logs are deleted after 7 days. Logs hide phone names, Bluetooth addresses, callers and places. They leave the head unit only if you copy them off. |
+| Logs | To diagnose problems, and only if you tap Save Logs or turn on Record drive logs (off by default) | In Documents/Carlink on the head unit from version 4.27. Earlier exports remain in Downloads/Carlink. When recording starts, Carlink removes drive logs older than seven days from both locations. Logs hide phone names, Bluetooth addresses, callers and places. Carlink does not upload logs. You can copy them or grant another app access to share them. |
 
 Carlink does not keep audio, contacts, call history, messages or your routes. The microphone, calls, maps and navigation pass through to and from your iPhone as you use them, and are not stored. The car's position, its engine type, and the vehicle data you share in Settings › Vehicle go to your iPhone the same way, through the adapter, and are not stored either.
 

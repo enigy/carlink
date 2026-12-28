@@ -11,10 +11,11 @@ internal class HudRoadContext {
     private val pending = mutableSetOf<Int>()
     private val received = mutableSetOf<Int>()
     private val afterPresent = mutableSetOf<Int>()
+    private val afterNull = mutableSetOf<Int>()
     private var index: Int? = null
     private var current: String? = null
     private var count: Int? = null
-    private var lastReport = ""
+    internal val diagnostics = HudRoadDiagnostics(received, afterPresent, afterNull, classes)
     var region: String? = null
     private var sequence = 0
 
@@ -24,10 +25,11 @@ internal class HudRoadContext {
         pending.clear()
         received.clear()
         afterPresent.clear()
+        afterNull.clear()
         index = null
         count = null
         current = null
-        lastReport = ""
+        diagnostics.reset()
         sequence = 0
         region = null
     }
@@ -44,7 +46,7 @@ internal class HudRoadContext {
         count = total
         if (index != live) {
             current = null
-            lastReport = ""
+            diagnostics.reset()
             sequence++
             index = live
         }
@@ -59,8 +61,9 @@ internal class HudRoadContext {
         classes.keys.retainAll(pending)
         received.retainAll(pending)
         afterPresent.retainAll(pending)
+        afterNull.retainAll(pending)
         current = null
-        lastReport = ""
+        diagnostics.reset()
     }
 
     fun retain(route: MutableMap<Int, Iap2ManeuverData>) {
@@ -79,6 +82,11 @@ internal class HudRoadContext {
         pending.add(step.index)
         received.add(step.index)
         if (!obj.isNull("afterManeuverRoadName")) afterPresent.add(step.index) else afterPresent.remove(step.index)
+        if (obj.has("afterManeuverRoadName") && obj.isNull("afterManeuverRoadName")) {
+            afterNull.add(step.index)
+        } else {
+            afterNull.remove(step.index)
+        }
         return replacement
     }
 
@@ -130,10 +138,9 @@ internal class HudRoadContext {
         route: Map<Int, Iap2ManeuverData>,
     ): String? {
         val choice = decision(step, route)
-        if (choice.diagnostic != lastReport) {
-            val update = lastReport.isNotEmpty()
-            logInfo("[HUD_ROUTE] step=$sequence update=$update ${choice.diagnostic}", tag = Logger.Tags.NAVI)
-            lastReport = choice.diagnostic
+        val report = diagnostics.sample(step, route, choice, region != null)
+        if (report != null) {
+            logInfo("[HUD_ROUTE] step=$sequence $report", tag = Logger.Tags.NAVI)
         }
         return choice.artwork
     }

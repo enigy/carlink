@@ -1,11 +1,7 @@
 package com.carlink.logging
 
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
-import android.os.Environment
 import android.os.ParcelFileDescriptor
-import android.provider.MediaStore
 import com.carlink.ocbm.BoxLogEntry
 import com.carlink.ocbm.Ocbm
 import java.io.File
@@ -22,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Drive logging (Carlink2's file logging, extended to the box): while on, every INFO+ app line and
- * every line the box streams over CH_LOG is appended to ONE file in `Downloads/Carlink/`, in
+ * every line the box streams over CH_LOG is appended to ONE file in `Documents/Carlink/`, in
  * arrival order, each with its time. Written once a second and synced to storage every few
  * seconds, so a drive's log survives the truck being switched off without anyone pressing Save Logs.
  *
@@ -30,21 +26,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * files older than [RETENTION_DAYS] removed when recording starts. Lines are timestamped so a
  * moment called out on the road ("about 6:42, the cluster went blank") can be found afterwards.
  *
- * Where it writes is said in the app's own log (so Save Logs has it): Downloads, or, when the media provider refuses the
- * file (as it does at boot, "Volume external_primary not found", and after a reinstall, a permission denial), the app's
- * own folder, which the head unit's Files app can't show. That fallback used to last the whole process with the refusal
- * in logcat only: on the owner's 30 Nov drive (and on most app starts of 23-29 Nov) no drive log reached Downloads while
- * the switch was on. Now Downloads is tried again every [REOPEN_MS], and the log moves there as soon as it takes it.
+ * If shared storage is unavailable at startup, record privately and retry Documents every [REOPEN_MS].
  */
 object DriveLog {
-    private const val SUBDIR = "Carlink"
     private const val PREFIX = "carlink-drive-"
 
     /** Its own lines' tag in the app's log. */
     private const val TAG = "MAIN"
 
-    /** The name drive logs had before 1.12, in Downloads/Carlink3; [pruneOld] still ages them out. */
-    private const val OLD_PREFIX = "carlink3-drive-"
     private const val MAX_FILE_BYTES = 20L * 1024 * 1024
     private const val RETENTION_DAYS = 7L
     private const val FLUSH_MS = 1000L
@@ -61,11 +50,11 @@ object DriveLog {
     @Volatile var recording = false
         private set
 
-    /** Where the current file is, for the settings row ("Downloads/Carlink/…"). */
+    /** Where the current file is, for the settings row ("Documents/Carlink/…"). */
     @Volatile var currentFile: String? = null
         private set
 
-    /** The current file is in the app's own folder ([openInAppFiles]), Downloads having refused it: tried again in time. */
+    /** The current file is in the app's own folder ([openInAppFiles]), Documents having refused it: tried again in time. */
     @Volatile private var inAppFiles = false
 
     /** Why lines are not reaching a file (none could be opened, or a write failed); null while they are. */
@@ -180,7 +169,7 @@ object DriveLog {
 
     private fun flushQueue() {
         lastFlushMs = System.currentTimeMillis()
-        backToDownloads()
+        backToDocuments()
         val s =
             sink ?: run {
                 // Nothing could be opened: try again now and then rather than holding the switch on over nothing.
@@ -219,66 +208,57 @@ object DriveLog {
         lastOpenMs = System.currentTimeMillis()
         if (!again) part++
         val name = partName(PREFIX, started, part)
-        val inDownloads = runCatching { openInDownloads(ctx, name) }
-        val opened = inDownloads.getOrNull() ?: runCatching { openInAppFiles(ctx, name) }.getOrNull()
+        val inDocuments = runCatching { openInDocuments(ctx, name) }
+        val opened = inDocuments.getOrNull() ?: runCatching { openInAppFiles(ctx, name) }.getOrNull()
         sink = opened
         currentFile = opened?.label
-        inAppFiles = opened != null && inDownloads.isFailure
+        inAppFiles = opened != null && inDocuments.isFailure
         problem =
             if (opened == null) {
-                "no file could be opened (${inDownloads.exceptionOrNull()?.message ?: "unknown"})"
+                "no file could be opened (${inDocuments.exceptionOrNull()?.message ?: "unknown"})"
             } else {
                 null
             }
         if (opened == null) android.util.Log.w("CARLINK", "[DRIVE_LOG] $problem; trying again in ${REOPEN_MS / 1000} s")
-        inDownloads.exceptionOrNull()?.let { android.util.Log.w("CARLINK", "[DRIVE_LOG] Downloads refused $name: ${it.message}") }
+        inDocuments.exceptionOrNull()?.let { android.util.Log.w("CARLINK", "[DRIVE_LOG] Documents refused $name: ${it.message}") }
         opened?.writeHeader(started, part)
         // Said in the app's own log too, so Save Logs shows where the drive log went (the 30 Nov drive's was nowhere to be seen).
         when {
             opened == null -> Unit
             inAppFiles ->
                 logWarn(
-                    "[DRIVE_LOG] Downloads refused the drive log (${inDownloads.exceptionOrNull()?.message}): recording to ${opened.label} " +
-                        "for now, which the Files app can't show; Downloads is tried again every ${REOPEN_MS / 1000} s",
+                    "[DRIVE_LOG] Documents refused the drive log (${inDocuments.exceptionOrNull()?.message}): recording to ${opened.label} " +
+                        "for now, which the Files app can't show; Documents is tried again every ${REOPEN_MS / 1000} s",
                     tag = TAG,
                 )
             else -> logInfo("[DRIVE_LOG] recording to ${opened.label}, part $part", tag = TAG)
         }
     }
 
-    /**
-     * In the app's own folder the driver can't reach the drive log: every [REOPEN_MS], the next part in Downloads in its
-     * place, as soon as Downloads takes it; nothing changes while it still refuses.
-     */
-    private fun backToDownloads() {
+    /** Switch the next part back to shared storage once available. */
+    private fun backToDocuments() {
         if (sink == null || !inAppFiles || lastFlushMs - lastOpenMs < REOPEN_MS) return
         val ctx = appContext ?: return
         lastOpenMs = System.currentTimeMillis()
-        val opened = runCatching { openInDownloads(ctx, partName(PREFIX, started, part + 1)) }.getOrNull() ?: return
+        val opened = runCatching { openInDocuments(ctx, partName(PREFIX, started, part + 1)) }.getOrNull() ?: return
         closeSink()
         part++
         sink = opened
         currentFile = opened.label
         inAppFiles = false
         opened.writeHeader(started, part)
-        logInfo("[DRIVE_LOG] Downloads takes the drive log now: recording to ${opened.label}, part $part", tag = TAG)
+        logInfo("[DRIVE_LOG] Documents available again, recording to ${opened.label}, part $part", tag = TAG)
     }
 
     /** Visible in the head unit's Files app at once (no IS_PENDING), appended to as the drive goes. */
-    private fun openInDownloads(
+    private fun openInDocuments(
         ctx: Context,
         name: String,
-    ): Sink {
-        val values =
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SUBDIR")
-            }
-        val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore refused the insert")
-        val pfd = ctx.contentResolver.openFileDescriptor(uri, "wa") ?: error("MediaStore gave no descriptor")
-        return Sink(FileOutputStream(pfd.fileDescriptor), pfd, "Downloads/$SUBDIR/$name")
-    }
+    ): Sink =
+        LogFolder.create(ctx.contentResolver, name, pending = false) { uri, label ->
+            val pfd = ctx.contentResolver.openFileDescriptor(uri, "wa") ?: error("MediaStore gave no descriptor")
+            Sink(FileOutputStream(pfd.fileDescriptor), pfd, label)
+        }
 
     /** Fallback when the media provider refuses: this app's own files (adb-reachable). */
     private fun openInAppFiles(
@@ -301,23 +281,11 @@ object DriveLog {
         runCatching { s.pfd?.close() }
     }
 
-    /**
-     * Remove this app's drive logs older than [RETENTION_DAYS], matched by name in any folder, so
-     * also those named [OLD_PREFIX] left in Downloads/Carlink3 before 1.12.
-     */
     private fun pruneOld() {
         val ctx = appContext ?: return
         val cutoff = System.currentTimeMillis() / 1000 - RETENTION_DAYS * SECONDS_PER_DAY
-        runCatching {
-            val resolver = ctx.contentResolver
-            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-            val name = MediaStore.Downloads.DISPLAY_NAME
-            val selection = "($name LIKE ? OR $name LIKE ?) AND ${MediaStore.Downloads.DATE_ADDED} < ?"
-            val args = arrayOf("$PREFIX%", "$OLD_PREFIX%", cutoff.toString())
-            resolver.query(collection, arrayOf(MediaStore.Downloads._ID), selection, args, null)?.use { c ->
-                while (c.moveToNext()) resolver.delete(ContentUris.withAppendedId(collection, c.getLong(0)), null, null)
-            }
-        }
+        runCatching { LogFolder.prune(ctx.contentResolver, ctx.packageName, cutoff) }
+            .onFailure { android.util.Log.w("CARLINK", "[DRIVE_LOG] Retention check failed: ${it.javaClass.simpleName}") }
     }
 }
 

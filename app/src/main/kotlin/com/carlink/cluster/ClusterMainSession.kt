@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 class ClusterMainSession : Session() {
     private var navigationManager: NavigationManager? = null
     private var signs: HudSigns? = null
+    private var lastCueReport: String? = null
     private var scope: CoroutineScope? = null
     private var isNavigating = false
 
@@ -297,6 +298,7 @@ class ClusterMainSession : Session() {
      */
     private fun onNewState(state: NavigationState) {
         val now = SystemClock.elapsedRealtime()
+        if (!state.isActive) lastCueReport = null
         val routeStarting = state.isActive && !lastActive
         lastActive = state.isActive
         TurnAlert.observe(state, now)
@@ -341,6 +343,9 @@ class ClusterMainSession : Session() {
         sent: Long,
         reason: String,
     ) {
+        val report = HudSigns.diagnostic(state, trip.steps.firstOrNull()?.cue?.toString())
+        if (report != lastCueReport) logInfo(report, tag = Logger.Tags.CLUSTER)
+        lastCueReport = report
         val newStep = lastLoggedType != state.maneuverType
         if (!newStep && !reason.startsWith("resend") && sent % TRIP_LOG_EVERY != 0L) return
         lastLoggedType = state.maneuverType

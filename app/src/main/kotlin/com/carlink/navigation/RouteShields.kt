@@ -32,7 +32,7 @@ internal object RouteShields {
         kind: String,
         number: String,
     ): Bitmap {
-        val width = if (kind == "EXIT") 164 else 134
+        val width = if (kind == "EXIT") 82 + 36 * number.length else 134
         val image = Bitmap.createBitmap(width, 100, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(image)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
@@ -42,6 +42,7 @@ internal object RouteShields {
             top: Int,
             bottom: Int,
             span: Float,
+            center: Float = width / 2f,
         ) {
             paint.style = Paint.Style.FILL
             paint.textSize = 100f
@@ -50,7 +51,7 @@ internal object RouteShields {
             paint.getTextBounds(value, 0, value.length, bounds)
             val sy = (bottom - top).toFloat() / bounds.height()
             canvas.save()
-            canvas.translate(width / 2f, (top + bottom) / 2f)
+            canvas.translate(center, (top + bottom) / 2f)
             canvas.scale(minOf(sy, span / bounds.width()), sy)
             canvas.drawText(value, -bounds.exactCenterX(), -bounds.exactCenterY(), paint)
             canvas.restore()
@@ -79,7 +80,11 @@ internal object RouteShields {
         canvas.drawPath(outline, paint)
         when (kind) {
             "I" -> text(number, 26, 73, 96f)
-            "EXIT" -> text(number, 16, 84, 138f)
+            "EXIT" -> {
+                text("E", 15, 47, 27f, 28f)
+                text("X", 53, 85, 27f, 28f)
+                text(number, 16, 84, width - 62f, width / 2f + 18f)
+            }
         }
         return image
     }

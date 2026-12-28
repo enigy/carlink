@@ -22,6 +22,23 @@ internal class HudSigns(
         private const val ROW_TARGET = 22
         private val routePrefix = Regex("""(?i)(?:^| )(?:exit|i|us|u\.s\.|${StateRoad.prefix}|sr|route|highway|hwy|interstate)$""")
 
+        /** Only report the shape of the submitted cue. Never include street names or provider URIs. */
+        fun diagnostic(
+            state: NavigationState,
+            sent: String?,
+        ): String {
+            val source = state.stepCue.orEmpty()
+            val path =
+                when {
+                    sent.isNullOrEmpty() -> "empty"
+                    sent.startsWith("content://") && ".hudsign/" in sent -> "image"
+                    sent != source && '\n' in sent -> "wrap"
+                    else -> "plain"
+                }
+            return "[HUD_CUE] path=$path length=${source.length} inputLF=${'\n' in source} outputLF=${sent?.contains('\n') == true} " +
+                "type=${state.maneuverType} next=${state.nextManeuverType}"
+        }
+
         fun wrap(text: String): String {
             if (text.length <= ROW_TARGET || text.length > 160 || text.any { it.isISOControl() }) return text
             val split =

@@ -21,6 +21,7 @@ internal object HudRoad {
     data class Decision(
         val artwork: String?,
         val diagnostic: String,
+        val ambiguity: String? = null,
     )
 
     private data class Route(
@@ -92,7 +93,84 @@ internal object HudRoad {
         val suffix = match.groupValues[4]
         val (label, source) = choose(requireNotNull(target), action, hints)
         val artwork = label?.let { "$action$it $number $direction$suffix".trimEnd() }
-        return Decision(artwork, "source=$source family=${label ?: "text"} $report")
+        val ambiguity =
+            if (source == "unconfirmed" || source == "conflict") {
+                explain(action, target, hints, source)
+            } else {
+                null
+            }
+        return Decision(artwork, "source=$source family=${label ?: "text"} $report", ambiguity)
+    }
+
+    // Emit only fixed categories. Eligibility differs for a merge, a continuation and a turn.
+    private fun explain(
+        action: String,
+        target: Route,
+        hints: Hints,
+        source: String,
+    ): String {
+        val merge = action.equals("Merge onto ", true)
+        val continuing = !merge && (action.equals("Stay on ", true) || hints.continuing)
+        val context =
+            when {
+                merge -> "merge"
+                continuing -> "continue"
+                else -> "turn"
+            }
+        val reason =
+            when {
+                source == "conflict" && parse(hints.after) != null -> "after_conflict"
+                source == "conflict" -> "current_conflict"
+                else -> missingReason(context, target, hints)
+            }
+        return "context=$context reason=$reason"
+    }
+
+    private fun missingReason(
+        context: String,
+        target: Route,
+        hints: Hints,
+    ): String {
+        val prior = parse(hints.prior)
+        val signedCurrent = parse(hints.current) != null
+        return when {
+            context == "turn" && (prior != null || signedCurrent) -> "turn_requires_after"
+            prior != null && prior.number != target.number -> "prior_number"
+            prior != null && (target.bearing.isEmpty() || prior.bearing.isEmpty()) -> "prior_direction_missing"
+            prior != null -> "prior_direction_conflict"
+            context == "merge" && signedCurrent -> "merge_excludes_current"
+            !hints.after.isNullOrBlank() -> "after_unclassified"
+            else -> "no_signed_evidence"
+        }
+    }
+
+    // Diagnostic only. A repeated instruction can describe a different physical turn.
+    fun repeatEvidence(
+        step: Iap2ManeuverData,
+        next: Iap2ManeuverData?,
+    ): String {
+        if (next == null || next.index != step.index + 1) return "unknown"
+        if (next.exitInfo != null || next.cpManeuverType == 8) return "exit"
+        if (step.cpManeuverType != next.cpManeuverType) return "different_type"
+        val cue = normalized(step.instructionText)
+        if (!cue.equals(normalized(next.instructionText), ignoreCase = true)) return "different_cue"
+        return compareRepeat(cue, next.postManeuverRoadName)
+    }
+
+    private fun compareRepeat(
+        cue: String,
+        after: String,
+    ): String {
+        val match = bare.matchEntire(cue) ?: return "unsigned"
+        val target = Route("", match.groupValues[2], match.groupValues[3].uppercase())
+        val signedNext = parse(after) ?: return "unsigned"
+        return if (signedNext.sameDirection(target)) {
+            "match_${signedNext.label}"
+        } else if (signedNext.compare(target) == signedNext.label) {
+            "direction_missing"
+        } else {
+            signedNext.compare(target)
+        }
     }
 
     private fun choose(
