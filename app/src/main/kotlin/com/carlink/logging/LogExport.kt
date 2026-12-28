@@ -1,22 +1,10 @@
 package com.carlink.logging
 
-import android.content.ContentValues
 import android.content.Context
-import android.os.Environment
-import android.provider.MediaStore
 import java.io.File
 
-/**
- * Writes diagnostic files where the driver can get at them without adb.
- *
- * First choice is the shared Downloads collection (`Downloads/Carlink/`), visible in the head
- * unit's Files app and to a USB stick copy; no permission is needed on API 29+. If the platform's
- * media provider refuses (some AAOS builds have no Downloads UI), the file goes to this app's own
- * external files directory instead, which `adb pull` can still reach.
- */
+/** Save redacted logs to Documents/Carlink. Keep an app-local copy if shared storage is unavailable. */
 object LogExport {
-    private const val SUBDIR = "Carlink"
-
     /** @return a short human-readable location of the saved file. */
     fun save(
         context: Context,
@@ -24,7 +12,7 @@ object LogExport {
         bytes: ByteArray,
     ): Result<String> =
         LogRedactor.text(bytes).let { clean ->
-            runCatching { saveToDownloads(context, name, clean) }
+            runCatching { saveToDocuments(context, name, clean) }
                 .recoverCatching { saveToAppFiles(context, name, clean) }
         }
 
@@ -37,26 +25,15 @@ object LogExport {
             bytes.takeIf { it.isNotEmpty() }
         }.getOrNull()
 
-    private fun saveToDownloads(
+    private fun saveToDocuments(
         context: Context,
         name: String,
         bytes: ByteArray,
-    ): String {
-        val resolver = context.contentResolver
-        val values =
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SUBDIR")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore refused the insert")
-        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("MediaStore gave no output stream")
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return "Downloads/$SUBDIR/$name"
-    }
+    ): String =
+        LogFolder.create(context.contentResolver, name, pending = true) { uri, label ->
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("MediaStore gave no output stream")
+            label
+        }
 
     private fun saveToAppFiles(
         context: Context,

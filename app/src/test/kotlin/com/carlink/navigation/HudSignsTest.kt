@@ -31,6 +31,19 @@ class HudSignsTest {
         options: SignOptions = SignOptions(),
     ) = requireNotNull(HudArtwork.render(text, options))
 
+    @Test fun cueDiagnostics() {
+        val raw = "Towne Lake Pkwy to Woodstock"
+        val state = NavigationState(status = 1, roadName = raw, nextManeuverType = 1)
+        val wrapped = HudSigns.wrap(raw)
+        assertEquals("Towne Lake Pkwy\nto Woodstock", wrapped)
+        val report = HudSigns.diagnostic(state, wrapped)
+        assertTrue("path=wrap" in report && "inputLF=false outputLF=true" in report)
+        assertFalse("Woodstock" in report)
+        assertTrue("inputLF=true outputLF=true" in HudSigns.diagnostic(state.copy(roadName = wrapped), wrapped))
+        val image = HudSigns.diagnostic(state, "content://example.hudsign/private")
+        assertTrue("path=image" in image && "private" !in image)
+    }
+
     @Test fun nativeRows() {
         val original = "North Peachtree Industrial Boulevard"
         val wrapped = HudSigns.wrap(original)
@@ -65,7 +78,7 @@ class HudSignsTest {
         )) {
             val result = draw(cue)
             assertEquals(kind, result.families)
-            assertEquals(mapOf("EXIT" to "164x100", "I" to "134x100", "GA" to "100x100")[kind] ?: "120x100", result.pixels)
+            assertEquals(mapOf("EXIT" to "226x100", "I" to "134x100", "GA" to "100x100")[kind] ?: "120x100", result.pixels)
         }
     }
 
@@ -197,11 +210,13 @@ class HudSignsTest {
         assertTrue(HudSigns.supported(ctx))
     }
 
-    @Test fun numberOnlyExit() {
+    @Test fun stackedExitLabelAndVariableWidth() {
         val sign = RouteShields.icon("EXIT", "123A")
         val white = android.graphics.Color.WHITE
-        assertTrue((15..148).none { sign.getPixel(it, 13) == white })
-        for (row in listOf(21, 33, 50, 78)) assertTrue((15..148).any { sign.getPixel(it, row) == white })
+        assertEquals(listOf(118, 154, 190, 226), listOf("7", "12", "123", "123A").map { RouteShields.icon("EXIT", it).width })
+        for (row in listOf(17, 31, 45, 55, 69, 83)) assertTrue((13..43).any { sign.getPixel(it, row) == white })
+        assertTrue((13..43).none { sign.getPixel(it, 50) == white })
+        for (row in listOf(21, 33, 50, 78)) assertTrue((50..210).any { sign.getPixel(it, row) == white })
         assertEquals("EXIT", draw("Exit 123A").families)
     }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import android.provider.DocumentsContract
+import com.carlink.logging.LogFolder
 import com.carlink.logging.Logger
 import com.carlink.logging.logInfo
 import com.carlink.logging.logWarn
@@ -30,7 +31,6 @@ object FilesLauncher {
         )
 
     private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
-    private const val DOWNLOADS_PROVIDER = "com.android.providers.downloads.documents"
 
     /** Starts Files and returns true, or returns false if no candidate could be started. */
     fun open(
@@ -46,24 +46,17 @@ object FilesLauncher {
         return false
     }
 
-    /**
-     * Files opened on the folder the logs are written to (`Downloads/<subdir>`), so the driver can
-     * select them and Copy to a USB drive. DocumentsUI browses a directory from ACTION_VIEW with the
-     * directory MIME type (Android 10+); failing that, the Downloads root; failing that, Files' home.
-     */
-    fun openFolder(
+    /** Try the log directory first, then its Documents parent, then the default Files view. */
+    fun openLogs(
         context: Context,
-        subdir: String,
         logTag: String,
     ): Boolean {
-        val folder = DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE, "primary:${Environment.DIRECTORY_DOWNLOADS}/$subdir")
-        val downloads = DocumentsContract.buildRootUri(DOWNLOADS_PROVIDER, "downloads")
         val views =
-            PACKAGES.flatMap { pkg ->
-                listOf(
-                    Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR).setPackage(pkg),
-                    Intent(Intent.ACTION_VIEW).setDataAndType(downloads, DocumentsContract.Root.MIME_TYPE_ITEM).setPackage(pkg),
-                )
+            listOf(LogFolder.path, Environment.DIRECTORY_DOCUMENTS).flatMap { path ->
+                val folder = DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE, "primary:$path")
+                PACKAGES.map { pkg ->
+                    Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR).setPackage(pkg)
+                }
             }
         return startFirst(context, views, logTag) || open(context, logTag)
     }

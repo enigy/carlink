@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.carlink.CarlinkManager
+import com.carlink.logging.LogFolder
 import com.carlink.logging.VerboseLogging
 import com.carlink.logging.logWarn
 import com.carlink.ui.BridgeSetupNotification
@@ -49,9 +50,9 @@ internal fun LogsGroup(
             title = "Record drive logs",
             subtitle =
                 when {
-                    !live.driveLog -> "Writes app and adapter logs to Downloads/Carlink as you drive, kept 7 days"
+                    !live.driveLog -> "Writes app and adapter logs to ${LogFolder.path} as you drive. Keeps them for 7 days."
                     live.driveLogTrouble != null -> "Not recording: ${live.driveLogTrouble}. Carlink keeps trying."
-                    else -> "Recording to ${live.driveLogFile ?: "Downloads/Carlink"}"
+                    else -> "Recording to ${live.driveLogFile ?: LogFolder.path}"
                 },
             checked = live.driveLog,
             icon = Icons.Default.FiberManualRecord,
@@ -68,7 +69,7 @@ internal fun LogsGroup(
 }
 
 /**
- * Opens the head unit's Files app on Downloads/Carlink, where Save logs and drive logs land, so
+ * Opens the head unit's Files app on Documents/Carlink, where Save logs and drive logs land, so
  * the driver can select them and Copy to a USB drive without adb. Files has no way back to
  * Carlink, so the same return notification as the bridge install is posted.
  */
@@ -84,7 +85,7 @@ private fun CopyToUsbRow(parked: Boolean) {
             } else if (!parked) {
                 "Park to copy the logs: Files opens only while the car is known to be parked"
             } else {
-                "Opens Files at Downloads/Carlink. Select the logs, then Copy to your USB drive. Parked only."
+                "Opens Files at ${LogFolder.path}. Select the logs, then Copy to your USB drive. Parked only."
             },
         icon = Icons.Default.Usb,
     ) {
@@ -93,7 +94,7 @@ private fun CopyToUsbRow(parked: Boolean) {
             enabled = parked,
             onClick = {
                 logWarn("[UI_ACTION] Copy logs to USB: open Files", tag = "UI")
-                val opened = FilesLauncher.openFolder(context, subdir = "Carlink", logTag = "[LOGS]")
+                val opened = FilesLauncher.openLogs(context, logTag = "[LOGS]")
                 if (opened) BridgeSetupNotification.showCopyingLogs(context)
                 failed = !opened
             },
